@@ -1473,7 +1473,7 @@ public static decimal PricingStep { get; set; } = 1000m;
 
         TotalTimeValueTextBlock.Text = FormatSeconds(totalSecs);
 
-        if (remainingSecs == 0 && _totalSessionMinutes < DefaultTotalSessionMinutes)
+        if (remainingSecs <= 0 && ((_isMemberSession && (!_isVipSession || IsUsingPromoPlayTimeNow)) || (!_isMemberSession && !_isPostpaidSession && _totalSessionMinutes < DefaultTotalSessionMinutes)))
         {
             TimeExpired?.Invoke(this, EventArgs.Empty);
         }

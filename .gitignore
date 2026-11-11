@@ -38,3 +38,7 @@ logs/
 release/
 gcafe-bk/
 releasePackage.zip
+dist-packages/
+.temp_packaging/
+**/payload.zip
+

@@ -3957,22 +3957,39 @@ LIMIT $limit;";
         var activeSession = _activeMemberSession;
         if (activeSession is not null)
         {
-            await SyncActiveMemberUsageAsync(reason, true);
-            _ = await ReportMemberPresenceAsync(activeSession, false);
+            try
+            {
+                await SyncActiveMemberUsageAsync(reason, true);
+            }
+            catch {}
+
+            try
+            {
+                _ = await ReportMemberPresenceAsync(activeSession, false);
+            }
+            catch {}
             
             // Backup cloud save
             if (_cloudSaveService != null)
             {
-                await _cloudSaveService.BackupSaveGameAsync(activeSession.MemberId);
+                _ = Task.Run(() => _cloudSaveService.BackupSaveGameAsync(activeSession.MemberId));
             }
         }
-        else if (_isPostpaidGuestSession)
+        else if (_isPostpaidGuestSession || _guestPrepaidTotalMinutes.HasValue)
         {
-            await ReportGuestPresenceAsync(false);
+            try
+            {
+                await ReportGuestPresenceAsync(false);
+            }
+            catch {}
         }
         else if (_isAdminSession)
         {
-            await ReportAdminPresenceAsync(false);
+            try
+            {
+                await ReportAdminPresenceAsync(false);
+            }
+            catch {}
         }
 
         _activeMemberSession = null;
@@ -4224,9 +4241,19 @@ LIMIT $limit;";
                             LockMachine(force: true);
                             _mainWindow?.SetLastCommand($"GUEST PREPAID EXPIRED AUTO LOCK @ {DateTime.Now:HH:mm:ss}");
                         });
+                        
+                        await TrackAndClearMemberSessionAsync($"GUEST_PREPAID_EXPIRED:{source}");
+
                         if (_logger is not null)
                         {
                             await _logger.InfoAsync($"Auto-locked prepaid guest session because remaining time reached 0 (source={source})");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        if (_logger is not null)
+                        {
+                            await _logger.ErrorAsync("Auto-lock for expired prepaid guest session failed", ex);
                         }
                     }
                     finally
@@ -4252,7 +4279,15 @@ LIMIT $limit;";
         _isMemberAutoLockInProgress = true;
         try
         {
-            await SyncActiveMemberUsageAsync($"AUTOLOCK_GUARD:{source}", true);
+            try
+            {
+                await SyncActiveMemberUsageAsync($"AUTOLOCK_GUARD:{source}", true);
+            }
+            catch
+            {
+                // Ignore sync usage error so expired lock proceeds
+            }
+
             remainingMinutes = Math.Max(0, GetRemainingMinutesOnUiThread());
             if (remainingMinutes > 0)
             {

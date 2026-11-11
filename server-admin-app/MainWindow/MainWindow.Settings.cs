@@ -27,6 +27,9 @@ public partial class MainWindow : Window
     private string _desktopWallpaperUrl = string.Empty;
     private string _desktopWallpaperStyle = "fill";
 
+    private Process? _spawnedBackendProcess;
+    private bool _hasAttemptedAutoStartBackend;
+
     private async Task CheckBackendHealthAsync()
     {
         try
@@ -41,14 +44,75 @@ public partial class MainWindow : Window
 
             SetHealthStatus($"Backend: {((int)response.StatusCode)}", "#ef4444");
         }
-        catch (OperationCanceledException)
+        catch (Exception)
         {
-            SetHealthStatus($"{I18n.BackendOffline} (timeout)", "#ef4444");
-        }
-        catch
-        {
+            if (!_hasAttemptedAutoStartBackend)
+            {
+                _hasAttemptedAutoStartBackend = true;
+                if (TryAutoStartLocalBackend())
+                {
+                    // Chờ backend khởi động (tối đa 4 giây)
+                    for (int i = 0; i < 4; i++)
+                    {
+                        await Task.Delay(1000);
+                        try
+                        {
+                            using var retryCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                            using var retryRes = await _httpClient.GetAsync(BuildApiUrl("/pcs"), retryCts.Token);
+                            if (retryRes.IsSuccessStatusCode)
+                            {
+                                SetHealthStatus(I18n.BackendOnline, "#16a34a");
+                                return;
+                            }
+                        }
+                        catch { }
+                    }
+                }
+            }
+
             SetHealthStatus(I18n.BackendOffline, "#ef4444");
         }
+    }
+
+    private bool TryAutoStartLocalBackend()
+    {
+        try
+        {
+            var baseDir = AppContext.BaseDirectory;
+            var candidates = new[]
+            {
+                Path.Combine(baseDir, "..", "Backend"),
+                Path.Combine(baseDir, "Backend"),
+                Path.Combine(baseDir, "..", "release", "backend"),
+                Path.Combine(baseDir, "..", "..", "backend"),
+            };
+
+            foreach (var candidate in candidates)
+            {
+                var fullPath = Path.GetFullPath(candidate);
+                var mainJs = Path.Combine(fullPath, "dist", "src", "main.js");
+                if (File.Exists(mainJs))
+                {
+                    var psi = new ProcessStartInfo
+                    {
+                        FileName = "node.exe",
+                        Arguments = "dist/src/main.js",
+                        WorkingDirectory = fullPath,
+                        CreateNoWindow = true,
+                        UseShellExecute = false,
+                        WindowStyle = ProcessWindowStyle.Hidden,
+                    };
+                    _spawnedBackendProcess = Process.Start(psi);
+                    AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Tự động khởi chạy Backend Service tại {fullPath}");
+                    return true;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Không thể tự khởi chạy Backend: {ex.Message}");
+        }
+        return false;
     }
 
     private void SetHealthStatus(string text, string colorHex)

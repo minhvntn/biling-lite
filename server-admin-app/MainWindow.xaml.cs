@@ -314,7 +314,7 @@ public partial class MainWindow : Window
             _memberSearchDebounceTimer.Interval = TimeSpan.FromMilliseconds(300);
             _memberSearchDebounceTimer.Tick += MemberSearchDebounceTimer_Tick;
 
-            _machinesTimer.Interval = TimeSpan.FromSeconds(1);
+            _machinesTimer.Interval = TimeSpan.FromSeconds(Math.Max(2, _settings.MachineRefreshSeconds));
             _machinesTimer.Tick += MachinesTimer_Tick;
             _machinesTimer.Start();
 
@@ -599,7 +599,7 @@ public partial class MainWindow : Window
 
             // 1. Khôi phục timer Bản Pro
             _healthTimer.Interval = TimeSpan.FromSeconds(5);
-            _machinesTimer.Interval = TimeSpan.FromSeconds(1);
+            _machinesTimer.Interval = TimeSpan.FromSeconds(Math.Max(2, _settings.MachineRefreshSeconds));
             _systemLogsTimer.Interval = TimeSpan.FromSeconds(Math.Max(3, _settings.MachineRefreshSeconds));
             _membersAutoRefreshTimer.Interval = TimeSpan.FromMinutes(1);
 

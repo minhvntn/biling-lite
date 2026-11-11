@@ -781,7 +781,7 @@ export class MembersService {
       });
     }
 
-    if (previousStatus !== nextStatus) {
+    if (previousStatus !== nextStatus || !isActive) {
       this.realtime.emitToAll('pc.status.changed', {
         pcId: pc.id,
         agentId: pc.agentId,
@@ -820,6 +820,78 @@ export class MembersService {
       throw new NotFoundException('Khong tim thay may tram');
     }
 
+    const previousStatus = pc.status;
+    const nextStatus: PcStatus = payload.isActive ? PcStatus.IN_USE : PcStatus.ONLINE;
+
+    if (!payload.isActive) {
+      const activeSession = await this.prisma.session.findFirst({
+        where: {
+          pcId: pc.id,
+          status: 'ACTIVE',
+        },
+        orderBy: { startedAt: 'desc' },
+      });
+
+      if (activeSession) {
+        const endedAt = new Date();
+        const durationSeconds = Math.max(
+          0,
+          Math.floor((endedAt.getTime() - activeSession.startedAt.getTime()) / 1000),
+        );
+        const billableMinutes = Math.max(1, Math.ceil(durationSeconds / 60));
+        const pricePerMinute = Number(activeSession.pricePerMinute ?? 0);
+        let amount = billableMinutes * pricePerMinute;
+
+        // Kiểm tra tiền trả trước gần nhất
+        const latestGuestPresence = await this.prisma.eventLog.findFirst({
+          where: {
+            pcId: pc.id,
+            eventType: 'guest.pc.presence',
+          },
+          orderBy: { createdAt: 'desc' },
+        });
+        let guestPrepaidAmount = 0;
+        if (
+          latestGuestPresence?.payload &&
+          typeof latestGuestPresence.payload === 'object' &&
+          !Array.isArray(latestGuestPresence.payload)
+        ) {
+          const p = latestGuestPresence.payload as Record<string, unknown>;
+          guestPrepaidAmount = Number(p.prepaidAmount || 0);
+        }
+
+        if (guestPrepaidAmount > 0) {
+          // Trừ hết tiền nạp trước của khách vãng lai vào doanh thu phiên
+          amount = Math.max(amount, guestPrepaidAmount);
+        }
+
+        await this.prisma.session.update({
+          where: { id: activeSession.id },
+          data: {
+            endedAt,
+            durationSeconds,
+            billableMinutes,
+            amount,
+            status: 'CLOSED',
+            closedReason: 'SYSTEM',
+          },
+        });
+
+        // Xóa support messages của phiên cũ
+        await this.prisma.supportMessage.deleteMany({
+          where: { pcId: pc.id },
+        });
+        this.realtime.emitToAgent(pc.agentId, 'admin.support_cleared', {});
+        this.realtime.emitToAll('client.support_cleared', { pcId: pc.id });
+      }
+
+      // Cập nhật trạng thái máy về ONLINE (Sẵn sàng)
+      await this.prisma.pc.update({
+        where: { id: pc.id },
+        data: { status: nextStatus },
+      });
+    }
+
     await this.prisma.eventLog.create({
       data: {
         source: EventSource.CLIENT,
@@ -828,11 +900,24 @@ export class MembersService {
         payload: {
           isActive: payload.isActive,
           displayName: payload.displayName || 'Khách vãng lai',
-          prepaidAmount: payload.prepaidAmount || 0,
+          prepaidAmount: payload.isActive ? (payload.prepaidAmount || 0) : 0,
           at: new Date().toISOString(),
         },
       },
     });
+
+    if (previousStatus !== nextStatus || !payload.isActive) {
+      this.realtime.emitToAll('pc.status.changed', {
+        pcId: pc.id,
+        agentId: pc.agentId,
+        previousStatus,
+        status: nextStatus,
+        at: new Date().toISOString(),
+        sourceEvent: payload.isActive
+          ? 'guest.presence.active'
+          : 'guest.presence.inactive',
+      });
+    }
 
     return { ok: true };
   }
@@ -879,7 +964,7 @@ export class MembersService {
     //   });
     // }
 
-    if (previousStatus !== nextStatus) {
+    if (previousStatus !== nextStatus || !isActive) {
       await this.prisma.pc.update({
         where: { id: pc.id },
         data: { status: nextStatus },

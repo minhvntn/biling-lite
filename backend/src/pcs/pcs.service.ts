@@ -745,25 +745,37 @@ export class PcsService {
         let member = null;
         let guest = null;
         let latestKind: 'ADMIN' | 'MEMBER' | 'GUEST' | null = null;
+        let seenAdmin = false;
+        let seenMember = false;
+        let seenGuest = false;
 
         for (const presence of presences) {
           if (presence.eventType === 'admin.pc.presence') {
-            const parsed = this.parseAdminPresencePayload(presence.payload);
-            if (parsed && !admin) {
-              admin = parsed;
-              if (!latestKind) latestKind = 'ADMIN';
+            if (!seenAdmin) {
+              seenAdmin = true;
+              const parsed = this.parseAdminPresencePayload(presence.payload);
+              if (parsed && !admin) {
+                admin = parsed;
+                if (!latestKind) latestKind = 'ADMIN';
+              }
             }
           } else if (presence.eventType === 'member.pc.presence') {
-            const parsed = this.parseMemberPresencePayload(presence.payload);
-            if (parsed && !member && !guest) {
-              member = parsed;
-              if (!latestKind) latestKind = 'MEMBER';
+            if (!seenMember) {
+              seenMember = true;
+              const parsed = this.parseMemberPresencePayload(presence.payload);
+              if (parsed && !member && !guest) {
+                member = parsed;
+                if (!latestKind) latestKind = 'MEMBER';
+              }
             }
           } else if (presence.eventType === 'guest.pc.presence') {
-            const parsed = this.parseGuestPresencePayload(presence.payload);
-            if (parsed && !guest && !member) {
-              guest = parsed;
-              if (!latestKind) latestKind = 'GUEST';
+            if (!seenGuest) {
+              seenGuest = true;
+              const parsed = this.parseGuestPresencePayload(presence.payload);
+              if (parsed && !guest && !member) {
+                guest = parsed;
+                if (!latestKind) latestKind = 'GUEST';
+              }
             }
           }
         }

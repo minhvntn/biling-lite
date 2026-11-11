@@ -964,6 +964,175 @@ export class CommandsService {
     }
   }
 
+  @Cron(CronExpression.EVERY_10_SECONDS)
+  async scanAndLockExpiredSessions(): Promise<void> {
+    try {
+      const activeSessions = await this.prisma.session.findMany({
+        where: {
+          status: 'ACTIVE',
+        },
+        include: {
+          pc: true,
+        },
+      });
+
+      if (activeSessions.length === 0) return;
+
+      const now = Date.now();
+
+      for (const session of activeSessions) {
+        if (!session.pc) continue;
+
+        // Bỏ qua nếu máy trạm đã tắt hoặc đang ngoại tuyến
+        if (session.pc.status === PcStatus.OFFLINE) continue;
+
+        // Lấy presence gần nhất để biết ai đang ngồi máy
+        const latestPresence = await this.prisma.eventLog.findFirst({
+          where: {
+            pcId: session.pcId,
+            eventType: {
+              in: ['member.pc.presence', 'guest.pc.presence', 'admin.pc.presence'],
+            },
+          },
+          orderBy: { createdAt: 'desc' },
+        });
+
+        if (!latestPresence) continue;
+
+        const payload = (latestPresence.payload || {}) as Record<string, unknown>;
+        if (payload.isActive !== true) continue;
+
+        const elapsedSeconds = Math.max(0, Math.floor((now - session.startedAt.getTime()) / 1000));
+
+        // 1. Khách vãng lai nạp tiền trước
+        if (latestPresence.eventType === 'guest.pc.presence') {
+          const prepaidAmount = Number(payload.prepaidAmount || 0);
+          if (prepaidAmount > 0) {
+            const hourlyRate = await this.resolveHourlyRateForPc(session.pcId);
+            const effectiveRate = hourlyRate > 0 ? hourlyRate : 12000;
+            const totalAllowedSeconds = Math.floor((prepaidAmount / effectiveRate) * 3600);
+            if (elapsedSeconds >= totalAllowedSeconds) {
+              await this.lockExpiredSession(session.pc, session.id, 'GUEST', prepaidAmount);
+            }
+          }
+        }
+
+        // 2. Hội viên (không áp dụng cho VIP)
+        else if (latestPresence.eventType === 'member.pc.presence') {
+          const memberId = typeof payload.memberId === 'string' ? payload.memberId : null;
+          if (!memberId) continue;
+
+          const member = await this.prisma.member.findUnique({
+            where: { id: memberId },
+            select: { id: true, memberType: true, balance: true, playSeconds: true, comboExpiresAt: true, isLimitedCombo: true },
+          });
+
+          if (!member || member.memberType === 'VIP') continue;
+
+          let isExpired = false;
+
+          if (member.memberType === 'COMBO') {
+            if (member.comboExpiresAt && new Date() > member.comboExpiresAt) {
+              isExpired = Number(member.balance) <= 0;
+            } else if (member.isLimitedCombo) {
+              isExpired = Number(member.playSeconds) <= 0 && Number(member.balance) <= 0;
+            }
+          } else {
+            // Hội viên thường
+            if (Number(member.balance) <= 0 && Number(member.playSeconds) <= 0) {
+              isExpired = true;
+            }
+          }
+
+          if (isExpired) {
+            await this.lockExpiredSession(session.pc, session.id, 'MEMBER', 0, member.id);
+          }
+        }
+      }
+    } catch {
+      // Resilient background scan
+    }
+  }
+
+  private async lockExpiredSession(
+    pc: Pc,
+    sessionId: string,
+    type: 'GUEST' | 'MEMBER',
+    guestPrepaidAmount = 0,
+    memberId?: string,
+  ): Promise<void> {
+    const endedAt = new Date();
+    const session = await this.prisma.session.findUnique({ where: { id: sessionId } });
+    if (!session || session.status !== 'ACTIVE') return;
+
+    const durationSeconds = Math.max(0, Math.floor((endedAt.getTime() - session.startedAt.getTime()) / 1000));
+    const billableMinutes = Math.max(1, Math.ceil(durationSeconds / 60));
+    const pricePerMinute = Number(session.pricePerMinute ?? 0);
+    let amount = billableMinutes * pricePerMinute;
+    if (type === 'GUEST' && guestPrepaidAmount > 0) {
+      amount = Math.max(amount, guestPrepaidAmount);
+    }
+
+    await this.prisma.session.update({
+      where: { id: sessionId },
+      data: {
+        endedAt,
+        durationSeconds,
+        billableMinutes,
+        amount,
+        status: 'CLOSED',
+        closedReason: 'SYSTEM',
+      },
+    });
+
+    const previousStatus = pc.status;
+    await this.prisma.pc.update({
+      where: { id: pc.id },
+      data: { status: PcStatus.ONLINE },
+    });
+
+    if (type === 'GUEST') {
+      await this.logEvent(EventSource.SERVER, 'guest.pc.presence', pc.id, {
+        isActive: false,
+        displayName: 'Khách vãng lai',
+        prepaidAmount: 0,
+        at: endedAt.toISOString(),
+      });
+    } else if (type === 'MEMBER' && memberId) {
+      await this.logEvent(EventSource.SERVER, 'member.pc.presence', pc.id, {
+        memberId,
+        isActive: false,
+        at: endedAt.toISOString(),
+      });
+    }
+
+    // Xóa chat hỗ trợ
+    await this.prisma.supportMessage.deleteMany({ where: { pcId: pc.id } });
+    this.realtime.emitToAgent(pc.agentId, 'admin.support_cleared', {});
+    this.realtime.emitToAll('client.support_cleared', { pcId: pc.id });
+
+    // Bắn realtime đổi trạng thái sang Sẵn sàng (ONLINE) cho Server Admin App
+    this.realtime.emitToAll('pc.status.changed', {
+      pcId: pc.id,
+      agentId: pc.agentId,
+      previousStatus,
+      status: PcStatus.ONLINE,
+      at: endedAt.toISOString(),
+      sourceEvent: type === 'GUEST' ? 'guest.session.expired' : 'member.session.expired',
+    });
+
+    // Gửi lệnh khóa máy tới Client Agent
+    this.realtime.emitToAgent(pc.agentId, 'command.lock', {
+      id: randomUUID(),
+      type: CommandType.LOCK,
+      pcId: pc.id,
+      agentId: pc.agentId,
+      status: 'SENT',
+      sentAt: endedAt.toISOString(),
+      issuedAt: endedAt.toISOString(),
+    });
+  }
+
   private async createAndDispatch(
     pcId: string,
     type: CommandType,
