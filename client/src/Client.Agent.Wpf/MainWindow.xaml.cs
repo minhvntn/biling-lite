@@ -71,6 +71,8 @@ public static decimal PricingStep { get; set; } = 1000m;
     private bool _topupActionEnabledSetting = true;
     private TimeSpan _usedDuration = TimeSpan.Zero;
     private DateTime? _runningStartedAtUtc;
+    private bool _pausedForSystemSleep;
+    private long _pendingSuspendUtcTicks;
     private decimal? _serverEstimatedCost;
 
     private readonly WarpVpnService _warpVpnService;
@@ -429,9 +431,22 @@ public static decimal PricingStep { get; set; } = 1000m;
         }
     }
 
-    public void SynchronizeUsedDuration(int elapsedSeconds)
+    public void SynchronizeUsedDuration(int elapsedSeconds, bool allowResetToZero = false)
     {
-        if (elapsedSeconds >= 0)
+        // Regular/Combo members track cumulative usage monotonically via client _lastSyncedMemberUsedSeconds deltas.
+        // Never allow server heartbeat/hello elapsedSeconds (especially 0 after sleep/reconnect) to overwrite or freeze it.
+        if (_isMemberSession && !_isVipSession)
+        {
+            if (_runningStartedAtUtc is null && !_pausedForSystemSleep &&
+                string.Equals(MachineStateTextBlock.Text, "IN_USE", StringComparison.OrdinalIgnoreCase))
+            {
+                ResumeSession();
+            }
+            UpdateUsageUi();
+            return;
+        }
+
+        if (elapsedSeconds > 0 || (allowResetToZero && elapsedSeconds == 0))
         {
             _usedDuration = TimeSpan.FromSeconds(elapsedSeconds);
             if (_runningStartedAtUtc is not null)
@@ -442,9 +457,17 @@ public static decimal PricingStep { get; set; } = 1000m;
         }
     }
 
-    public void SynchronizeSessionBilling(int elapsedSeconds, decimal? estimatedCost)
+    public void SynchronizeSessionBilling(int elapsedSeconds, decimal? estimatedCost, bool allowResetToZero = false)
     {
-        if (elapsedSeconds >= 0)
+        if (_isMemberSession && !_isVipSession)
+        {
+            if (_runningStartedAtUtc is null && !_pausedForSystemSleep &&
+                string.Equals(MachineStateTextBlock.Text, "IN_USE", StringComparison.OrdinalIgnoreCase))
+            {
+                ResumeSession();
+            }
+        }
+        else if (elapsedSeconds > 0 || (allowResetToZero && elapsedSeconds == 0))
         {
             _usedDuration = TimeSpan.FromSeconds(elapsedSeconds);
             if (_runningStartedAtUtc is not null)
@@ -1278,17 +1301,91 @@ public static decimal PricingStep { get; set; } = 1000m;
         {
             _runningStartedAtUtc = DateTime.UtcNow;
         }
+        _pausedForSystemSleep = false;
+    }
+
+    private TimeSpan ConsumeRunningDurationUpToPendingSuspend()
+    {
+        var pendingTicks = System.Threading.Interlocked.Exchange(ref _pendingSuspendUtcTicks, 0);
+        if (_runningStartedAtUtc is null)
+        {
+            return TimeSpan.Zero;
+        }
+
+        var stopUtc = pendingTicks > 0
+            ? new DateTime(pendingTicks, DateTimeKind.Utc)
+            : DateTime.UtcNow;
+        if (stopUtc < _runningStartedAtUtc.Value)
+        {
+            stopUtc = _runningStartedAtUtc.Value;
+        }
+        if (stopUtc > DateTime.UtcNow)
+        {
+            stopUtc = DateTime.UtcNow;
+        }
+
+        var elapsed = stopUtc - _runningStartedAtUtc.Value;
+        _runningStartedAtUtc = null;
+        return elapsed;
     }
 
     private void PauseSession()
     {
-        if (_runningStartedAtUtc is null)
+        _pausedForSystemSleep = false;
+        _usedDuration += ConsumeRunningDurationUpToPendingSuspend();
+    }
+
+    /// <summary>
+    /// Thread-safe capture of OS suspend time so sleep duration never leaks even if Dispatcher stalls immediately.
+    /// </summary>
+    public void NotifySystemSuspendFromBackground()
+    {
+        if (_runningStartedAtUtc is null || _pausedForSystemSleep)
         {
             return;
         }
 
-        _usedDuration += DateTime.UtcNow - _runningStartedAtUtc.Value;
-        _runningStartedAtUtc = null;
+        System.Threading.Interlocked.CompareExchange(
+            ref _pendingSuspendUtcTicks,
+            DateTime.UtcNow.Ticks,
+            0);
+    }
+
+    public void PauseSessionForSystemSleep()
+    {
+        if (_runningStartedAtUtc is null)
+        {
+            System.Threading.Interlocked.Exchange(ref _pendingSuspendUtcTicks, 0);
+            _pausedForSystemSleep = false;
+            return;
+        }
+
+        _usedDuration += ConsumeRunningDurationUpToPendingSuspend();
+        _pausedForSystemSleep = true;
+        UpdateUsageUi();
+    }
+
+    public void ResumeSessionAfterSystemWake()
+    {
+        if (!_pausedForSystemSleep && System.Threading.Interlocked.Read(ref _pendingSuspendUtcTicks) > 0)
+        {
+            PauseSessionForSystemSleep();
+        }
+        else
+        {
+            System.Threading.Interlocked.Exchange(ref _pendingSuspendUtcTicks, 0);
+        }
+
+        if (_pausedForSystemSleep ||
+            string.Equals(MachineStateTextBlock.Text, "IN_USE", StringComparison.OrdinalIgnoreCase))
+        {
+            ResumeSession();
+        }
+
+        _pausedForSystemSleep = false;
+        _usageTimer.Stop();
+        _usageTimer.Start();
+        UpdateUsageUi();
     }
 
     private void EndSession(bool resetUsage)
@@ -1314,7 +1411,17 @@ public static decimal PricingStep { get; set; } = 1000m;
             return _usedDuration;
         }
 
-        return _usedDuration + (DateTime.UtcNow - _runningStartedAtUtc.Value);
+        var pendingTicks = System.Threading.Interlocked.Read(ref _pendingSuspendUtcTicks);
+        var endUtc = pendingTicks > 0
+            ? new DateTime(pendingTicks, DateTimeKind.Utc)
+            : DateTime.UtcNow;
+
+        if (endUtc <= _runningStartedAtUtc.Value)
+        {
+            return _usedDuration;
+        }
+
+        return _usedDuration + (endUtc - _runningStartedAtUtc.Value);
     }
 
     public int GetUsedSeconds()
@@ -2314,7 +2421,7 @@ public static decimal PricingStep { get; set; } = 1000m;
             if (redeemedSeconds > 0)
             {
                 int newUsedSeconds = Math.Max(0, (int)_usedDuration.TotalSeconds - redeemedSeconds);
-                SynchronizeUsedDuration(newUsedSeconds);
+                SynchronizeUsedDuration(newUsedSeconds, allowResetToZero: true);
             }
         }
     }

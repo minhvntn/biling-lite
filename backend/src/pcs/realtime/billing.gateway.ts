@@ -10,7 +10,7 @@ import {
   WebSocketGateway,
   WebSocketServer,
 } from '@nestjs/websockets';
-import { PcStatus } from '@prisma/client';
+import { EventSource, PcStatus } from '@prisma/client';
 import { Server, Socket } from 'socket.io';
 import { CommandsService } from '../../commands/commands.service';
 import { CommandAckPayload } from '../../commands/types/command-ack.type';
@@ -101,7 +101,7 @@ export class BillingGateway implements OnGatewayInit, OnGatewayDisconnect {
     const isGuestLoginEnabled = await this.pcsService.getGuestLoginEnabled();
     const activePromos = await this.pcsService.getActivePromotions();
 
-    const activeSession = await this.pcsService.getActiveSessionForPc(transition.pc.id);
+    let activeSession = await this.pcsService.getActiveSessionForPc(transition.pc.id);
     const activePresenceKind = activeSession
       ? await this.pcsService.getActivePresenceKindForPc(transition.pc.id)
       : null;
@@ -122,6 +122,57 @@ export class BillingGateway implements OnGatewayInit, OnGatewayDisconnect {
         isPrepaid: prepaidAmount > 0,
         prepaidAmount: prepaidAmount,
       };
+    }
+
+    // If a non-VIP member session stayed ACTIVE during a brief offline window but the client process
+    // restarted fresh onto the lock screen (hasLocalActiveSession === false), close the stale session.
+    const hasLocalActiveSession = (payload as AgentHelloPayload & { hasLocalActiveSession?: boolean })
+      .hasLocalActiveSession;
+    if (
+      activeSession &&
+      activePresenceKind === 'MEMBER' &&
+      hasLocalActiveSession === false
+    ) {
+      const activeMember = await this.pcsService.getActiveMemberForPc(transition.pc.id);
+      if (activeMember && activeMember.memberType !== 'VIP') {
+        await this.prisma.session.update({
+          where: { id: activeSession.id },
+          data: {
+            endedAt: new Date(),
+            status: 'CLOSED',
+            closedReason: 'AUTO_OFFLINE',
+          },
+        });
+        await this.prisma.eventLog.create({
+          data: {
+            source: EventSource.SERVER,
+            eventType: 'member.pc.presence',
+            pcId: transition.pc.id,
+            payload: {
+              isActive: false,
+              memberId: activeMember.memberId,
+              at: new Date().toISOString(),
+            },
+          },
+        });
+        const previousPcStatus = transition.pc.status;
+        transition.pc = await this.prisma.pc.update({
+          where: { id: transition.pc.id },
+          data: { status: PcStatus.ONLINE },
+          include: { group: true },
+        });
+        if (previousPcStatus !== PcStatus.ONLINE) {
+          this.realtime.emitToAll('pc.status.changed', {
+            pcId: transition.pc.id,
+            agentId: transition.pc.agentId,
+            previousStatus: previousPcStatus,
+            status: PcStatus.ONLINE,
+            at: new Date().toISOString(),
+            sourceEvent: 'agent.hello.lock_screen_reset',
+          });
+        }
+        activeSession = null;
+      }
     }
 
     const billingInfo = await this.pcsService.getActiveSessionBillingForPc(transition.pc.id);
@@ -159,6 +210,11 @@ export class BillingGateway implements OnGatewayInit, OnGatewayDisconnect {
       }
     }
 
+    const lastClosedReason = await this.getLastClosedReasonIfInactive(
+      transition.pc.id,
+      Boolean(activeSession),
+    );
+
     client.emit('agent.hello.ack', {
       ok: true,
       pcId: transition.pc.id,
@@ -171,6 +227,8 @@ export class BillingGateway implements OnGatewayInit, OnGatewayDisconnect {
       guestInfo,
       resumeMemberSession,
       memberInfo,
+      hasActiveSession: Boolean(activeSession),
+      lastClosedReason,
       elapsedSeconds,
       estimatedAmount,
       activePromotions: activePromos,
@@ -221,6 +279,11 @@ export class BillingGateway implements OnGatewayInit, OnGatewayDisconnect {
     const estimatedAmount = billingInfo?.estimatedAmount ?? null;
     const effectiveHourlyRate = billingInfo?.hourlyRate ?? hourlyRate;
 
+    const lastClosedReason = await this.getLastClosedReasonIfInactive(
+      transition.pc.id,
+      Boolean(activeSession),
+    );
+
     client.emit('agent.heartbeat.ack', {
       ok: true,
       pcName: transition.pc.name,
@@ -228,6 +291,8 @@ export class BillingGateway implements OnGatewayInit, OnGatewayDisconnect {
       status: transition.pc.status,
       hourlyRate: effectiveHourlyRate,
       isGuestLoginEnabled,
+      hasActiveSession: Boolean(activeSession),
+      lastClosedReason,
       elapsedSeconds,
       estimatedAmount,
       activePromotions: activePromos,
@@ -471,6 +536,28 @@ export class BillingGateway implements OnGatewayInit, OnGatewayDisconnect {
     }
 
     return null;
+  }
+
+  private async getLastClosedReasonIfInactive(
+    pcId: string,
+    hasActiveSession: boolean,
+  ): Promise<string | null> {
+    if (hasActiveSession) {
+      return null;
+    }
+
+    const lastClosed = await this.prisma.session.findFirst({
+      where: {
+        pcId,
+        status: 'CLOSED',
+      },
+      orderBy: [{ endedAt: 'desc' }, { updatedAt: 'desc' }],
+      select: {
+        closedReason: true,
+      },
+    });
+
+    return lastClosed?.closedReason ?? null;
   }
 
   private extractClientIp(client: Socket): string | undefined {

@@ -24,11 +24,13 @@ const CLIENT_LOCK_SCREEN_BACKGROUND_MODE_KEY = '__CLIENT_LOCK_SCREEN_BACKGROUND_
 const CLIENT_LOCK_SCREEN_BACKGROUND_URL_KEY = '__CLIENT_LOCK_SCREEN_BACKGROUND_URL__';
 const CLIENT_MEMBER_WITHDRAW_ENABLED_KEY = '__CLIENT_MEMBER_WITHDRAW_ENABLED__';
 const CLIENT_MEMBER_TOPUP_REQUEST_ENABLED_KEY = '__CLIENT_MEMBER_TOPUP_REQUEST_ENABLED__';
+const CLIENT_ALLOW_SYSTEM_TAB_KEY = '__CLIENT_ALLOW_SYSTEM_TAB__';
 const CLIENT_LOCK_SCREEN_INTERVAL_SECONDS_KEY = '__CLIENT_LOCK_SCREEN_INTERVAL_SECONDS__';
 const DEFAULT_LOCK_SCREEN_INTERVAL_SECONDS = 5;
 const DEFAULT_LOCK_SCREEN_BACKGROUND_MODE = 'none';
 const DEFAULT_MEMBER_WITHDRAW_ENABLED = true;
 const DEFAULT_MEMBER_TOPUP_REQUEST_ENABLED = true;
+const DEFAULT_ALLOW_CLIENT_SYSTEM_TAB = true;
 const CLIENT_AUTO_COLLAPSE_INTERVAL_SECONDS_KEY = '__CLIENT_AUTO_COLLAPSE_INTERVAL_SECONDS__';
 const DEFAULT_AUTO_COLLAPSE_INTERVAL_SECONDS = 0;
 const CLIENT_GAME_LAUNCHER_PATH_KEY = '__CLIENT_GAME_LAUNCHER_PATH__';
@@ -105,6 +107,7 @@ export class PricingService {
       minimumChargeSetting,
       memberWithdrawSetting,
       memberTopupRequestSetting,
+      allowClientSystemTabSetting,
       intervalSetting,
       collapseSetting,
       gameLauncherPathSetting,
@@ -136,6 +139,7 @@ export class PricingService {
       }),
       this.ensureMemberWithdrawSetting(),
       this.ensureMemberTopupRequestSetting(),
+      this.ensureAllowClientSystemTabSetting(),
       this.prisma.appSetting.findUnique({
         where: { key: CLIENT_LOCK_SCREEN_INTERVAL_SECONDS_KEY },
       }),
@@ -207,6 +211,10 @@ export class PricingService {
         memberTopupRequestSetting?.value,
         DEFAULT_MEMBER_TOPUP_REQUEST_ENABLED,
       ),
+      allowClientSystemTab: this.parseBooleanSetting(
+        allowClientSystemTabSetting?.value,
+        DEFAULT_ALLOW_CLIENT_SYSTEM_TAB,
+      ),
       autoCollapseIntervalSeconds: collapseSetting
         ? Math.max(0, isNaN(Number(collapseSetting.value)) ? DEFAULT_AUTO_COLLAPSE_INTERVAL_SECONDS : Number(collapseSetting.value))
         : DEFAULT_AUTO_COLLAPSE_INTERVAL_SECONDS,
@@ -242,6 +250,7 @@ export class PricingService {
     const hasLockScreenUrl = payload.lockScreenBackgroundUrl !== undefined;
     const hasAllowMemberWithdraw = payload.allowMemberWithdraw !== undefined;
     const hasAllowMemberTopupRequest = payload.allowMemberTopupRequest !== undefined;
+    const hasAllowClientSystemTab = payload.allowClientSystemTab !== undefined;
     const hasLockScreenInterval = payload.lockScreenIntervalSeconds !== undefined;
     const hasAutoCollapseInterval = payload.autoCollapseIntervalSeconds !== undefined;
     const hasGameLauncherPath = payload.gameLauncherPath !== undefined;
@@ -262,6 +271,7 @@ export class PricingService {
       !hasLockScreenUrl &&
       !hasAllowMemberWithdraw &&
       !hasAllowMemberTopupRequest &&
+      !hasAllowClientSystemTab &&
       !hasLockScreenInterval &&
       !hasAutoCollapseInterval &&
       !hasGameLauncherPath &&
@@ -338,6 +348,18 @@ export class PricingService {
         create: {
           key: CLIENT_MEMBER_TOPUP_REQUEST_ENABLED_KEY,
           value: allowMemberTopupRequest ? 'true' : 'false',
+        },
+      });
+    }
+
+    if (hasAllowClientSystemTab) {
+      const allowClientSystemTab = payload.allowClientSystemTab === true;
+      await this.prisma.appSetting.upsert({
+        where: { key: CLIENT_ALLOW_SYSTEM_TAB_KEY },
+        update: { value: allowClientSystemTab ? 'true' : 'false' },
+        create: {
+          key: CLIENT_ALLOW_SYSTEM_TAB_KEY,
+          value: allowClientSystemTab ? 'true' : 'false',
         },
       });
     }
@@ -952,6 +974,17 @@ export class PricingService {
       create: {
         key: CLIENT_MEMBER_TOPUP_REQUEST_ENABLED_KEY,
         value: DEFAULT_MEMBER_TOPUP_REQUEST_ENABLED ? 'true' : 'false',
+      },
+    });
+  }
+
+  private async ensureAllowClientSystemTabSetting() {
+    return this.prisma.appSetting.upsert({
+      where: { key: CLIENT_ALLOW_SYSTEM_TAB_KEY },
+      update: {},
+      create: {
+        key: CLIENT_ALLOW_SYSTEM_TAB_KEY,
+        value: DEFAULT_ALLOW_CLIENT_SYSTEM_TAB ? 'true' : 'false',
       },
     });
   }

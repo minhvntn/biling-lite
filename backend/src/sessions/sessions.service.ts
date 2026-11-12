@@ -282,9 +282,9 @@ export class SessionsService {
       return null;
     }
 
-    const shouldPreserveVipSession =
-      await this.hasActiveVipPresenceForPc(pcId);
-    if (shouldPreserveVipSession) {
+    const shouldPreserveMemberSession =
+      await this.hasActiveMemberPresenceForPc(pcId);
+    if (shouldPreserveMemberSession) {
       await this.logPreservedVipSessionIfStateChanged(
         pcId,
         activeSession.id,
@@ -583,6 +583,13 @@ export class SessionsService {
   private async hasActiveVipPresenceForPc(
     pcId: string,
   ): Promise<boolean> {
+    return this.hasActiveMemberPresenceForPc(pcId, true);
+  }
+
+  private async hasActiveMemberPresenceForPc(
+    pcId: string,
+    vipOnly = false,
+  ): Promise<boolean> {
     const latestPresence = await this.prisma.eventLog.findFirst({
       where: {
         pcId,
@@ -616,7 +623,11 @@ export class SessionsService {
       select: { memberType: true },
     });
 
-    return member?.memberType === 'VIP';
+    if (!member) {
+      return false;
+    }
+
+    return vipOnly ? member.memberType === 'VIP' : true;
   }
 
   private async logPreservedVipSessionIfStateChanged(

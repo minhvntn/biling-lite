@@ -57,7 +57,16 @@ public partial class LockScreenWindow : Window
         _idleTimer.Tick += IdleTimer_Tick;
         
         this.PreviewMouseDown += (s, e) => ResetIdleTimer();
-        this.PreviewKeyDown += (s, e) => ResetIdleTimer();
+        this.PreviewKeyDown += (s, e) =>
+        {
+            ResetIdleTimer();
+            if ((System.Windows.Input.Keyboard.Modifiers & (System.Windows.Input.ModifierKeys.Control | System.Windows.Input.ModifierKeys.Shift)) == (System.Windows.Input.ModifierKeys.Control | System.Windows.Input.ModifierKeys.Shift) && e.Key == System.Windows.Input.Key.S)
+            {
+                ServerTabItem.Visibility = Visibility.Visible;
+                LoginModeTabControl.SelectedItem = ServerTabItem;
+                e.Handled = true;
+            }
+        };
         this.Loaded += (s, e) => StartKeyboardHook();
 
         System.Windows.Input.InputManager.Current.PreProcessInput += (s, e) =>
@@ -190,6 +199,15 @@ public partial class LockScreenWindow : Window
     {
         GuestTabItem.Visibility = isEnabled ? Visibility.Visible : Visibility.Collapsed;
         if (!isEnabled && LoginModeTabControl.SelectedItem == GuestTabItem)
+        {
+            LoginModeTabControl.SelectedItem = MemberTabItem;
+        }
+    }
+
+    public void SetSystemTabEnabled(bool isEnabled)
+    {
+        ServerTabItem.Visibility = isEnabled ? Visibility.Visible : Visibility.Collapsed;
+        if (!isEnabled && LoginModeTabControl.SelectedItem == ServerTabItem)
         {
             LoginModeTabControl.SelectedItem = MemberTabItem;
         }

@@ -1,17 +1,17 @@
 import { fetchWithAuth } from './fetchWithAuth';
 import { API_BASE_URL } from '../lib/config';
 
-type CommandResponse = {
+export type CommandResponse = {
   id: string;
   pcId: string;
-  type: 'OPEN' | 'LOCK' | 'SHUTDOWN' | 'RESTART';
+  type: 'OPEN' | 'LOCK' | 'SHUTDOWN' | 'RESTART' | 'CLOSE_APPS';
   status: 'PENDING' | 'SENT' | 'ACK_SUCCESS' | 'ACK_FAILED' | 'TIMEOUT';
   errorMessage: string | null;
 };
 
 async function requestCommand(
   pcId: string,
-  action: 'open' | 'lock' | 'shutdown' | 'restart',
+  action: 'open' | 'lock' | 'shutdown' | 'restart' | 'close-apps',
 ): Promise<CommandResponse> {
   const response = await fetchWithAuth(`${API_BASE_URL}/pcs/${pcId}/${action}`, {
     method: 'POST',
@@ -64,6 +64,10 @@ export async function shutdownPc(pcId: string): Promise<CommandResponse> {
 
 export async function restartPc(pcId: string): Promise<CommandResponse> {
   return requestCommand(pcId, 'restart');
+}
+
+export async function closePcApps(pcId: string): Promise<CommandResponse> {
+  return requestCommand(pcId, 'close-apps');
 }
 
 export async function wakePc(pcId: string, macAddress: string): Promise<any> {

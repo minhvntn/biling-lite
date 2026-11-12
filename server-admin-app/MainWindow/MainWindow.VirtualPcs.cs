@@ -557,6 +557,8 @@ public partial class MainWindow : Window
                 selected.StartedAtText = "-";
                 selected.UsedText = "-";
                 selected.RemainingText = "-";
+                selected.PromoTimeText = "-";
+                selected.HasPromoHighlight = false;
                 selected.MoneyText = "-";
                 break;
 
@@ -609,6 +611,8 @@ public partial class MainWindow : Window
                 selected.StartedAtText = "-";
                 selected.UsedText = "-";
                 selected.RemainingText = "-";
+                selected.PromoTimeText = "-";
+                selected.HasPromoHighlight = false;
                 selected.MoneyText = "-";
                 selected.ServiceAmountRaw = 0;
                 selected.ServiceAmountText = "-";
@@ -629,6 +633,8 @@ public partial class MainWindow : Window
                 selected.StartedAtText = "-";
                 selected.UsedText = "-";
                 selected.RemainingText = "-";
+                selected.PromoTimeText = "-";
+                selected.HasPromoHighlight = false;
                 selected.MoneyText = "-";
                 selected.ServiceAmountRaw = 0;
                 selected.ServiceAmountText = "-";
@@ -779,6 +785,8 @@ public partial class MainWindow : Window
         StartedAtText = row.StartedAtText,
         UsedText = row.UsedText,
         RemainingText = row.RemainingText,
+        PromoTimeText = row.PromoTimeText,
+        HasPromoHighlight = row.HasPromoHighlight,
         MoneyText = row.MoneyText,
         ServiceAmountRaw = row.ServiceAmountRaw,
         ServiceAmountText = row.ServiceAmountText,
@@ -811,6 +819,8 @@ public partial class MainWindow : Window
             StartedAtText = dto.StartedAtText,
             UsedText = dto.UsedText,
             RemainingText = dto.RemainingText,
+            PromoTimeText = dto.PromoTimeText,
+            HasPromoHighlight = dto.HasPromoHighlight,
             MoneyText = dto.MoneyText,
             ServiceAmountRaw = dto.ServiceAmountRaw,
             ServiceAmountText = dto.ServiceAmountText,
@@ -882,6 +892,8 @@ public sealed class VirtualPcItemDto
     public string StartedAtText { get; set; } = string.Empty;
     public string UsedText { get; set; } = string.Empty;
     public string RemainingText { get; set; } = string.Empty;
+    public string PromoTimeText { get; set; } = string.Empty;
+    public bool HasPromoHighlight { get; set; }
     public string MoneyText { get; set; } = string.Empty;
     public decimal ServiceAmountRaw { get; set; }
     public string ServiceAmountText { get; set; } = string.Empty;

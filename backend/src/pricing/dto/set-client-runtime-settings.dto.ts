@@ -38,6 +38,11 @@ export class SetClientRuntimeSettingsDto {
   allowMemberTopupRequest?: boolean;
 
   @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  allowClientSystemTab?: boolean;
+
+  @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)

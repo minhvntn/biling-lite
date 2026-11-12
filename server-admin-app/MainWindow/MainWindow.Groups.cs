@@ -8,10 +8,90 @@ using System.Windows.Media;
 namespace Server.Admin.App;
 public partial class MainWindow : Window
 {
+    private sealed class GroupFilterOption
+    {
+        public string GroupId { get; init; } = string.Empty;
+        public string Label { get; init; } = string.Empty;
+        public GroupSummaryRow? Group { get; init; }
+    }
+
+    private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
+    {
+        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+        brush.Freeze();
+        return brush;
+    }
+
+    private static readonly SolidColorBrush GroupStatusActiveDotBrush = CreateFrozenBrush(0x25, 0x63, 0xEB);
+    private static readonly SolidColorBrush GroupStatusActiveTextBrush = CreateFrozenBrush(0x1D, 0x4E, 0xD8);
+    private static readonly SolidColorBrush GroupStatusActiveBgBrush = CreateFrozenBrush(0xEF, 0xF6, 0xFF);
+    private static readonly SolidColorBrush GroupStatusActiveBorderBrush = CreateFrozenBrush(0xBF, 0xDB, 0xFE);
+
+    private static readonly SolidColorBrush GroupStatusReadyDotBrush = CreateFrozenBrush(0x05, 0x96, 0x69);
+    private static readonly SolidColorBrush GroupStatusReadyTextBrush = CreateFrozenBrush(0x04, 0x78, 0x57);
+    private static readonly SolidColorBrush GroupStatusReadyBgBrush = CreateFrozenBrush(0xEC, 0xFD, 0xF5);
+    private static readonly SolidColorBrush GroupStatusReadyBorderBrush = CreateFrozenBrush(0xA7, 0xF3, 0xD0);
+
+    private static readonly SolidColorBrush GroupStatusBootingDotBrush = CreateFrozenBrush(0xD9, 0x77, 0x06);
+    private static readonly SolidColorBrush GroupStatusBootingTextBrush = CreateFrozenBrush(0xB4, 0x53, 0x09);
+    private static readonly SolidColorBrush GroupStatusBootingBgBrush = CreateFrozenBrush(0xFF, 0xFB, 0xEB);
+    private static readonly SolidColorBrush GroupStatusBootingBorderBrush = CreateFrozenBrush(0xFD, 0xE6, 0x8A);
+
+    private static readonly SolidColorBrush GroupStatusLostDotBrush = CreateFrozenBrush(0xDC, 0x26, 0x26);
+    private static readonly SolidColorBrush GroupStatusLostTextBrush = CreateFrozenBrush(0xB9, 0x1C, 0x1C);
+    private static readonly SolidColorBrush GroupStatusLostBgBrush = CreateFrozenBrush(0xFE, 0xF2, 0xF2);
+    private static readonly SolidColorBrush GroupStatusLostBorderBrush = CreateFrozenBrush(0xFE, 0xCA, 0xCA);
+
+    private static readonly SolidColorBrush GroupStatusOffDotBrush = CreateFrozenBrush(0x64, 0x74, 0x8B);
+    private static readonly SolidColorBrush GroupStatusOffTextBrush = CreateFrozenBrush(0x47, 0x55, 0x69);
+    private static readonly SolidColorBrush GroupStatusOffBgBrush = CreateFrozenBrush(0xF1, 0xF5, 0xF9);
+    private static readonly SolidColorBrush GroupStatusOffBorderBrush = CreateFrozenBrush(0xCB, 0xD5, 0xE1);
+
+    private static readonly SolidColorBrush GroupSelectionIdleBgBrush = CreateFrozenBrush(0xE2, 0xE8, 0xF0);
+    private static readonly SolidColorBrush GroupSelectionIdleBorderBrush = CreateFrozenBrush(0xCB, 0xD5, 0xE1);
+    private static readonly SolidColorBrush GroupSelectionIdleTextBrush = CreateFrozenBrush(0x47, 0x55, 0x69);
+
+    private string _selectedGroupFilterId = string.Empty;
+    private string _selectedQuickMoveGroupId = string.Empty;
+    private bool _isUpdatingGroupFilterControls;
+
+    private static (Brush Dot, Brush Text, Brush Bg, Brush Border) ResolveGroupMachineStatusVisual(
+        string? statusCode,
+        string? statusText)
+    {
+        if (string.Equals(statusCode, "IN_USE", StringComparison.OrdinalIgnoreCase))
+        {
+            return (GroupStatusActiveDotBrush, GroupStatusActiveTextBrush, GroupStatusActiveBgBrush, GroupStatusActiveBorderBrush);
+        }
+
+        if (string.Equals(statusCode, "ONLINE", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(statusCode, "LOCKED", StringComparison.OrdinalIgnoreCase))
+        {
+            return (GroupStatusReadyDotBrush, GroupStatusReadyTextBrush, GroupStatusReadyBgBrush, GroupStatusReadyBorderBrush);
+        }
+
+        if (string.Equals(statusCode, "BOOTING", StringComparison.OrdinalIgnoreCase))
+        {
+            return (GroupStatusBootingDotBrush, GroupStatusBootingTextBrush, GroupStatusBootingBgBrush, GroupStatusBootingBorderBrush);
+        }
+
+        if (!string.IsNullOrWhiteSpace(statusText) &&
+            statusText.Contains("Mất kết nối", StringComparison.OrdinalIgnoreCase))
+        {
+            return (GroupStatusLostDotBrush, GroupStatusLostTextBrush, GroupStatusLostBgBrush, GroupStatusLostBorderBrush);
+        }
+
+        return (GroupStatusOffDotBrush, GroupStatusOffTextBrush, GroupStatusOffBgBrush, GroupStatusOffBorderBrush);
+    }
+
     private async Task RefreshGroupsAsync(bool forceReloadPricing = false)
     {
         var selectedGroupId = _selectedGroupSummaryId ?? (GroupSummaryDataGrid.SelectedItem as GroupSummaryRow)?.GroupId;
         var selectedGroupMachinePcId = _selectedGroupMachinePcId ?? (GroupMachinesDataGrid.SelectedItem as GroupMachineRow)?.PcId;
+        var previouslySelectedPcIds = GroupMachinesDataGrid.SelectedItems
+            .OfType<GroupMachineRow>()
+            .Select(x => x.PcId)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         if (forceReloadPricing || _pricingSettings is null)
         {
@@ -106,6 +186,7 @@ public partial class MainWindow : Window
                      .OrderBy(x => x.Group.Name)
                      .ThenBy(x => x.Machine.Name))
         {
+            var statusVisual = ResolveGroupMachineStatusVisual(row.Machine.StatusCode, row.Machine.StatusText);
             _groupMachineRows.Add(new GroupMachineRow
             {
                 PcId = row.Machine.Id,
@@ -115,25 +196,24 @@ public partial class MainWindow : Window
                 MemberHourlyRate = row.Group.MemberHourlyRate > 0 ? row.Group.MemberHourlyRate : row.Group.HourlyRate,
                 MachineName = row.Machine.Name,
                 AgentId = row.Machine.AgentId,
+                StatusCode = row.Machine.StatusCode,
                 StatusText = row.Machine.StatusText,
+                StatusBrush = statusVisual.Dot,
+                StatusIconBrush = statusVisual.Text,
+                StatusBadgeBackground = statusVisual.Bg,
+                StatusBadgeBorderBrush = statusVisual.Border,
                 IpAddress = row.Machine.IpAddress,
                 LastSeenAtText = row.Machine.LastSeenAtText,
             });
         }
 
-        if (!string.IsNullOrWhiteSpace(selectedGroupMachinePcId))
+        if (GroupsCountBadgeTextBlock is not null)
         {
-            var selectedMachineRow = _groupMachineRows.FirstOrDefault(x =>
-                string.Equals(x.PcId, selectedGroupMachinePcId, StringComparison.OrdinalIgnoreCase));
-            if (selectedMachineRow is not null)
-            {
-                if (!ReferenceEquals(GroupMachinesDataGrid.SelectedItem, selectedMachineRow))
-                {
-                    GroupMachinesDataGrid.SelectedItem = selectedMachineRow;
-                }
-                _selectedGroupMachinePcId = selectedMachineRow.PcId;
-            }
+            GroupsCountBadgeTextBlock.Text = _groupSummaryRows.Count.ToString();
         }
+
+        SyncGroupFilterAndQuickMoveControls();
+        ApplyGroupMachinesFilter(previouslySelectedPcIds, selectedGroupMachinePcId);
 
         var totalMachines = _allMachineRows.Count;
         var totalOnline = _allMachineRows.Count(x => x.StatusCode == "ONLINE" || x.StatusCode == "IN_USE");
@@ -356,12 +436,35 @@ public partial class MainWindow : Window
 
     private void GroupMachinesDataGrid_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
+        StopGroupMachinesSmoothScroll();
+
+        if (e.OriginalSource is DependencyObject sourceObj)
+        {
+            var checkBox = FindAncestor<CheckBox>(sourceObj);
+            if (checkBox is not null)
+            {
+                var clickedRow = FindAncestor<DataGridRow>(checkBox);
+                if (clickedRow is not null)
+                {
+                    clickedRow.IsSelected = !clickedRow.IsSelected;
+                    clickedRow.Focus();
+                    if (clickedRow.Item is GroupMachineRow checkedMachine)
+                    {
+                        _selectedGroupMachinePcId = checkedMachine.PcId;
+                    }
+                    _draggingGroupMachine = null;
+                    e.Handled = true;
+                    return;
+                }
+            }
+        }
+
         _groupMachineDragStartPoint = e.GetPosition(this);
         _draggingGroupMachine = TryGetDataGridRowItem<GroupMachineRow>(e.OriginalSource as DependencyObject);
 
         if (_draggingGroupMachine is not null)
         {
-            if (!GroupMachinesDataGrid.SelectedItems.Contains(_draggingGroupMachine))
+            if (Keyboard.Modifiers == ModifierKeys.None && !GroupMachinesDataGrid.SelectedItems.Contains(_draggingGroupMachine))
             {
                 GroupMachinesDataGrid.SelectedItem = _draggingGroupMachine;
             }
@@ -440,15 +543,21 @@ public partial class MainWindow : Window
             return;
         }
 
+        var selectedMachines = GroupMachinesDataGrid.SelectedItems.OfType<GroupMachineRow>().ToList();
+        if (selectedMachines.Count == 0)
+        {
+            selectedMachines.Add(selectedMachine);
+        }
+
         foreach (var group in groups)
         {
-            var isCurrent = string.Equals(selectedMachine.GroupId, group.GroupId, StringComparison.OrdinalIgnoreCase);
+            var allAlreadyInGroup = selectedMachines.All(m => string.Equals(m.GroupId, group.GroupId, StringComparison.OrdinalIgnoreCase));
             var item = new MenuItem
             {
-                Header = $"{group.GroupName} (Mặc định {group.HourlyRate:N0}, Hội viên {group.MemberHourlyRate:N0})",
+                Header = $"{group.GroupName} (Khách {group.HourlyRate:N0} đ • Hội viên {group.MemberHourlyRate:N0} đ)",
                 IsCheckable = true,
-                IsChecked = isCurrent,
-                IsEnabled = !isCurrent,
+                IsChecked = selectedMachines.Count == 1 && allAlreadyInGroup,
+                IsEnabled = !allAlreadyInGroup,
                 Tag = group,
             };
 
@@ -464,47 +573,65 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (GroupMachinesDataGrid.SelectedItem is not GroupMachineRow selectedMachine)
+        var selectedMachines = GroupMachinesDataGrid.SelectedItems
+            .OfType<GroupMachineRow>()
+            .ToList();
+        if (selectedMachines.Count == 0 && GroupMachinesDataGrid.SelectedItem is GroupMachineRow singleMachine)
+        {
+            selectedMachines.Add(singleMachine);
+        }
+
+        if (selectedMachines.Count == 0)
         {
             MessageBox.Show("Vui lòng chọn máy trước.", "Server Admin", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
         GroupSummaryDataGrid.SelectedItem = targetGroup;
-        await AssignMachineToGroupAsync(selectedMachine, targetGroup);
+        if (selectedMachines.Count == 1)
+        {
+            await AssignMachineToGroupAsync(selectedMachines[0], targetGroup);
+        }
+        else
+        {
+            await AssignMachinesToGroupAsync(selectedMachines, targetGroup);
+        }
     }
 
     private void GroupSummaryDataGridRow_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (sender is not DataGridRow row)
+        if (sender is ListBoxItem listBoxItem)
         {
+            listBoxItem.IsSelected = true;
+            listBoxItem.Focus();
+            if (listBoxItem.Content is GroupSummaryRow listGroup)
+            {
+                _selectedGroupSummaryId = listGroup.GroupId;
+            }
             return;
         }
 
-        row.IsSelected = true;
-        row.Focus();
-        if (row.Item is GroupSummaryRow group)
+        if (sender is DataGridRow row)
         {
-            _selectedGroupSummaryId = group.GroupId;
+            row.IsSelected = true;
+            row.Focus();
+            if (row.Item is GroupSummaryRow group)
+            {
+                _selectedGroupSummaryId = group.GroupId;
+            }
         }
     }
 
     private void GroupSummaryDataGrid_ContextMenuOpening(object sender, ContextMenuEventArgs e)
     {
-        if (sender is not DataGrid dataGrid)
+        var selectedGroup = GroupSummaryDataGrid.SelectedItem as GroupSummaryRow;
+        if (selectedGroup is null && e.OriginalSource is DependencyObject sourceObj)
         {
-            e.Handled = true;
-            return;
-        }
-
-        GroupSummaryRow? selectedGroup = dataGrid.SelectedItem as GroupSummaryRow;
-        if (selectedGroup is null)
-        {
-            var rowFromPoint = TryGetDataGridRowItem<GroupSummaryRow>(e.OriginalSource as DependencyObject);
-            if (rowFromPoint is not null)
+            selectedGroup = FindAncestor<ListBoxItem>(sourceObj)?.Content as GroupSummaryRow
+                ?? TryGetDataGridRowItem<GroupSummaryRow>(sourceObj);
+            if (selectedGroup is not null)
             {
-                dataGrid.SelectedItem = rowFromPoint;
-                selectedGroup = rowFromPoint;
+                GroupSummaryDataGrid.SelectedItem = selectedGroup;
             }
         }
 
@@ -704,27 +831,471 @@ public partial class MainWindow : Window
         {
             _selectedGroupMachinePcId = row.PcId;
         }
+        else if (GroupMachinesDataGrid.SelectedItems.Count == 0)
+        {
+            _selectedGroupMachinePcId = null;
+        }
+
+        UpdateGroupSelectionSummary();
     }
 
     private void GroupMachinesSearchTextBox_TextChanged(object sender, TextChangedEventArgs e)
     {
-        var text = GroupMachinesSearchTextBox.Text.Trim();
-        if (string.IsNullOrWhiteSpace(text))
+        ApplyGroupMachinesFilter();
+    }
+
+    private void GroupFilterComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isUpdatingGroupFilterControls)
+        {
+            return;
+        }
+
+        _selectedGroupFilterId = (GroupFilterComboBox.SelectedItem as GroupFilterOption)?.GroupId ?? string.Empty;
+        ApplyGroupMachinesFilter();
+    }
+
+    private void GroupMachinesSearchClearButton_Click(object sender, RoutedEventArgs e)
+    {
+        GroupMachinesSearchTextBox.Clear();
+        GroupMachinesSearchTextBox.Focus();
+    }
+
+    private void GroupMachinesResetFiltersButton_Click(object sender, RoutedEventArgs e)
+    {
+        _selectedGroupFilterId = string.Empty;
+        if (GroupFilterComboBox.Items.Count > 0)
+        {
+            GroupFilterComboBox.SelectedIndex = 0;
+        }
+        GroupMachinesSearchTextBox.Clear();
+        ApplyGroupMachinesFilter();
+    }
+
+    private void GroupMachinesSelectAllCheckBox_Click(object sender, RoutedEventArgs e)
+    {
+        var visibleCount = GroupMachinesDataGrid.Items.Count;
+        if (visibleCount == 0)
+        {
+            GroupMachinesDataGrid.UnselectAll();
+            UpdateGroupSelectionSummary();
+            return;
+        }
+
+        if (GroupMachinesDataGrid.SelectedItems.Count >= visibleCount)
+        {
+            GroupMachinesDataGrid.UnselectAll();
+        }
+        else
+        {
+            GroupMachinesDataGrid.SelectAll();
+        }
+
+        UpdateGroupSelectionSummary();
+    }
+
+    private void GroupMachinesSelectAllButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (GroupMachinesDataGrid.Items.Count > 0)
+        {
+            GroupMachinesDataGrid.SelectAll();
+            GroupMachinesDataGrid.Focus();
+        }
+    }
+
+    private void GroupMachinesClearSelectionButton_Click(object sender, RoutedEventArgs e)
+    {
+        GroupMachinesDataGrid.UnselectAll();
+    }
+
+    private void GroupQuickMoveComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isUpdatingGroupFilterControls)
+        {
+            return;
+        }
+
+        _selectedQuickMoveGroupId = (GroupQuickMoveComboBox.SelectedItem as GroupFilterOption)?.GroupId ?? string.Empty;
+        UpdateGroupSelectionSummary();
+    }
+
+    private async void GroupQuickMoveButton_Click(object sender, RoutedEventArgs e)
+    {
+        var selectedMachines = GroupMachinesDataGrid.SelectedItems
+            .OfType<GroupMachineRow>()
+            .ToList();
+        if (selectedMachines.Count == 0)
+        {
+            MessageBox.Show("Vui lòng chọn ít nhất 1 máy để chuyển nhóm.", "Server Admin", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var targetGroup = (GroupQuickMoveComboBox.SelectedItem as GroupFilterOption)?.Group;
+        if (targetGroup is null)
+        {
+            MessageBox.Show("Vui lòng chọn nhóm đích.", "Server Admin", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var machinesToMove = selectedMachines
+            .Where(x => !string.Equals(x.GroupId, targetGroup.GroupId, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (machinesToMove.Count == 0)
+        {
+            MessageBox.Show($"Các máy đã chọn đều đang thuộc nhóm \"{targetGroup.GroupName}\".", "Server Admin", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        GroupQuickMoveButton.IsEnabled = false;
+        try
+        {
+            await AssignMachinesToGroupAsync(machinesToMove, targetGroup);
+        }
+        finally
+        {
+            UpdateGroupSelectionSummary();
+        }
+    }
+
+    private void SyncGroupFilterAndQuickMoveControls()
+    {
+        if (GroupFilterComboBox is null || GroupQuickMoveComboBox is null)
+        {
+            return;
+        }
+
+        _isUpdatingGroupFilterControls = true;
+        try
+        {
+            var filterOptions = new List<GroupFilterOption>
+            {
+                new GroupFilterOption
+                {
+                    GroupId = string.Empty,
+                    Label = $"Tất cả nhóm ({_groupMachineRows.Count})",
+                    Group = null,
+                }
+            };
+
+            foreach (var group in _groupSummaryRows)
+            {
+                filterOptions.Add(new GroupFilterOption
+                {
+                    GroupId = group.GroupId,
+                    Label = $"{group.GroupName} ({group.Total})",
+                    Group = group,
+                });
+            }
+
+            GroupFilterComboBox.ItemsSource = filterOptions;
+            var selectedFilter = filterOptions.FirstOrDefault(x =>
+                string.Equals(x.GroupId, _selectedGroupFilterId, StringComparison.OrdinalIgnoreCase))
+                ?? filterOptions.First();
+            GroupFilterComboBox.SelectedItem = selectedFilter;
+            _selectedGroupFilterId = selectedFilter.GroupId;
+
+            var targetOptions = _groupSummaryRows
+                .Select(group => new GroupFilterOption
+                {
+                    GroupId = group.GroupId,
+                    Label = $"{group.GroupName} ({group.HourlyRate:N0} đ)",
+                    Group = group,
+                })
+                .ToList();
+
+            GroupQuickMoveComboBox.ItemsSource = targetOptions;
+            if (targetOptions.Count > 0)
+            {
+                var selectedTarget = targetOptions.FirstOrDefault(x =>
+                    string.Equals(x.GroupId, _selectedQuickMoveGroupId, StringComparison.OrdinalIgnoreCase))
+                    ?? targetOptions.FirstOrDefault(x => x.Group is { IsDefault: false })
+                    ?? targetOptions.First();
+                GroupQuickMoveComboBox.SelectedItem = selectedTarget;
+                _selectedQuickMoveGroupId = selectedTarget.GroupId;
+            }
+            else
+            {
+                GroupQuickMoveComboBox.SelectedItem = null;
+                _selectedQuickMoveGroupId = string.Empty;
+            }
+        }
+        finally
+        {
+            _isUpdatingGroupFilterControls = false;
+        }
+    }
+
+    private void ApplyGroupMachinesFilter(
+        HashSet<string>? restoreSelectedPcIds = null,
+        string? restoreSinglePcId = null)
+    {
+        if (GroupMachinesDataGrid is null || GroupMachinesSearchTextBox is null)
+        {
+            return;
+        }
+
+        var searchText = GroupMachinesSearchTextBox.Text.Trim();
+        var hasSearch = !string.IsNullOrWhiteSpace(searchText);
+        if (GroupMachinesSearchPlaceholder is not null)
+        {
+            GroupMachinesSearchPlaceholder.Visibility = hasSearch ? Visibility.Collapsed : Visibility.Visible;
+        }
+        if (GroupMachinesSearchClearButton is not null)
+        {
+            GroupMachinesSearchClearButton.Visibility = hasSearch ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        IEnumerable<GroupMachineRow> query = _groupMachineRows;
+        if (!string.IsNullOrWhiteSpace(_selectedGroupFilterId))
+        {
+            query = query.Where(x => string.Equals(x.GroupId, _selectedGroupFilterId, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (hasSearch)
+        {
+            var lower = searchText.ToLowerInvariant();
+            query = query.Where(x =>
+                (x.MachineName?.ToLowerInvariant().Contains(lower) == true) ||
+                (x.GroupName?.ToLowerInvariant().Contains(lower) == true) ||
+                (x.IpAddress?.ToLowerInvariant().Contains(lower) == true) ||
+                (x.StatusText?.ToLowerInvariant().Contains(lower) == true));
+        }
+
+        var filtered = (string.IsNullOrWhiteSpace(_selectedGroupFilterId) && !hasSearch)
+            ? null
+            : query.ToList();
+
+        if (filtered is null)
         {
             GroupMachinesDataGrid.ItemsSource = _groupMachineRows;
         }
         else
         {
-            var lower = text.ToLowerInvariant();
-            GroupMachinesDataGrid.ItemsSource = _groupMachineRows.Where(x => 
-                (x.MachineName?.ToLowerInvariant().Contains(lower) == true) ||
-                (x.GroupName?.ToLowerInvariant().Contains(lower) == true) ||
-                (x.IpAddress?.ToLowerInvariant().Contains(lower) == true)
-            ).ToList();
+            GroupMachinesDataGrid.ItemsSource = filtered;
+        }
+
+        var visibleRows = filtered ?? (IList<GroupMachineRow>)_groupMachineRows;
+        if (restoreSelectedPcIds is not null && restoreSelectedPcIds.Count > 0)
+        {
+            GroupMachinesDataGrid.UnselectAll();
+            foreach (var row in visibleRows)
+            {
+                if (restoreSelectedPcIds.Contains(row.PcId))
+                {
+                    GroupMachinesDataGrid.SelectedItems.Add(row);
+                }
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(restoreSinglePcId))
+        {
+            var matched = visibleRows.FirstOrDefault(x =>
+                string.Equals(x.PcId, restoreSinglePcId, StringComparison.OrdinalIgnoreCase));
+            if (matched is not null && !ReferenceEquals(GroupMachinesDataGrid.SelectedItem, matched))
+            {
+                GroupMachinesDataGrid.SelectedItem = matched;
+                _selectedGroupMachinePcId = matched.PcId;
+            }
+        }
+
+        var visibleCount = visibleRows.Count;
+        var totalCount = _groupMachineRows.Count;
+        if (GroupMachinesCountTextBlock is not null)
+        {
+            GroupMachinesCountTextBlock.Text = visibleCount == totalCount
+                ? $"{totalCount} máy"
+                : $"{visibleCount} / {totalCount} máy";
+        }
+
+        if (GroupMachinesEmptyStatePanel is not null)
+        {
+            GroupMachinesEmptyStatePanel.Visibility = visibleCount == 0 && totalCount > 0
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+
+        UpdateGroupSelectionSummary();
+    }
+
+    private void UpdateGroupSelectionSummary()
+    {
+        if (GroupMachinesDataGrid is null || GroupMachinesSelectionTextBlock is null)
+        {
+            return;
+        }
+
+        var selectedCount = GroupMachinesDataGrid.SelectedItems.Count;
+        var visibleCount = GroupMachinesDataGrid.Items.Count;
+        var hasSelection = selectedCount > 0;
+        var hasTargetGroup = GroupQuickMoveComboBox?.SelectedItem is GroupFilterOption { Group: not null };
+
+        if (hasSelection)
+        {
+            GroupMachinesSelectionTextBlock.Text = $"Đã chọn {selectedCount} máy";
+            GroupMachinesSelectionTextBlock.Foreground = GroupStatusActiveTextBrush;
+            if (GroupMachinesSelectionPillBorder is not null)
+            {
+                GroupMachinesSelectionPillBorder.Background = GroupStatusActiveBgBrush;
+                GroupMachinesSelectionPillBorder.BorderBrush = GroupStatusActiveBorderBrush;
+            }
+        }
+        else
+        {
+            GroupMachinesSelectionTextBlock.Text = "Chưa chọn máy";
+            GroupMachinesSelectionTextBlock.Foreground = GroupSelectionIdleTextBrush;
+            if (GroupMachinesSelectionPillBorder is not null)
+            {
+                GroupMachinesSelectionPillBorder.Background = GroupSelectionIdleBgBrush;
+                GroupMachinesSelectionPillBorder.BorderBrush = GroupSelectionIdleBorderBrush;
+            }
+        }
+
+        if (GroupMachinesSelectAllButton is not null)
+        {
+            GroupMachinesSelectAllButton.IsEnabled = visibleCount > 0 && selectedCount < visibleCount;
+        }
+
+        if (GroupMachinesClearSelectionButton is not null)
+        {
+            GroupMachinesClearSelectionButton.IsEnabled = hasSelection;
+        }
+
+        if (GroupQuickMoveButton is not null)
+        {
+            GroupQuickMoveButton.IsEnabled = hasSelection && hasTargetGroup;
+            GroupQuickMoveButton.Content = hasSelection ? $"Chuyển ({selectedCount})" : "Chuyển nhóm";
+        }
+
+        if (GroupMachinesSelectAllCheckBox is not null)
+        {
+            GroupMachinesSelectAllCheckBox.IsEnabled = visibleCount > 0;
+            GroupMachinesSelectAllCheckBox.IsChecked = visibleCount == 0 || selectedCount == 0
+                ? false
+                : (selectedCount >= visibleCount ? true : null);
         }
     }
 
+    private ScrollViewer? _groupMachinesScrollViewer;
+    private double _groupMachinesVirtualOffset;
+    private double _groupMachinesTargetVerticalOffset;
+    private bool _isGroupMachinesSmoothScrollHooked;
+    private long _lastGroupMachinesScrollTimestamp;
 
+    private static TChild? FindVisualChild<TChild>(DependencyObject parent) where TChild : DependencyObject
+    {
+        var count = VisualTreeHelper.GetChildrenCount(parent);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is TChild match)
+            {
+                return match;
+            }
+
+            var nested = FindVisualChild<TChild>(child);
+            if (nested is not null)
+            {
+                return nested;
+            }
+        }
+
+        return null;
+    }
+
+    private ScrollViewer? EnsureGroupMachinesScrollViewer()
+    {
+        if (_groupMachinesScrollViewer is { IsLoaded: false })
+        {
+            _groupMachinesScrollViewer = null;
+        }
+
+        if (_groupMachinesScrollViewer is null && GroupMachinesDataGrid is not null)
+        {
+            _groupMachinesScrollViewer = FindVisualChild<ScrollViewer>(GroupMachinesDataGrid);
+        }
+
+        return _groupMachinesScrollViewer;
+    }
+
+    private void StopGroupMachinesSmoothScroll()
+    {
+        if (_isGroupMachinesSmoothScrollHooked)
+        {
+            CompositionTarget.Rendering -= GroupMachinesSmoothScroll_Rendering;
+            _isGroupMachinesSmoothScrollHooked = false;
+        }
+    }
+
+    private void GroupMachinesDataGrid_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        var sv = EnsureGroupMachinesScrollViewer();
+        if (sv is null || e.Delta == 0 || sv.ScrollableHeight <= 0)
+        {
+            return;
+        }
+
+        if (!_isGroupMachinesSmoothScrollHooked)
+        {
+            _groupMachinesVirtualOffset = sv.VerticalOffset;
+            _groupMachinesTargetVerticalOffset = sv.VerticalOffset;
+            _lastGroupMachinesScrollTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+            CompositionTarget.Rendering += GroupMachinesSmoothScroll_Rendering;
+            _isGroupMachinesSmoothScrollHooked = true;
+        }
+
+        var wheelStep = (e.Delta / 120.0) * 135.0;
+        _groupMachinesTargetVerticalOffset = Math.Clamp(
+            _groupMachinesTargetVerticalOffset - wheelStep,
+            0,
+            sv.ScrollableHeight);
+
+        e.Handled = true;
+    }
+
+    private void GroupMachinesSmoothScroll_Rendering(object? sender, EventArgs e)
+    {
+        var sv = _groupMachinesScrollViewer;
+        if (sv is null || !sv.IsVisible || sv.ScrollableHeight <= 0)
+        {
+            StopGroupMachinesSmoothScroll();
+            return;
+        }
+
+        var now = System.Diagnostics.Stopwatch.GetTimestamp();
+        var elapsedSeconds = Math.Clamp(
+            (now - _lastGroupMachinesScrollTimestamp) / (double)System.Diagnostics.Stopwatch.Frequency,
+            0.001,
+            0.05);
+        _lastGroupMachinesScrollTimestamp = now;
+
+        var target = Math.Clamp(_groupMachinesTargetVerticalOffset, 0, sv.ScrollableHeight);
+        var diff = target - _groupMachinesVirtualOffset;
+
+        if (Math.Abs(diff) < 0.75)
+        {
+            _groupMachinesVirtualOffset = target;
+            sv.ScrollToVerticalOffset(target);
+            StopGroupMachinesSmoothScroll();
+            return;
+        }
+
+        var factor = 1.0 - Math.Exp(-18.0 * elapsedSeconds);
+        _groupMachinesVirtualOffset += diff * factor;
+        sv.ScrollToVerticalOffset(_groupMachinesVirtualOffset);
+    }
+
+    private void GroupMachinesDataGrid_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key is Key.Up or Key.Down or Key.PageUp or Key.PageDown or Key.Home or Key.End)
+        {
+            StopGroupMachinesSmoothScroll();
+        }
+    }
+
+    private void GroupMachinesDataGrid_Unloaded(object sender, RoutedEventArgs e)
+    {
+        StopGroupMachinesSmoothScroll();
+        _groupMachinesScrollViewer = null;
+    }
 
     private void GroupMachinesDataGrid_MouseMove(object sender, MouseEventArgs e)
     {

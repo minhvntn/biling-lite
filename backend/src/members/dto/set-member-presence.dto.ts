@@ -28,4 +28,8 @@ export class SetMemberPresenceDto {
   @MaxLength(120)
   @Transform(({ value }: { value?: string }) => value?.trim() || undefined)
   fullName?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  isResume?: boolean;
 }

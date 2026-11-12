@@ -43,6 +43,8 @@ public sealed class AgentSocketService : IAsyncDisposable
     public Action<string?, string?>? MachineInfoHandler { get; set; }
     public Action? WebsiteLogSettingsChangedHandler { get; set; }
     public Action? WebsiteLogsClearedHandler { get; set; }
+    public Func<bool>? HasLocalActiveSessionProvider { get; set; }
+    public Action<bool, string?, string?, int, decimal?>? SessionAckStateHandler { get; set; }
 
     public AgentSocketService(
         AgentSettings settings,
@@ -245,11 +247,23 @@ public sealed class AgentSocketService : IAsyncDisposable
                 }
             }
 
+            var hasActiveSession = !element.TryGetProperty("hasActiveSession", out var activeProp) ||
+                activeProp.ValueKind != JsonValueKind.False;
+            string? lastClosedReason = element.TryGetProperty("lastClosedReason", out var reasonProp) &&
+                reasonProp.ValueKind == JsonValueKind.String
+                ? reasonProp.GetString()
+                : null;
+            string? ackStatus = element.TryGetProperty("status", out var statusProp) &&
+                statusProp.ValueKind == JsonValueKind.String
+                ? statusProp.GetString()
+                : null;
+
             if (element.TryGetProperty("elapsedSeconds", out var elapsed))
             {
                 var el = elapsed.GetInt32();
                 _elapsedSecondsHandler?.Invoke(el);
                 SessionBillingHandler?.Invoke(el, estimatedAmount);
+                SessionAckStateHandler?.Invoke(hasActiveSession, lastClosedReason, ackStatus, el, estimatedAmount);
             }
             else if (estimatedAmount.HasValue)
             {
@@ -394,11 +408,23 @@ public sealed class AgentSocketService : IAsyncDisposable
                 }
             }
 
+            var hasActiveSession = !element.TryGetProperty("hasActiveSession", out var activeProp) ||
+                activeProp.ValueKind != JsonValueKind.False;
+            string? lastClosedReason = element.TryGetProperty("lastClosedReason", out var reasonProp) &&
+                reasonProp.ValueKind == JsonValueKind.String
+                ? reasonProp.GetString()
+                : null;
+            string? ackStatus = element.TryGetProperty("status", out var statusProp) &&
+                statusProp.ValueKind == JsonValueKind.String
+                ? statusProp.GetString()
+                : null;
+
             if (element.TryGetProperty("elapsedSeconds", out var elapsed))
             {
                 var el = elapsed.GetInt32();
                 _elapsedSecondsHandler?.Invoke(el);
                 SessionBillingHandler?.Invoke(el, estimatedAmount);
+                SessionAckStateHandler?.Invoke(hasActiveSession, lastClosedReason, ackStatus, el, estimatedAmount);
             }
             else if (estimatedAmount.HasValue)
             {
@@ -776,6 +802,17 @@ public sealed class AgentSocketService : IAsyncDisposable
         return false;
     }
 
+    private object BuildHelloPayload() => new
+    {
+        agentId = _settings.AgentId,
+        hostname = Environment.MachineName,
+        ip = string.Empty,
+        macAddress = _deviceMacAddress,
+        version = "0.1.0",
+        hasLocalActiveSession = HasLocalActiveSessionProvider?.Invoke() ?? false,
+        at = DateTimeOffset.UtcNow.ToString("O"),
+    };
+
     private async Task EmitHelloAsync()
     {
         if (_socket is null)
@@ -783,15 +820,47 @@ public sealed class AgentSocketService : IAsyncDisposable
             return;
         }
 
-        await _socket.EmitAsync("agent.hello", new
+        await _socket.EmitAsync("agent.hello", BuildHelloPayload());
+    }
+
+    public async Task HandleSystemResumeAsync()
+    {
+        if (_socket is null)
         {
-            agentId = _settings.AgentId,
-            hostname = Environment.MachineName,
-            ip = string.Empty,
-            macAddress = _deviceMacAddress,
-            version = "0.1.0",
-            at = DateTimeOffset.UtcNow.ToString("O"),
-        });
+            return;
+        }
+
+        try
+        {
+            if (_socket.Connected)
+            {
+                await EmitHelloAsync().WaitAsync(TimeSpan.FromSeconds(3));
+                await EmitHeartbeatAsync().WaitAsync(TimeSpan.FromSeconds(3));
+                return;
+            }
+        }
+        catch (Exception ex)
+        {
+            await _logger.WarnAsync($"Stale socket after system resume, forcing reconnect: {ex.Message}");
+        }
+
+        try
+        {
+            await _socket.DisconnectAsync();
+        }
+        catch
+        {
+            // Half-open sockets may throw when closing after sleep.
+        }
+
+        try
+        {
+            await _socket.ConnectAsync();
+        }
+        catch (Exception ex)
+        {
+            await _logger.WarnAsync($"Immediate reconnect after system resume deferred to retry loop: {ex.Message}");
+        }
     }
 
     private async Task EmitHeartbeatAsync()

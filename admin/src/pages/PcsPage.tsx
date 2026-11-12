@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { io } from 'socket.io-client';
-import { lockPc, openPc, guestOpenPc, shutdownPc, restartPc, wakePc } from '../api/commands';
+import { lockPc, openPc, guestOpenPc, shutdownPc, restartPc, wakePc, closePcApps } from '../api/commands';
 import { fetchPcs } from '../api/pcs';
 
 import {
@@ -56,19 +56,39 @@ function statusText(status: string): string {
   }
 }
 
-function statusClass(status: string): string {
+const EMPTY_CARD_HINTS: Record<string, { icon: string; text: string; color?: string }> = {
+  ONLINE: { icon: '⚡', text: 'Chạm để mở', color: '#16a34a' },
+  LOCKED: { icon: '🔒', text: 'Chạm để xử lý', color: '#0284c7' },
+  BOOTING: { icon: '⏳', text: 'Vui lòng đợi', color: '#b45309' },
+};
+
+function statusColorClass(status: string): string {
   switch (status) {
     case 'IN_USE':
-      return 'status-cell status-in-use';
+      return 'status-in-use';
     case 'LOCKED':
-      return 'status-cell status-locked';
+      return 'status-locked';
     case 'ONLINE':
-      return 'status-cell status-online';
+      return 'status-online';
     case 'BOOTING':
-      return 'status-cell status-booting';
+      return 'status-booting';
     default:
-      return 'status-cell status-offline';
+      return 'status-offline';
   }
+}
+
+function renderStatusDot(status: string) {
+  const label = statusText(status);
+  return (
+    <span
+      className={`status-dot-badge ${statusColorClass(status)}`}
+      title={label}
+      aria-label={label}
+      role="img"
+    >
+      <span className="status-dot-core" />
+    </span>
+  );
 }
 
 function getPcIconPath(pc: PcListItem): string {
@@ -83,7 +103,7 @@ function getPcIconPath(pc: PcListItem): string {
 }
 
 export function PcsPage() {
-  type PowerActionType = 'restart' | 'shutdown';
+  type PowerActionType = 'restart' | 'shutdown' | 'close-apps';
   const [pcs, setPcs] = useState<PcListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -99,7 +119,7 @@ export function PcsPage() {
   const [selectedPc, setSelectedPc] = useState<PcListItem | null>(null);
   const [showDrawer, setShowDrawer] = useState(false);
   const [drawerTab, setDrawerTab] = useState<'session' | 'service' | 'topup'>('session');
-  
+
   // Drawer data & action loading states
   const [unpaidOrders, setUnpaidOrders] = useState<PcServiceOrder[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(false);
@@ -189,6 +209,14 @@ export function PcsPage() {
     return () => window.clearInterval(interval);
   }, []);
 
+  // Periodic background auto-sync from server every 15s to keep all PC times & balances in sync
+  useEffect(() => {
+    const syncInterval = window.setInterval(() => {
+      void loadPcs();
+    }, 15000);
+    return () => window.clearInterval(syncInterval);
+  }, []);
+
   // Removed Debounced Member Search
 
   // When drawer selected PC updates, refresh its unpaid orders
@@ -225,7 +253,7 @@ export function PcsPage() {
       const statusOk = statusFilter === 'ALL' ? true : pc.status === statusFilter;
       const keywordOk = keyword
         ? pc.name.toLowerCase().includes(keyword) ||
-          pc.agentId.toLowerCase().includes(keyword)
+        pc.agentId.toLowerCase().includes(keyword)
         : true;
       return statusOk && keywordOk;
     });
@@ -294,7 +322,15 @@ export function PcsPage() {
 
   const handleLock = async () => {
     if (!selectedPc) return;
-    if (!window.confirm(`Xác nhận khóa máy & thanh toán cho ${selectedPc.name}?`)) return;
+    const isVip = Boolean(selectedPc.activeMember && selectedPc.activeMember.memberType?.toUpperCase() === 'VIP');
+    const confirmMsg = selectedPc.activeMember
+      ? (isVip
+        ? `Xác nhận khóa máy & thanh toán cho VIP ${selectedPc.activeMember.username}?`
+        : (unpaidOrders.length > 0
+          ? `Xác nhận thu tiền dịch vụ (${formatMoney(getUnpaidServicesTotal(unpaidOrders))}) & khóa máy cho ${selectedPc.name}?`
+          : `Xác nhận khóa máy & kết thúc phiên chơi cho hội viên ${selectedPc.activeMember.username}?`))
+      : `Xác nhận khóa máy & thanh toán cho ${selectedPc.name}?`;
+    if (!window.confirm(confirmMsg)) return;
     setActionPending(true);
     setDrawerError(null);
     setDrawerSuccess(null);
@@ -321,9 +357,16 @@ export function PcsPage() {
       if (action === 'shutdown') {
         await shutdownPc(pcId);
         setDrawerSuccess('Đã gửi lệnh tắt máy');
-      } else {
+      } else if (action === 'restart') {
         await restartPc(pcId);
         setDrawerSuccess('Đã gửi lệnh khởi động lại');
+      } else {
+        const res = await closePcApps(pcId);
+        if (res.status === 'TIMEOUT' || res.status === 'ACK_FAILED') {
+          setDrawerError(res.errorMessage || 'Máy trạm không phản hồi lệnh đóng ứng dụng');
+        } else {
+          setDrawerSuccess('Đã gửi lệnh đóng tất cả ứng dụng đang chạy');
+        }
       }
       await loadPcs();
     } catch (e) {
@@ -418,8 +461,15 @@ export function PcsPage() {
   };
 
   // Helper getters
+  const isVipMember = (pc: PcListItem) => {
+    return Boolean(pc.activeMember && (pc.activeMember.memberType?.toUpperCase() === 'VIP' || pc.activeMember.memberType === 'VIP'));
+  };
+
   const getUserName = (pc: PcListItem) => {
-    if (pc.activeMember) return pc.activeMember.username;
+    if (pc.activeMember) {
+      if (isVipMember(pc)) return `VIP: ${pc.activeMember.username}`;
+      return pc.activeMember.username;
+    }
     if (pc.activeGuest) return pc.activeGuest.displayName;
     if (pc.activeAdmin) return `Admin (${pc.activeAdmin.username})`;
     return '-';
@@ -427,13 +477,14 @@ export function PcsPage() {
 
   const getUserIcon = (pc: PcListItem) => {
     if (pc.activeAdmin) return '👑';
+    if (isVipMember(pc)) return '💎';
     if (pc.activeGuest && pc.activeGuest.prepaidAmount > 0) return '💳';
     return '👤';
   };
 
   const getRemainingTime = (pc: PcListItem, elapsedSeconds: number) => {
     if (pc.activeMember) {
-      if (pc.activeMember.memberType === 'VIP') {
+      if (isVipMember(pc)) {
         const remainingSeconds = Math.max(0, 360000 - elapsedSeconds);
         return formatDuration(remainingSeconds);
       }
@@ -445,17 +496,32 @@ export function PcsPage() {
           : ((pc.hourlyRate || 10000) / 60);
       const balanceSeconds = pricePerMinute > 0 ? ((balance / pricePerMinute) * 60) : 0;
       const totalRemainingSeconds = Math.max(0, balanceSeconds) + Math.max(0, playSeconds);
-      const remainingMinutes = totalRemainingSeconds <= 0
+      // Deduct seconds elapsed since last server sync so remaining time counts down in real time
+      const effectiveRemainingSeconds = Math.max(0, totalRemainingSeconds - tick);
+      const remainingMinutes = effectiveRemainingSeconds <= 0
         ? 0
-        : Math.max(1, Math.ceil(totalRemainingSeconds / 60));
+        : Math.max(1, Math.ceil(effectiveRemainingSeconds / 60));
       const displayRemainingSeconds = remainingMinutes * 60;
       return formatDuration(displayRemainingSeconds);
     }
     return '-';
   };
 
+  const getPromoTime = (pc: PcListItem) => {
+    if (!pc.activeMember || !pc.activeSession) return '-';
+    const promoSeconds = Number(pc.activeMember.playSeconds) || 0;
+    if (promoSeconds <= 0) return '-';
+    const effectivePromoSeconds = Math.max(0, promoSeconds - tick);
+    return formatDuration(effectivePromoSeconds);
+  };
+
   const getMoneyOrRemainingTime = (pc: PcListItem, elapsedSeconds: number) => {
-    if (!pc.activeSession) return { icon: '💰', text: '-' };
+    if (!pc.activeSession) return { icon: '⏳', text: '-' };
+    // Regular member: only show remaining time
+    if (pc.activeMember && !isVipMember(pc)) {
+      return { icon: '⏳', text: getRemainingTime(pc, elapsedSeconds) };
+    }
+    // Prepaid guest: show remaining time
     if (pc.activeGuest && pc.activeGuest.prepaidAmount > 0 && pc.hourlyRate) {
       const prepaidMinutes = Math.floor((pc.activeGuest.prepaidAmount / pc.hourlyRate) * 60);
       const usedMinutes = Math.floor(Math.max(0, elapsedSeconds) / 60);
@@ -467,15 +533,8 @@ export function PcsPage() {
       const paddedMinutes = minutes.toString().padStart(2, '0');
       return { icon: '⌛', text: `${paddedHours}:${paddedMinutes}` };
     }
-    if (pc.activeMember && pc.activeMember.memberType === 'VIP') {
-      const balance = Number(pc.activeMember.balance) || 0;
-      if (balance < 0 && pc.hourlyRate) {
-        const rawDebt = (elapsedSeconds / 3600) * pc.hourlyRate;
-        const roundedDebt = Math.ceil(rawDebt / 500) * 500;
-        return { icon: '💰', text: formatMoney(roundedDebt) };
-      }
-    }
-    
+
+    // VIP member or postpaid guest: show estimated money
     const serverAmount = pc.activeSession?.estimatedAmount || 0;
     const rawCost = (elapsedSeconds / 3600) * (pc.hourlyRate || 5000);
     const roundedRawCost = Math.ceil(rawCost / 500) * 500;
@@ -489,19 +548,24 @@ export function PcsPage() {
 
   const getPlayAmountToPay = (pc: PcListItem, elapsedSeconds: number) => {
     const serverAmount = pc.activeSession?.estimatedAmount || 0;
+    const rawCost = (elapsedSeconds / 3600) * (pc.hourlyRate || 5000);
+    const roundedRawCost = Math.ceil(rawCost / 500) * 500;
+    const dynamicEstimatedAmount = Math.max(serverAmount, roundedRawCost);
 
     if (pc.activeMember) {
+      if (isVipMember(pc)) {
+        // VIP hội viên chơi trước trả sau, cần thu tiền giờ tạm tính
+        const balance = Number(pc.activeMember.balance) || 0;
+        const oldDebt = balance < 0 ? Math.ceil(Math.abs(balance) / 500) * 500 : 0;
+        return dynamicEstimatedAmount + oldDebt;
+      }
       const balance = Number(pc.activeMember.balance) || 0;
       if (balance < 0) {
         const rawDebt = Math.abs(balance);
         return Math.ceil(rawDebt / 500) * 500;
       }
-      return serverAmount;
+      return 0; // Hội viên thường tiền máy đã trừ vào tài khoản trả trước
     }
-
-    const rawCost = (elapsedSeconds / 3600) * (pc.hourlyRate || 5000);
-    const roundedRawCost = Math.ceil(rawCost / 500) * 500;
-    const dynamicEstimatedAmount = Math.max(serverAmount, roundedRawCost);
 
     if (pc.activeGuest) {
       return Math.max(0, dynamicEstimatedAmount - (pc.activeGuest.prepaidAmount || 0));
@@ -546,6 +610,7 @@ export function PcsPage() {
               <th>Bắt đầu lúc</th>
               <th>Đã sử dụng</th>
               <th>Còn lại</th>
+              <th>Khuyến mãi</th>
               <th>Tiền giờ tạm tính</th>
               <th>Thao tác</th>
             </tr>
@@ -560,7 +625,7 @@ export function PcsPage() {
                 <tr key={pc.id}>
                   <td><strong>{pc.name}</strong></td>
                   <td>
-                    <span className={statusClass(pc.status)}>{statusText(pc.status)}</span>
+                    {renderStatusDot(pc.status)}
                   </td>
                   <td>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
@@ -572,7 +637,19 @@ export function PcsPage() {
                   <td>{pc.activeSession ? formatDuration(getEffectiveElapsedSeconds(pc, tick)) : '-'}</td>
                   <td>{getRemainingTime(pc, getEffectiveElapsedSeconds(pc, tick))}</td>
                   <td>
+                    {(() => {
+                      const promo = getPromoTime(pc);
+                      if (promo !== '-') {
+                        return <span style={{ color: '#d97706', fontWeight: 600 }}>{promo}</span>;
+                      }
+                      return '-';
+                    })()}
+                  </td>
+                  <td>
                     {pc.activeSession ? (() => {
+                      if (pc.activeMember && !isVipMember(pc)) {
+                        return '-';
+                      }
                       const moneyOrTime = getMoneyOrRemainingTime(pc, elapsed);
                       return <span className="highlight">{moneyOrTime.text}</span>;
                     })() : '-'}
@@ -620,17 +697,21 @@ export function PcsPage() {
             : 0;
           const userName = getUserName(pc);
           const isInUse = pc.status === 'IN_USE' || userName !== '-';
+          const emptyHint = !isInUse ? EMPTY_CARD_HINTS[pc.status] : undefined;
+          const isCompactCard = !isInUse && !emptyHint;
 
           return (
-            <div key={pc.id} className="pc-card-item" onClick={() => handleOpenDrawer(pc)}>
+            <div
+              key={pc.id}
+              className={`pc-card-item${isCompactCard ? ' pc-card-item--compact' : ''}`}
+              onClick={() => handleOpenDrawer(pc)}
+            >
               <div className="pc-card-header">
                 <div className="pc-card-identity">
                   <img src={getPcIconPath(pc)} alt="" className="pc-card-avatar" />
                   <span className="pc-card-title">{pc.name}</span>
                 </div>
-                <span className={`pc-card-status ${statusClass(pc.status)}`}>
-                  {statusText(pc.status)}
-                </span>
+                {renderStatusDot(pc.status)}
               </div>
 
               {isInUse ? (
@@ -662,53 +743,17 @@ export function PcsPage() {
                   ) : <div />}
                 </div>
               ) : (
-                <div className="pc-card-body-empty">
-                  {pc.status === 'ONLINE' ? (
-                    <>
-                      <div className="pc-card-row pc-card-empty-sub" style={{ color: '#16a34a' }}>
-                        <span className="pc-card-icon">⚡</span>
-                        <span className="pc-card-value">Sẵn sàng mở</span>
-                      </div>
-                      <div className="pc-card-row pc-card-empty-hint">
-                        <span className="pc-card-icon">👉</span>
-                        <span className="pc-card-value">Chạm để mở</span>
-                      </div>
-                    </>
-                  ) : pc.status === 'LOCKED' ? (
-                    <>
-                      <div className="pc-card-row pc-card-empty-sub" style={{ color: '#0284c7' }}>
-                        <span className="pc-card-icon">🔒</span>
-                        <span className="pc-card-value">Đang khóa máy</span>
-                      </div>
-                      <div className="pc-card-row pc-card-empty-hint">
-                        <span className="pc-card-icon">👉</span>
-                        <span className="pc-card-value">Chạm để xử lý</span>
-                      </div>
-                    </>
-                  ) : pc.status === 'BOOTING' ? (
-                    <>
-                      <div className="pc-card-row pc-card-empty-sub" style={{ color: '#b45309' }}>
-                        <span className="pc-card-icon">⏳</span>
-                        <span className="pc-card-value">Đang khởi động</span>
-                      </div>
-                      <div className="pc-card-row pc-card-empty-hint">
-                        <span className="pc-card-icon">⋯</span>
-                        <span className="pc-card-value">Vui lòng đợi</span>
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <div className="pc-card-row pc-card-empty-sub">
-                        <span className="pc-card-icon">🔌</span>
-                        <span className="pc-card-value">Tắt nguồn</span>
-                      </div>
-                      <div className="pc-card-row pc-card-empty-hint">
-                        <span className="pc-card-icon">👉</span>
-                        <span className="pc-card-value">Chạm bật WOL</span>
-                      </div>
-                    </>
-                  )}
-                </div>
+                emptyHint ? (
+                  <div className="pc-card-body-empty">
+                    <div
+                      className="pc-card-row pc-card-empty-hint"
+                      style={emptyHint.color ? { color: emptyHint.color } : undefined}
+                    >
+                      <span className="pc-card-icon">{emptyHint.icon}</span>
+                      <span className="pc-card-value">{emptyHint.text}</span>
+                    </div>
+                  </div>
+                ) : null
               )}
             </div>
           );
@@ -726,7 +771,7 @@ export function PcsPage() {
               <h2>Thao tác {selectedPc.name}</h2>
               <button className="modal-close-btn" onClick={() => setShowDrawer(false)}>&times;</button>
             </div>
-            
+
             <div className="modal-tabs">
               <button
                 className={`modal-tab-btn ${drawerTab === 'session' ? 'active' : ''}`}
@@ -768,7 +813,7 @@ export function PcsPage() {
                       <>
                         <div style={{ marginTop: '0.25rem' }}>
                           <span><strong>Loại khách:</strong></span>
-                          <span>{selectedPc.activeMember ? 'Hội viên' : 'Khách vãng lai'}</span>
+                          <span>{selectedPc.activeMember ? (isVipMember(selectedPc) ? 'Hội viên VIP' : 'Hội viên') : 'Khách vãng lai'}</span>
                         </div>
                         {selectedPc.activeMember && (
                           <div>
@@ -788,32 +833,42 @@ export function PcsPage() {
                             <span>{getRemainingTime(selectedPc, getEffectiveElapsedSeconds(selectedPc, tick))}</span>
                           </div>
                         )}
-                        <div style={{ borderTop: '1px solid rgba(0,0,0,0.1)', marginTop: '0.4rem', paddingTop: '0.4rem' }}>
-                          <span><strong>Tiền máy tạm tính:</strong></span>
-                          <span><strong>{(() => {
-                            const elapsed = getEffectiveElapsedSeconds(selectedPc, tick);
-                            const rawCost = (elapsed / 3600) * (selectedPc.hourlyRate || 5000);
-                            const roundedRawCost = Math.ceil(rawCost / 500) * 500;
-                            const serverAmount = selectedPc.activeSession?.estimatedAmount || 0;
-                            return formatMoney(Math.max(serverAmount, roundedRawCost));
-                          })()}</strong></span>
-                        </div>
+                        {selectedPc.activeMember && (Number(selectedPc.activeMember.playSeconds) > 0) && (
+                          <div>
+                            <span><strong>Thời gian khuyến mãi:</strong></span>
+                            <span style={{ color: '#d97706', fontWeight: 'bold' }}>{formatDuration(Number(selectedPc.activeMember.playSeconds))}</span>
+                          </div>
+                        )}
+                        {(!selectedPc.activeMember || isVipMember(selectedPc)) && (
+                          <div style={{ borderTop: '1px solid rgba(0,0,0,0.1)', marginTop: '0.4rem', paddingTop: '0.4rem' }}>
+                            <span><strong>Tiền máy tạm tính:</strong></span>
+                            <span>
+                              <strong>{(() => {
+                                const elapsed = getEffectiveElapsedSeconds(selectedPc, tick);
+                                const rawCost = (elapsed / 3600) * (selectedPc.hourlyRate || 5000);
+                                const roundedRawCost = Math.ceil(rawCost / 500) * 500;
+                                const serverAmount = selectedPc.activeSession?.estimatedAmount || 0;
+                                return formatMoney(Math.max(serverAmount, roundedRawCost));
+                              })()}</strong>
+                            </span>
+                          </div>
+                        )}
                         {(() => {
                           const elapsed = getEffectiveElapsedSeconds(selectedPc, tick);
                           const totalToPay = getPlayAmountToPay(selectedPc, elapsed);
-                          
-                          let playAmount = selectedPc.activeSession?.estimatedAmount || 0;
+
+                          let playAmount = (selectedPc.activeMember && !isVipMember(selectedPc)) ? 0 : (selectedPc.activeSession?.estimatedAmount || 0);
                           const oldDebt = Math.max(0, totalToPay - playAmount);
-                          
+
                           if (oldDebt > 0) {
-                              return (
-                                <div style={{ marginTop: '0.2rem' }}>
-                                  <span><strong>Tiền nợ (từ trước):</strong></span>
-                                  <span style={{ color: '#d32f2f' }}>
-                                    +{formatMoney(oldDebt)}
-                                  </span>
-                                </div>
-                              );
+                            return (
+                              <div style={{ marginTop: '0.2rem' }}>
+                                <span><strong>Tiền nợ (từ trước):</strong></span>
+                                <span style={{ color: '#d32f2f' }}>
+                                  +{formatMoney(oldDebt)}
+                                </span>
+                              </div>
+                            );
                           }
                           return null;
                         })()}
@@ -825,17 +880,20 @@ export function PcsPage() {
                             </span>
                           </div>
                         )}
-                        <div style={{ borderTop: '1px dashed rgba(0,0,0,0.15)', marginTop: '0.4rem', paddingTop: '0.4rem', fontSize: '1.05rem', color: '#b42318' }}>
-                          <span><strong>Tổng thanh toán:</strong></span>
-                          <span><strong>{formatMoney(getPlayAmountToPay(selectedPc, getEffectiveElapsedSeconds(selectedPc, tick)) + getUnpaidServicesTotal(unpaidOrders))}</strong></span>
-                        </div>
+                        {(() => {
+                          const elapsed = getEffectiveElapsedSeconds(selectedPc, tick);
+                          const totalToPay = getPlayAmountToPay(selectedPc, elapsed) + getUnpaidServicesTotal(unpaidOrders);
+                          if (selectedPc.activeMember && !isVipMember(selectedPc) && totalToPay <= 0) {
+                            return null;
+                          }
+                          return (
+                            <div style={{ borderTop: '1px dashed rgba(0,0,0,0.15)', marginTop: '0.4rem', paddingTop: '0.4rem', fontSize: '1.05rem', color: '#b42318' }}>
+                              <span><strong>{(selectedPc.activeMember && !isVipMember(selectedPc)) ? 'Tổng thanh toán cần thu:' : 'Tổng thanh toán:'}</strong></span>
+                              <span><strong>{formatMoney(totalToPay)}</strong></span>
+                            </div>
+                          );
+                        })()}
                       </>
-                    )}
-                    {selectedPc.ipAddress && (
-                      <div className="machine-network-meta">
-                        <span>IP: {selectedPc.ipAddress}</span>
-                        <span>MAC: {selectedPc.macAddress ?? 'Chưa rõ'}</span>
-                      </div>
                     )}
                   </div>
 
@@ -849,7 +907,13 @@ export function PcsPage() {
                           className="btn-danger"
                           style={{ padding: '0.75rem', fontSize: '1rem', marginTop: '0.5rem' }}
                         >
-                          {actionPending ? 'Đang gửi...' : 'Tính tiền & Khóa máy'}
+                          {actionPending
+                            ? 'Đang gửi...'
+                            : selectedPc.activeMember
+                              ? (isVipMember(selectedPc)
+                                ? 'Tính tiền & Khóa máy'
+                                : 'Kết thúc phiên & Khóa máy')
+                              : 'Tính tiền & Khóa máy'}
                         </button>
                       ) : (
                         <>
@@ -871,39 +935,49 @@ export function PcsPage() {
                   )}
 
                   {(selectedPc.status === 'ONLINE' || selectedPc.status === 'LOCKED' || selectedPc.status === 'BOOTING') && (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
-                          <div className="form-group">
-                            <label htmlFor="guest-amount">Nạp tiền giờ trước (để trống nếu không giới hạn):</label>
-                            <input
-                              id="guest-amount"
-                              type="number"
-                              min={0}
-                              step={1000}
-                              placeholder="Mở máy tự do"
-                              value={guestAmount}
-                              onChange={(e) => setGuestAmount(e.target.value)}
-                            />
-                          </div>
-                          <div className="preset-grid">
-                            {[0, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000].map((preset) => (
-                              <button
-                                key={preset}
-                                type="button"
-                                className={`preset-btn ${Number(guestAmount) === preset ? 'active' : ''}`}
-                                onClick={() => setGuestAmount(preset.toString())}
-                              >
-                                {preset === 0 ? 'Tự do' : `${preset / 1000}k`}
-                              </button>
-                            ))}
-                          </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
+                      <div className="form-group">
+                        <label htmlFor="guest-amount">Nạp tiền giờ trước (để trống nếu không giới hạn):</label>
+                        <input
+                          id="guest-amount"
+                          type="number"
+                          min={0}
+                          step={1000}
+                          placeholder="Mở máy tự do"
+                          value={guestAmount}
+                          onChange={(e) => setGuestAmount(e.target.value)}
+                        />
+                      </div>
+                      <div className="preset-grid">
+                        {[0, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000].map((preset) => (
                           <button
+                            key={preset}
                             type="button"
-                            onClick={handleOpenGuest}
-                            disabled={actionPending}
-                            style={{ background: '#2e7d32', borderColor: '#2e7d32', marginTop: '0.5rem' }}
+                            className={`preset-btn ${Number(guestAmount) === preset ? 'active' : ''}`}
+                            onClick={() => setGuestAmount(preset.toString())}
                           >
-                            {actionPending ? 'Đang mở máy...' : 'Xác nhận mở máy'}
+                            {preset === 0 ? 'Tự do' : `${preset / 1000}k`}
                           </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleOpenGuest}
+                        disabled={actionPending}
+                        style={{ background: '#2e7d32', borderColor: '#2e7d32', marginTop: '0.5rem' }}
+                      >
+                        {actionPending ? 'Đang mở máy...' : 'Xác nhận mở máy'}
+                      </button>
+                      {(selectedPc.status === 'ONLINE' || selectedPc.status === 'LOCKED') && (
+                        <button
+                          type="button"
+                          onClick={() => requestPowerActionConfirm('close-apps')}
+                          disabled={actionPending}
+                          className="btn-warning-outline"
+                        >
+                          Đóng tất cả ứng dụng
+                        </button>
+                      )}
                     </div>
                   )}
 
@@ -915,7 +989,21 @@ export function PcsPage() {
                         className="btn-danger"
                         style={{ padding: '0.75rem', fontSize: '1rem' }}
                       >
-                        {actionPending ? 'Đang gửi...' : 'Tính tiền & Khóa máy'}
+                        {actionPending
+                          ? 'Đang gửi...'
+                          : selectedPc.activeMember
+                            ? (isVipMember(selectedPc)
+                              ? 'Tính tiền & Khóa máy'
+                              : (unpaidOrders.length > 0 ? 'Thu tiền dịch vụ & Khóa máy' : 'Khóa máy & Đăng xuất'))
+                            : 'Tính tiền & Khóa máy'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => requestPowerActionConfirm('close-apps')}
+                        disabled={actionPending}
+                        className="btn-warning-outline"
+                      >
+                        Đóng tất cả ứng dụng
                       </button>
                       <div style={{ display: 'flex', gap: '0.5rem' }}>
                         <button
@@ -1116,7 +1204,9 @@ export function PcsPage() {
               <p style={{ margin: 0 }}>
                 {powerActionConfirm.action === 'shutdown'
                   ? `Bạn chắc chắn muốn tắt máy ${powerActionConfirm.pcName}?`
-                  : `Bạn chắc chắn muốn khởi động lại máy ${powerActionConfirm.pcName}?`}
+                  : powerActionConfirm.action === 'restart'
+                    ? `Bạn chắc chắn muốn khởi động lại máy ${powerActionConfirm.pcName}?`
+                    : `Bạn chắc chắn muốn đóng tất cả ứng dụng đang chạy dưới taskbar (ngoại trừ client app) trên máy ${powerActionConfirm.pcName}?`}
               </p>
               <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end' }}>
                 <button
@@ -1127,7 +1217,7 @@ export function PcsPage() {
                   Hủy
                 </button>
                 <button
-                  className="btn-danger"
+                  className={powerActionConfirm.action === 'close-apps' ? 'btn-warning' : 'btn-danger'}
                   onClick={executePowerAction}
                   disabled={actionPending}
                   style={{ minWidth: '132px' }}

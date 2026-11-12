@@ -1,13 +1,18 @@
+import { useEffect } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { DashboardPage } from './pages/DashboardPage';
 import { PcsPage } from './pages/PcsPage';
 import { SessionHistoryPage } from './pages/SessionHistoryPage';
 import { MembersPage } from './pages/MembersPage';
-import { PWAPrompt } from './components/PWAPrompt';
+import { SettingsPage } from './pages/SettingsPage';
 import { MemberTopupModal } from './components/MemberTopupModal';
-import { PushNotificationManager } from './components/PushNotificationManager';
+import { initPwaInstallListener } from './lib/usePwaInstall';
 
 function App() {
+  useEffect(() => {
+    initPwaInstallListener();
+  }, []);
+
   return (
     <>
       <Routes>
@@ -16,11 +21,10 @@ function App() {
         <Route path="/pcs" element={<PcsPage />} />
         <Route path="/history" element={<SessionHistoryPage />} />
         <Route path="/members" element={<MembersPage />} />
+        <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/pcs" replace />} />
       </Routes>
       <MemberTopupModal />
-      <PushNotificationManager />
-      <PWAPrompt />
     </>
   );
 }

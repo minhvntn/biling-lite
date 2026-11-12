@@ -556,6 +556,21 @@
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
 
+        <Style x:Key="DropdownCheckIconStyle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#2563EB" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="Width" Value="16" />
+            <Setter Property="TextAlignment" Value="Center" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsHighlighted, RelativeSource={RelativeSource AncestorType=MenuItem}}" Value="True">
+                    <Setter Property="Foreground" Value="#FFFFFF" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
         <Style TargetType="DataGrid">
             <Setter Property="EnableRowVirtualization" Value="True" />
             <Setter Property="EnableColumnVirtualization" Value="True" />
@@ -790,6 +805,11 @@
                             <MenuItem x:Name="ToggleColRemainingTimeMenuItem" Header="Còn lại" Click="ToggleMachineColumn_Click" Tag="RemainingTime" StaysOpenOnClick="True" Foreground="#1E293B" FontSize="13" Padding="10,4">
                                 <MenuItem.Icon>
                                     <TextBlock x:Name="ToggleColRemainingTimeIcon" Text="✔" Foreground="#2563EB" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                                </MenuItem.Icon>
+                            </MenuItem>
+                            <MenuItem x:Name="ToggleColPromoTimeMenuItem" Header="Khuyến mãi" Click="ToggleMachineColumn_Click" Tag="PromoTime" StaysOpenOnClick="True" Foreground="#1E293B" FontSize="13" Padding="10,4">
+                                <MenuItem.Icon>
+                                    <TextBlock x:Name="ToggleColPromoTimeIcon" Text="✔" Foreground="#2563EB" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" HorizontalAlignment="Center"/>
                                 </MenuItem.Icon>
                             </MenuItem>
                             <MenuItem x:Name="ToggleColFeeMenuItem" Header="Tiền" Click="ToggleMachineColumn_Click" Tag="Fee" StaysOpenOnClick="True" Foreground="#1E293B" FontSize="13" Padding="10,4">
@@ -1380,6 +1400,54 @@
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
+                                <DataGridTemplateColumn x:Name="MachinePromoTimeColumn" Header="Khuyến mãi" Width="0.9*">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <Border Padding="6,2"
+                                                    CornerRadius="6"
+                                                    BorderThickness="1"
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Background" Value="Transparent" />
+                                                        <Setter Property="BorderBrush" Value="Transparent" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding HasPromoHighlight}" Value="True">
+                                                                <Setter Property="Background" Value="#FEF3C7" />
+                                                                <Setter Property="BorderBrush" Value="#FDE68A" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType={x:Type DataGridRow}}}" Value="True">
+                                                                <Setter Property="Background" Value="Transparent" />
+                                                                <Setter Property="BorderBrush" Value="Transparent" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <TextBlock Text="{Binding PromoTimeText}"
+                                                           VerticalAlignment="Center"
+                                                           HorizontalAlignment="Center"
+                                                           FontWeight="SemiBold"
+                                                           FontSize="12"
+                                                           TextTrimming="CharacterEllipsis">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground" Value="#94A3B8" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding HasPromoHighlight}" Value="True">
+                                                                    <Setter Property="Foreground" Value="#D97706" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType={x:Type DataGridRow}}}" Value="True">
+                                                                    <Setter Property="Foreground" Value="White" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </Border>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
                                 <DataGridTemplateColumn x:Name="MachineFeeColumn" Header="Tiền" Width="0.8*">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
@@ -1824,20 +1892,80 @@
                                 <Button Height="32" Background="#059669" BorderThickness="0" Foreground="White" Padding="10,0" Margin="0,0,6,0" Click="ContextTopupMemberMenuItem_Click" Content="&#x1F4B5; Nạp tiền" FontSize="12" FontWeight="SemiBold">
                                     <Button.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="6"/></Style></Button.Resources>
                                 </Button>
-                                <Button x:Name="PurgeInactiveMembersButton" Height="32" Background="#FEF2F2" BorderBrush="#FECACA" BorderThickness="1" Foreground="#DC2626" Padding="8,0" Margin="0,0,8,0" Click="PurgeInactiveMembersButton_Click" Content="&#x1F9F9; Dọn rác" ToolTip="Xóa các tài khoản không đăng nhập > 6 tháng, số dư &lt; 500đ và tổng nạp &lt; 100.000đ" FontSize="11.5" FontWeight="SemiBold">
+                                <Button x:Name="PurgeInactiveMembersButton" Height="32" Background="#FEF2F2" BorderBrush="#FECACA" BorderThickness="1" Foreground="#DC2626" Padding="8,0" Margin="0,0,6,0" Click="PurgeInactiveMembersButton_Click" Content="&#x1F9F9; Dọn rác" ToolTip="Xóa các tài khoản không đăng nhập > 6 tháng, số dư &lt; 500đ và tổng nạp &lt; 100.000đ" FontSize="11.5" FontWeight="SemiBold">
                                     <Button.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="6"/></Style></Button.Resources>
                                 </Button>
-                                <CheckBox x:Name="HideInactiveMembersCheckBox" 
-                                          Content="Ẩn >30 ngày" 
-                                          IsChecked="True" 
-                                          VerticalAlignment="Center" 
-                                          Margin="2,0,0,0" 
-                                          Foreground="#475569" 
-                                          FontSize="11.5" 
-                                          FontWeight="Medium"
-                                          Cursor="Hand"
-                                          Click="HideInactiveMembersCheckBox_Click" 
-                                          ToolTip="Tự động ẩn hội viên không hoạt động trong 30 ngày. Khi tìm kiếm tên/SĐT sẽ tự động tìm trên tất cả hội viên." />
+                                <Button x:Name="MembersDisplayDropdownButton"
+                                        Height="32"
+                                        Background="White"
+                                        BorderBrush="#CBD5E1"
+                                        BorderThickness="1"
+                                        Foreground="#1E293B"
+                                        Padding="10,0"
+                                        Margin="0,0,6,0"
+                                        Cursor="Hand"
+                                        Click="MembersDisplayDropdownButton_Click"
+                                        ToolTip="Tùy chọn bộ lọc hiển thị danh sách hội viên">
+                                    <Button.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="6"/></Style></Button.Resources>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="Hiển thị" FontSize="12" FontWeight="SemiBold" Foreground="#1E293B" VerticalAlignment="Center" />
+                                        <Border x:Name="MembersDisplayCountBadgeBorder"
+                                                Background="#EFF6FF"
+                                                BorderBrush="#BFDBFE"
+                                                BorderThickness="1"
+                                                CornerRadius="8"
+                                                Padding="5,0"
+                                                Height="17"
+                                                Margin="6,0,4,0"
+                                                VerticalAlignment="Center">
+                                            <TextBlock x:Name="MembersDisplayCountBadgeText"
+                                                       Text="2"
+                                                       FontSize="10.5"
+                                                       FontWeight="Bold"
+                                                       Foreground="#2563EB"
+                                                       VerticalAlignment="Center"
+                                                       HorizontalAlignment="Center" />
+                                        </Border>
+                                        <TextBlock Text="&#x25BE;" FontSize="11" Foreground="#64748B" VerticalAlignment="Center" Margin="1,1,0,0" />
+                                    </StackPanel>
+                                    <Button.ContextMenu>
+                                        <ContextMenu x:Name="MembersDisplayContextMenu"
+                                                     Placement="Bottom"
+                                                     PlacementTarget="{Binding ElementName=MembersDisplayDropdownButton}"
+                                                     VerticalOffset="4">
+                                            <MenuItem Header="TÙY CHỌN HIỂN THỊ"
+                                                      IsEnabled="False"
+                                                      Foreground="#64748B"
+                                                      FontSize="10.5"
+                                                      FontWeight="SemiBold"
+                                                      Padding="10,4,10,2" />
+                                            <MenuItem x:Name="HideInactiveMembersMenuItem"
+                                                      Header="Ẩn hội viên >30 ngày không hoạt động"
+                                                      StaysOpenOnClick="True"
+                                                      Click="HideInactiveMembersMenuItem_Click"
+                                                      Foreground="#1E293B"
+                                                      FontSize="13"
+                                                      Padding="10,6"
+                                                      ToolTip="Tự động ẩn hội viên không hoạt động trong 30 ngày. Khi tìm kiếm tên/SĐT sẽ tự động tìm trên tất cả hội viên.">
+                                                <MenuItem.Icon>
+                                                    <TextBlock x:Name="HideInactiveMembersIcon" Text="✔" Style="{StaticResource DropdownCheckIconStyle}" />
+                                                </MenuItem.Icon>
+                                            </MenuItem>
+                                            <MenuItem x:Name="TopFrequentTopupMembersMenuItem"
+                                                      Header="Hiển thị 15 hội viên thường xuyên nạp"
+                                                      StaysOpenOnClick="True"
+                                                      Click="TopFrequentTopupMembersMenuItem_Click"
+                                                      Foreground="#1E293B"
+                                                      FontSize="13"
+                                                      Padding="10,6"
+                                                      ToolTip="Hiển thị 15 hội viên thường xuyên nạp tiền nhất để nạp nhanh. Khi gõ tìm kiếm sẽ tự động tìm trên toàn bộ hội viên.">
+                                                <MenuItem.Icon>
+                                                    <TextBlock x:Name="TopFrequentTopupMembersIcon" Text="✔" Style="{StaticResource DropdownCheckIconStyle}" />
+                                                </MenuItem.Icon>
+                                            </MenuItem>
+                                        </ContextMenu>
+                                    </Button.ContextMenu>
+                                </Button>
                             </StackPanel>
 
                             <Grid Grid.Column="1" HorizontalAlignment="Right">
@@ -3189,12 +3317,16 @@
                         </StackPanel>
                     </TabItem.Header>
                     
-                    <Grid Margin="16" Background="#F8FAFC" TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType">
+                    <Grid Margin="16"
+                          Background="#F8FAFC"
+                          KeyboardNavigation.TabNavigation="Continue"
+                          TextOptions.TextFormattingMode="Display"
+                          TextOptions.TextRenderingMode="ClearType">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="280" />
+                            <ColumnDefinition Width="316" MinWidth="280" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        
+
                         <Grid.Resources>
                             <Style x:Key="DashboardCardStyle" TargetType="Border">
                                 <Setter Property="Background" Value="White"/>
@@ -3208,12 +3340,379 @@
                                     </Setter.Value>
                                 </Setter>
                             </Style>
+
                             <Style x:Key="BadgeBorderStyle" TargetType="Border">
-                                <Setter Property="CornerRadius" Value="4"/>
-                                <Setter Property="Padding" Value="8,4"/>
+                                <Setter Property="CornerRadius" Value="6"/>
+                                <Setter Property="Padding" Value="8,3"/>
+                            </Style>
+
+                            <Style x:Key="GroupsOutlineButtonStyle" TargetType="Button">
+                                <Setter Property="Background" Value="White"/>
+                                <Setter Property="BorderBrush" Value="#CBD5E1"/>
+                                <Setter Property="BorderThickness" Value="1"/>
+                                <Setter Property="Foreground" Value="#334155"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                <Setter Property="FontSize" Value="12"/>
+                                <Setter Property="Padding" Value="11,6"/>
+                                <Setter Property="MinHeight" Value="32"/>
+                                <Setter Property="Cursor" Value="Hand"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border x:Name="BtnBorder"
+                                                    Background="{TemplateBinding Background}"
+                                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                                    CornerRadius="8"
+                                                    Padding="{TemplateBinding Padding}">
+                                                <ContentPresenter HorizontalAlignment="Center"
+                                                                  VerticalAlignment="Center"
+                                                                  RecognizesAccessKey="True"/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="BtnBorder" Property="Background" Value="#F8FAFC"/>
+                                                    <Setter TargetName="BtnBorder" Property="BorderBrush" Value="#94A3B8"/>
+                                                </Trigger>
+                                                <Trigger Property="IsPressed" Value="True">
+                                                    <Setter TargetName="BtnBorder" Property="Background" Value="#F1F5F9"/>
+                                                </Trigger>
+                                                <Trigger Property="IsKeyboardFocused" Value="True">
+                                                    <Setter TargetName="BtnBorder" Property="BorderBrush" Value="#2563EB"/>
+                                                </Trigger>
+                                                <Trigger Property="IsEnabled" Value="False">
+                                                    <Setter Property="Opacity" Value="0.45"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+
+                            <Style x:Key="GroupsPrimaryButtonStyle" TargetType="Button">
+                                <Setter Property="Background" Value="#2563EB"/>
+                                <Setter Property="BorderBrush" Value="#1D4ED8"/>
+                                <Setter Property="BorderThickness" Value="1"/>
+                                <Setter Property="Foreground" Value="White"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                <Setter Property="FontSize" Value="12"/>
+                                <Setter Property="Padding" Value="12,6"/>
+                                <Setter Property="MinHeight" Value="30"/>
+                                <Setter Property="Cursor" Value="Hand"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border x:Name="BtnBorder"
+                                                    Background="{TemplateBinding Background}"
+                                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                                    CornerRadius="8"
+                                                    Padding="{TemplateBinding Padding}">
+                                                <ContentPresenter HorizontalAlignment="Center"
+                                                                  VerticalAlignment="Center"
+                                                                  RecognizesAccessKey="True"/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="BtnBorder" Property="Background" Value="#1D4ED8"/>
+                                                </Trigger>
+                                                <Trigger Property="IsPressed" Value="True">
+                                                    <Setter TargetName="BtnBorder" Property="Background" Value="#1E40AF"/>
+                                                </Trigger>
+                                                <Trigger Property="IsEnabled" Value="False">
+                                                    <Setter TargetName="BtnBorder" Property="Background" Value="#CBD5E1"/>
+                                                    <Setter TargetName="BtnBorder" Property="BorderBrush" Value="#CBD5E1"/>
+                                                    <Setter Property="Foreground" Value="#F8FAFC"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+
+                            <Style x:Key="GroupsSubtleLinkButtonStyle" TargetType="Button">
+                                <Setter Property="Background" Value="Transparent"/>
+                                <Setter Property="BorderThickness" Value="0"/>
+                                <Setter Property="Foreground" Value="#2563EB"/>
+                                <Setter Property="FontSize" Value="11.5"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                <Setter Property="Padding" Value="7,4"/>
+                                <Setter Property="MinHeight" Value="24"/>
+                                <Setter Property="Cursor" Value="Hand"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border x:Name="LinkBorder"
+                                                    Background="{TemplateBinding Background}"
+                                                    CornerRadius="6"
+                                                    Padding="{TemplateBinding Padding}">
+                                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="LinkBorder" Property="Background" Value="#EFF6FF"/>
+                                                </Trigger>
+                                                <Trigger Property="IsPressed" Value="True">
+                                                    <Setter TargetName="LinkBorder" Property="Background" Value="#DBEAFE"/>
+                                                </Trigger>
+                                                <Trigger Property="IsEnabled" Value="False">
+                                                    <Setter Property="Foreground" Value="#94A3B8"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+
+                            <Style x:Key="GroupsIconButtonStyle" TargetType="Button">
+                                <Setter Property="Background" Value="Transparent"/>
+                                <Setter Property="BorderThickness" Value="0"/>
+                                <Setter Property="Foreground" Value="#64748B"/>
+                                <Setter Property="Width" Value="28"/>
+                                <Setter Property="Height" Value="28"/>
+                                <Setter Property="Cursor" Value="Hand"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border x:Name="IconBorder"
+                                                    Background="{TemplateBinding Background}"
+                                                    CornerRadius="6">
+                                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="IconBorder" Property="Background" Value="#F1F5F9"/>
+                                                    <Setter Property="Foreground" Value="#0F172A"/>
+                                                </Trigger>
+                                                <Trigger Property="IsPressed" Value="True">
+                                                    <Setter TargetName="IconBorder" Property="Background" Value="#E2E8F0"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+
+                            <Style x:Key="GroupsFilterComboBoxStyle" TargetType="ComboBox">
+                                <Setter Property="Background" Value="White"/>
+                                <Setter Property="BorderBrush" Value="#CBD5E1"/>
+                                <Setter Property="BorderThickness" Value="1"/>
+                                <Setter Property="Foreground" Value="#0F172A"/>
+                                <Setter Property="FontSize" Value="12"/>
+                                <Setter Property="FontWeight" Value="Medium"/>
+                                <Setter Property="MinHeight" Value="32"/>
+                                <Setter Property="SnapsToDevicePixels" Value="True"/>
+                                <Setter Property="ItemContainerStyle">
+                                    <Setter.Value>
+                                        <Style TargetType="ComboBoxItem">
+                                            <Setter Property="Padding" Value="10,7"/>
+                                            <Setter Property="FontSize" Value="12"/>
+                                            <Setter Property="Foreground" Value="#0F172A"/>
+                                            <Setter Property="Cursor" Value="Hand"/>
+                                            <Setter Property="Template">
+                                                <Setter.Value>
+                                                    <ControlTemplate TargetType="ComboBoxItem">
+                                                        <Border x:Name="ItemRoot"
+                                                                Background="Transparent"
+                                                                CornerRadius="6"
+                                                                Padding="{TemplateBinding Padding}"
+                                                                Margin="2,1">
+                                                            <ContentPresenter VerticalAlignment="Center"/>
+                                                        </Border>
+                                                        <ControlTemplate.Triggers>
+                                                            <Trigger Property="IsHighlighted" Value="True">
+                                                                <Setter TargetName="ItemRoot" Property="Background" Value="#EFF6FF"/>
+                                                                <Setter Property="Foreground" Value="#1D4ED8"/>
+                                                            </Trigger>
+                                                            <Trigger Property="IsSelected" Value="True">
+                                                                <Setter TargetName="ItemRoot" Property="Background" Value="#DBEAFE"/>
+                                                                <Setter Property="Foreground" Value="#1D4ED8"/>
+                                                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                                            </Trigger>
+                                                        </ControlTemplate.Triggers>
+                                                    </ControlTemplate>
+                                                </Setter.Value>
+                                            </Setter>
+                                        </Style>
+                                    </Setter.Value>
+                                </Setter>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ComboBox">
+                                            <Grid>
+                                                <ToggleButton x:Name="ToggleButton"
+                                                              Focusable="False"
+                                                              ClickMode="Press"
+                                                              Cursor="Hand"
+                                                              IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                                                    <ToggleButton.Template>
+                                                        <ControlTemplate TargetType="ToggleButton">
+                                                            <Border x:Name="ToggleBorder"
+                                                                    Background="{Binding Background, RelativeSource={RelativeSource AncestorType=ComboBox}}"
+                                                                    BorderBrush="{Binding BorderBrush, RelativeSource={RelativeSource AncestorType=ComboBox}}"
+                                                                    BorderThickness="{Binding BorderThickness, RelativeSource={RelativeSource AncestorType=ComboBox}}"
+                                                                    CornerRadius="8">
+                                                                <Grid>
+                                                                    <Grid.ColumnDefinitions>
+                                                                        <ColumnDefinition Width="*"/>
+                                                                        <ColumnDefinition Width="26"/>
+                                                                    </Grid.ColumnDefinitions>
+                                                                    <Path Grid.Column="1"
+                                                                          Data="M 0 0 L 4 4 L 8 0"
+                                                                          Stroke="#64748B"
+                                                                          StrokeThickness="1.6"
+                                                                          StrokeStartLineCap="Round"
+                                                                          StrokeEndLineCap="Round"
+                                                                          StrokeLineJoin="Round"
+                                                                          HorizontalAlignment="Center"
+                                                                          VerticalAlignment="Center"/>
+                                                                </Grid>
+                                                            </Border>
+                                                            <ControlTemplate.Triggers>
+                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                    <Setter TargetName="ToggleBorder" Property="BorderBrush" Value="#94A3B8"/>
+                                                                </Trigger>
+                                                                <Trigger Property="IsChecked" Value="True">
+                                                                    <Setter TargetName="ToggleBorder" Property="BorderBrush" Value="#2563EB"/>
+                                                                </Trigger>
+                                                            </ControlTemplate.Triggers>
+                                                        </ControlTemplate>
+                                                    </ToggleButton.Template>
+                                                </ToggleButton>
+
+                                                <ContentPresenter x:Name="ContentSite"
+                                                                  IsHitTestVisible="False"
+                                                                  Content="{TemplateBinding SelectionBoxItem}"
+                                                                  ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                                                  ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"
+                                                                  ContentStringFormat="{TemplateBinding SelectionBoxItemStringFormat}"
+                                                                  Margin="10,0,26,0"
+                                                                  VerticalAlignment="Center"
+                                                                  HorizontalAlignment="Left"/>
+
+                                                <Popup x:Name="PART_Popup"
+                                                       Placement="Bottom"
+                                                       VerticalOffset="4"
+                                                       IsOpen="{TemplateBinding IsDropDownOpen}"
+                                                       AllowsTransparency="True"
+                                                       Focusable="False"
+                                                       PopupAnimation="Slide">
+                                                    <Border Background="White"
+                                                            BorderBrush="#CBD5E1"
+                                                            BorderThickness="1"
+                                                            CornerRadius="8"
+                                                            Padding="3"
+                                                            MinWidth="{TemplateBinding ActualWidth}"
+                                                            MaxHeight="{TemplateBinding MaxDropDownHeight}">
+                                                        <Border.Effect>
+                                                            <DropShadowEffect Color="#0F172A" Opacity="0.10" BlurRadius="14" ShadowDepth="3" Direction="270"/>
+                                                        </Border.Effect>
+                                                        <ScrollViewer SnapsToDevicePixels="True" VerticalScrollBarVisibility="Auto">
+                                                            <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Contained"/>
+                                                        </ScrollViewer>
+                                                    </Border>
+                                                </Popup>
+                                            </Grid>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+
+                            <Style x:Key="GroupRowSelectCheckBoxStyle" TargetType="CheckBox">
+                                <Setter Property="Cursor" Value="Hand"/>
+                                <Setter Property="HorizontalAlignment" Value="Center"/>
+                                <Setter Property="VerticalAlignment" Value="Center"/>
+                                <Setter Property="Focusable" Value="False"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="CheckBox">
+                                            <Border x:Name="CheckBoxBorder"
+                                                    Width="16"
+                                                    Height="16"
+                                                    CornerRadius="4"
+                                                    Background="White"
+                                                    BorderBrush="#CBD5E1"
+                                                    BorderThickness="1.5">
+                                                <Grid>
+                                                    <Path x:Name="CheckMark"
+                                                          Data="M 3 8 L 6.2 11.2 L 13 4.2"
+                                                          Stroke="White"
+                                                          StrokeThickness="2"
+                                                          StrokeStartLineCap="Round"
+                                                          StrokeEndLineCap="Round"
+                                                          StrokeLineJoin="Round"
+                                                          Visibility="Collapsed"
+                                                          Stretch="Uniform"
+                                                          Margin="2.5"/>
+                                                    <Rectangle x:Name="IndeterminateMark"
+                                                               Width="8"
+                                                               Height="2"
+                                                               RadiusX="1"
+                                                               RadiusY="1"
+                                                               Fill="White"
+                                                               Visibility="Collapsed"/>
+                                                </Grid>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="CheckBoxBorder" Property="BorderBrush" Value="#2563EB"/>
+                                                </Trigger>
+                                                <Trigger Property="IsChecked" Value="True">
+                                                    <Setter TargetName="CheckBoxBorder" Property="Background" Value="#2563EB"/>
+                                                    <Setter TargetName="CheckBoxBorder" Property="BorderBrush" Value="#2563EB"/>
+                                                    <Setter TargetName="CheckMark" Property="Visibility" Value="Visible"/>
+                                                </Trigger>
+                                                <Trigger Property="IsChecked" Value="{x:Null}">
+                                                    <Setter TargetName="CheckBoxBorder" Property="Background" Value="#2563EB"/>
+                                                    <Setter TargetName="CheckBoxBorder" Property="BorderBrush" Value="#2563EB"/>
+                                                    <Setter TargetName="IndeterminateMark" Property="Visibility" Value="Visible"/>
+                                                </Trigger>
+                                                <MultiDataTrigger>
+                                                    <MultiDataTrigger.Conditions>
+                                                        <Condition Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True"/>
+                                                        <Condition Binding="{Binding IsChecked, RelativeSource={RelativeSource Self}}" Value="True"/>
+                                                    </MultiDataTrigger.Conditions>
+                                                    <Setter TargetName="CheckBoxBorder" Property="Background" Value="White"/>
+                                                    <Setter TargetName="CheckBoxBorder" Property="BorderBrush" Value="#93C5FD"/>
+                                                    <Setter TargetName="CheckMark" Property="Stroke" Value="#2563EB"/>
+                                                </MultiDataTrigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+
+                            <Style x:Key="GroupMachinesCellTextStyle" TargetType="TextBlock">
+                                <Setter Property="Foreground" Value="#334155"/>
+                                <Setter Property="VerticalAlignment" Value="Center"/>
+                                <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+                                <Setter Property="Margin" Value="12,0"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                        <Setter Property="Foreground" Value="White"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+
+                            <Style x:Key="GroupMachinesPriceCellStyle" TargetType="TextBlock">
+                                <Setter Property="Foreground" Value="#0F172A"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                <Setter Property="HorizontalAlignment" Value="Right"/>
+                                <Setter Property="VerticalAlignment" Value="Center"/>
+                                <Setter Property="Margin" Value="12,0"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                        <Setter Property="Foreground" Value="White"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+
+                            <Style x:Key="GroupMachinesMemberPriceCellStyle" TargetType="TextBlock" BasedOn="{StaticResource GroupMachinesPriceCellStyle}">
+                                <Setter Property="Foreground" Value="#047857"/>
                             </Style>
                         </Grid.Resources>
 
+                        <!-- LEFT SIDEBAR: NHÓM MÁY + HƯỚNG DẪN -->
                         <Border Grid.Column="0" Margin="0,0,16,0" Background="Transparent">
                             <Grid>
                                 <Grid.RowDefinitions>
@@ -3221,25 +3720,42 @@
                                     <RowDefinition Height="*"/>
                                     <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
-                                
+
+                                <!-- Header -->
                                 <Grid Grid.Row="0" Margin="0,0,0,12">
-                                    <TextBlock Text="NHÓM MÁY" FontWeight="Bold" FontSize="12" Foreground="#334155" VerticalAlignment="Center"/>
-                                    <Button HorizontalAlignment="Right" Width="32" Height="32" Content="+" FontSize="20" FontWeight="Light" 
-                                            Background="White" BorderBrush="#E2E8F0" Foreground="#3B82F6" Cursor="Hand"
-                                            Click="CreatePricingGroupButton_Click" ToolTip="Thêm nhóm máy">
-                                        <Button.Template>
-                                            <ControlTemplate TargetType="Button">
-                                                <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="8">
-                                                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-2,0,0"/>
-                                                </Border>
-                                            </ControlTemplate>
-                                        </Button.Template>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="NHÓM MÁY" FontWeight="Bold" FontSize="12" Foreground="#334155" VerticalAlignment="Center"/>
+                                        <Border Background="#E2E8F0" CornerRadius="10" Padding="8,2" Margin="8,0,0,0" VerticalAlignment="Center">
+                                            <TextBlock x:Name="GroupsCountBadgeTextBlock" Text="0" FontSize="11" FontWeight="SemiBold" Foreground="#334155"/>
+                                        </Border>
+                                    </StackPanel>
+                                    <Button HorizontalAlignment="Right"
+                                            Style="{StaticResource GroupsOutlineButtonStyle}"
+                                            BorderBrush="#BFDBFE"
+                                            Foreground="#2563EB"
+                                            Click="CreatePricingGroupButton_Click"
+                                            ToolTip="Thêm nhóm máy mới">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Path Data="M 5 1 L 5 9 M 1 5 L 9 5"
+                                                  Stroke="#2563EB"
+                                                  StrokeThickness="1.8"
+                                                  StrokeStartLineCap="Round"
+                                                  StrokeEndLineCap="Round"
+                                                  Width="10"
+                                                  Height="10"
+                                                  VerticalAlignment="Center"
+                                                  Margin="0,0,6,0"/>
+                                            <TextBlock Text="Thêm nhóm" VerticalAlignment="Center"/>
+                                        </StackPanel>
                                     </Button>
                                 </Grid>
-                                
-                                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                                    <ListBox x:Name="GroupSummaryDataGrid" 
-                                             Background="Transparent" BorderThickness="0" 
+
+                                <!-- Danh sách thẻ nhóm máy -->
+                                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,2,0">
+                                    <ListBox x:Name="GroupSummaryDataGrid"
+                                             Background="Transparent"
+                                             BorderThickness="0"
+                                             Padding="0"
                                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                              SelectionChanged="GroupSummaryDataGrid_SelectionChanged"
                                              ContextMenuOpening="GroupSummaryDataGrid_ContextMenuOpening"
@@ -3262,15 +3778,38 @@
                                         <ListBox.ItemContainerStyle>
                                             <Style TargetType="ListBoxItem">
                                                 <Setter Property="Padding" Value="0"/>
-                                                <Setter Property="Margin" Value="0,0,0,12"/>
+                                                <Setter Property="Margin" Value="0,0,0,10"/>
                                                 <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
                                                 <Setter Property="Cursor" Value="Hand"/>
+                                                <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                                                <EventSetter Event="PreviewMouseRightButtonDown" Handler="GroupSummaryDataGridRow_PreviewMouseRightButtonDown" />
                                                 <Setter Property="Template">
                                                     <Setter.Value>
                                                         <ControlTemplate TargetType="ListBoxItem">
-                                                            <Border Background="Transparent">
+                                                            <Border x:Name="CardRoot"
+                                                                    Background="White"
+                                                                    BorderBrush="#E2E8F0"
+                                                                    BorderThickness="1.5"
+                                                                    CornerRadius="12"
+                                                                    Padding="13,12">
+                                                                <Border.Effect>
+                                                                    <DropShadowEffect Color="#0F172A" Opacity="0.03" BlurRadius="10" ShadowDepth="2" Direction="270"/>
+                                                                </Border.Effect>
                                                                 <ContentPresenter/>
                                                             </Border>
+                                                            <ControlTemplate.Triggers>
+                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                    <Setter TargetName="CardRoot" Property="Background" Value="#F8FAFC"/>
+                                                                    <Setter TargetName="CardRoot" Property="BorderBrush" Value="#CBD5E1"/>
+                                                                </Trigger>
+                                                                <Trigger Property="IsSelected" Value="True">
+                                                                    <Setter TargetName="CardRoot" Property="Background" Value="#EFF6FF"/>
+                                                                    <Setter TargetName="CardRoot" Property="BorderBrush" Value="#2563EB"/>
+                                                                </Trigger>
+                                                                <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                                                    <Setter TargetName="CardRoot" Property="BorderBrush" Value="#3B82F6"/>
+                                                                </Trigger>
+                                                            </ControlTemplate.Triggers>
                                                         </ControlTemplate>
                                                     </Setter.Value>
                                                 </Setter>
@@ -3278,216 +3817,689 @@
                                         </ListBox.ItemContainerStyle>
                                         <ListBox.ItemTemplate>
                                             <DataTemplate>
-                                                <Border Style="{StaticResource DashboardCardStyle}" Padding="12" Margin="0">
-                                                    <Grid>
-                                                        <Grid.RowDefinitions>
-                                                            <RowDefinition Height="Auto"/>
-                                                            <RowDefinition Height="Auto"/>
-                                                        </Grid.RowDefinitions>
-                                                        <Grid Grid.Row="0" Margin="0,0,0,12">
+                                                <Grid>
+                                                    <Grid.RowDefinitions>
+                                                        <RowDefinition Height="Auto"/>
+                                                        <RowDefinition Height="Auto"/>
+                                                        <RowDefinition Height="Auto"/>
+                                                    </Grid.RowDefinitions>
+
+                                                    <!-- Hàng 1: Icon + Tên nhóm + Nút ⋮ -->
+                                                    <Grid Grid.Row="0" Margin="0,0,0,10">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+
+                                                        <Border Grid.Column="0" Width="36" Height="36" CornerRadius="9" Background="#EEF2FF" Margin="0,0,10,0">
+                                                            <Path Data="M 2 3 H 14 A 1 1 0 0 1 15 4 V 11 A 1 1 0 0 1 14 12 H 2 A 1 1 0 0 1 1 11 V 4 A 1 1 0 0 1 2 3 Z M 5 14 H 11 M 8 12 V 14"
+                                                                  Stroke="#4F46E5"
+                                                                  StrokeThickness="1.5"
+                                                                  StrokeStartLineCap="Round"
+                                                                  StrokeEndLineCap="Round"
+                                                                  StrokeLineJoin="Round"
+                                                                  Width="16"
+                                                                  Height="16"
+                                                                  Stretch="Uniform"
+                                                                  HorizontalAlignment="Center"
+                                                                  VerticalAlignment="Center"/>
+                                                        </Border>
+
+                                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,6,0">
+                                                            <StackPanel Orientation="Horizontal">
+                                                                <TextBlock Text="{Binding GroupName}"
+                                                                           FontWeight="Bold"
+                                                                           FontSize="13.5"
+                                                                           Foreground="#0F172A"
+                                                                           TextTrimming="CharacterEllipsis"
+                                                                           MaxWidth="140"
+                                                                           ToolTip="{Binding GroupName}"
+                                                                           VerticalAlignment="Center"/>
+                                                                <Border x:Name="DefaultGroupPill"
+                                                                        Visibility="Collapsed"
+                                                                        Background="#DBEAFE"
+                                                                        CornerRadius="4"
+                                                                        Padding="6,1"
+                                                                        Margin="6,0,0,0"
+                                                                        VerticalAlignment="Center">
+                                                                    <TextBlock Text="Mặc định" FontSize="10" FontWeight="SemiBold" Foreground="#1D4ED8"/>
+                                                                </Border>
+                                                            </StackPanel>
+                                                            <TextBlock FontSize="11.5" Foreground="#475569" Margin="0,2,0,0">
+                                                                <Run Text="{Binding Total, Mode=OneWay}"/>
+                                                                <Run Text=" máy • "/>
+                                                                <Run Text="{Binding Percentage, Mode=OneWay, StringFormat={}{0:0.#}%}"/>
+                                                            </TextBlock>
+                                                        </StackPanel>
+
+                                                        <Button Grid.Column="2"
+                                                                Style="{StaticResource GroupsIconButtonStyle}"
+                                                                VerticalAlignment="Top"
+                                                                Click="GroupCardOptionsButton_Click"
+                                                                ToolTip="Tùy chọn nhóm (Sửa giá / Xóa)">
+                                                            <Path Data="M 8 3 A 1.2 1.2 0 1 1 7.99 3 Z M 8 8 A 1.2 1.2 0 1 1 7.99 8 Z M 8 13 A 1.2 1.2 0 1 1 7.99 13 Z"
+                                                                  Fill="#64748B"
+                                                                  Width="16"
+                                                                  Height="16"
+                                                                  Stretch="None"/>
+                                                        </Button>
+                                                    </Grid>
+
+                                                    <!-- Hàng 2: Giá khách & Giá hội viên -->
+                                                    <Border Grid.Row="1"
+                                                            Background="#F8FAFC"
+                                                            BorderBrush="#E2E8F0"
+                                                            BorderThickness="1"
+                                                            CornerRadius="8"
+                                                            Padding="10,7"
+                                                            Margin="0,0,0,10">
+                                                        <Grid>
                                                             <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="Auto"/>
                                                                 <ColumnDefinition Width="*"/>
                                                                 <ColumnDefinition Width="Auto"/>
-                                                                <ColumnDefinition Width="Auto"/>
+                                                                <ColumnDefinition Width="*"/>
                                                             </Grid.ColumnDefinitions>
-                                                            <Border Grid.Column="0" Width="36" Height="36" CornerRadius="8" Background="#EEF2FF" Margin="0,0,12,0">
-                                                                <TextBlock Text="&#x1F4BB;" Foreground="#4F46E5" FontSize="16" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                            </Border>
-                                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                                                <TextBlock Text="{Binding GroupName}" FontWeight="Bold" FontSize="13" Foreground="#0F172A"/>
-                                                                <TextBlock Text="{Binding Total, StringFormat={}{0} máy}" FontSize="11" Foreground="#475569" Margin="0,2,0,0"/>
+                                                            <StackPanel Grid.Column="0">
+                                                                <TextBlock Text="Giá khách" FontSize="10.5" Foreground="#475569"/>
+                                                                <TextBlock Text="{Binding HourlyRate, StringFormat={}{0:N0} đ/h}" FontWeight="Bold" FontSize="12" Foreground="#0F172A" Margin="0,1,0,0"/>
                                                             </StackPanel>
-                                                            <StackPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right">
-                                                                <TextBlock Text="{Binding HourlyRate, StringFormat={}{0:N0}}" FontWeight="Bold" FontSize="12" Foreground="#0F172A" HorizontalAlignment="Right"/>
-                                                                <TextBlock Text="VND/giờ" FontSize="10" Foreground="#475569" HorizontalAlignment="Right"/>
+                                                            <Border Grid.Column="1" Width="1" Background="#E2E8F0" Margin="8,2"/>
+                                                            <StackPanel Grid.Column="2" HorizontalAlignment="Right">
+                                                                <TextBlock Text="Giá hội viên" FontSize="10.5" Foreground="#059669" HorizontalAlignment="Right"/>
+                                                                <TextBlock Text="{Binding MemberHourlyRate, StringFormat={}{0:N0} đ/h}" FontWeight="Bold" FontSize="12" Foreground="#047857" HorizontalAlignment="Right" Margin="0,1,0,0"/>
                                                             </StackPanel>
-                                                            <Button Grid.Column="3" Content="⋮" Background="Transparent" BorderThickness="0" Foreground="#94A3B8" FontSize="16" FontWeight="Bold" Margin="8,-8,-8,0" VerticalAlignment="Top" Cursor="Hand" Click="GroupCardOptionsButton_Click" ToolTip="Tùy chọn nhóm"/>
                                                         </Grid>
-                                                        <Grid Grid.Row="1">
-                                                            <ProgressBar Height="6" Value="{Binding Total}" Maximum="100" BorderThickness="0" Background="#E2E8F0" Foreground="#4F46E5">
-                                                                <ProgressBar.Template>
-                                                                    <ControlTemplate TargetType="ProgressBar">
-                                                                        <Grid>
-                                                                            <Border Background="{TemplateBinding Background}" CornerRadius="3" />
-                                                                            <Border x:Name="PART_Track" />
-                                                                            <Border x:Name="PART_Indicator" Background="{TemplateBinding Foreground}" CornerRadius="3" HorizontalAlignment="Left" />
-                                                                        </Grid>
-                                                                    </ControlTemplate>
-                                                                </ProgressBar.Template>
-                                                            </ProgressBar>
-                                                        </Grid>
-                                                    </Grid>
-                                                </Border>
+                                                    </Border>
+
+                                                    <!-- Hàng 3: Tỷ trọng máy trong phòng -->
+                                                    <ProgressBar Grid.Row="2"
+                                                                 Height="6"
+                                                                 Value="{Binding Percentage, Mode=OneWay}"
+                                                                 Maximum="100"
+                                                                 BorderThickness="0"
+                                                                 Background="#E2E8F0"
+                                                                 Foreground="#4F46E5">
+                                                        <ProgressBar.Template>
+                                                            <ControlTemplate TargetType="ProgressBar">
+                                                                <Grid>
+                                                                    <Border Background="{TemplateBinding Background}" CornerRadius="3" />
+                                                                    <Border x:Name="PART_Track" />
+                                                                    <Border x:Name="PART_Indicator" Background="{TemplateBinding Foreground}" CornerRadius="3" HorizontalAlignment="Left" />
+                                                                </Grid>
+                                                            </ControlTemplate>
+                                                        </ProgressBar.Template>
+                                                    </ProgressBar>
+                                                </Grid>
+                                                <DataTemplate.Triggers>
+                                                    <DataTrigger Binding="{Binding IsDefault}" Value="True">
+                                                        <Setter TargetName="DefaultGroupPill" Property="Visibility" Value="Visible"/>
+                                                    </DataTrigger>
+                                                </DataTemplate.Triggers>
                                             </DataTemplate>
                                         </ListBox.ItemTemplate>
                                     </ListBox>
                                 </ScrollViewer>
-                                
-                                <Border Grid.Row="2" Style="{StaticResource DashboardCardStyle}" Margin="0,16,0,0" Background="#EEF2FF" BorderBrush="#E0E7FF">
+
+                                <!-- Hướng dẫn nhanh (chính xác theo tính năng hiện có) -->
+                                <Border Grid.Row="2"
+                                        Margin="0,12,0,0"
+                                        Padding="14,12"
+                                        CornerRadius="12"
+                                        Background="#EFF6FF"
+                                        BorderBrush="#BFDBFE"
+                                        BorderThickness="1">
                                     <StackPanel>
-                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                            <TextBlock Text="&#x2753;" Foreground="#4F46E5" Margin="0,0,8,0"/>
-                                            <TextBlock Text="Hướng dẫn" FontWeight="SemiBold" Foreground="#4F46E5"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,7">
+                                            <Path Data="M 8 1 A 7 7 0 1 1 7.99 1 Z M 8 7.5 V 11.5 M 8 4.8 V 5.2"
+                                                  Stroke="#2563EB"
+                                                  StrokeThickness="1.6"
+                                                  StrokeStartLineCap="Round"
+                                                  StrokeEndLineCap="Round"
+                                                  Width="15"
+                                                  Height="15"
+                                                  Stretch="Uniform"
+                                                  VerticalAlignment="Center"
+                                                  Margin="0,0,7,0"/>
+                                            <TextBlock Text="Hướng dẫn nhanh" FontWeight="SemiBold" FontSize="12.5" Foreground="#1E3A8A" VerticalAlignment="Center"/>
                                         </StackPanel>
-                                        <TextBlock Text="• Check chọn máy ở bảng giữa và dùng công cụ Chuyển Nhóm Nhanh bên phải để đổi nhóm." TextWrapping="Wrap" FontSize="12" Foreground="#4338CA" Margin="0,0,0,6"/>
-                                        <TextBlock Text="• Có thể chuyển nhiều máy cùng lúc bằng cách tick chọn." TextWrapping="Wrap" FontSize="12" Foreground="#4338CA"/>
+                                        <TextBlock Text="• Tick chọn nhiều máy ở bảng bên phải rồi dùng thanh Chuyển nhóm nhanh hoặc kéo thả vào thẻ nhóm."
+                                                   TextWrapping="Wrap"
+                                                   FontSize="11.5"
+                                                   LineHeight="17"
+                                                   Foreground="#1E40AF"
+                                                   Margin="0,0,0,4"/>
+                                        <TextBlock Text="• Bấm nút ⋮ hoặc chuột phải vào thẻ nhóm để sửa giá khách, giá hội viên hay xóa nhóm."
+                                                   TextWrapping="Wrap"
+                                                   FontSize="11.5"
+                                                   LineHeight="17"
+                                                   Foreground="#1E40AF"/>
                                     </StackPanel>
                                 </Border>
                             </Grid>
                         </Border>
 
-                        <Grid Grid.Column="1" Margin="0,0,16,0">
+                        <!-- RIGHT CONTENT: TỔNG QUAN + DANH SÁCH MÁY -->
+                        <Grid Grid.Column="1">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="*"/>
                             </Grid.RowDefinitions>
-                            
-                            <StackPanel Grid.Row="0" Margin="0,0,0,16">
+
+                            <!-- SECTION: TỔNG QUAN -->
+                            <StackPanel Grid.Row="0" Margin="0,0,0,14">
                                 <Grid Margin="0,0,0,12">
                                     <TextBlock Text="TỔNG QUAN" FontWeight="Bold" FontSize="12" Foreground="#334155" VerticalAlignment="Center"/>
-                                    <Button HorizontalAlignment="Right" Content="&#x21BB; Làm mới" Foreground="#2563EB" Background="White" BorderBrush="#CBD5E1" Cursor="Hand" Click="RefreshGroupsButton_Click">
-                                        <Button.Template>
-                                            <ControlTemplate TargetType="Button">
-                                                <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="12,6">
-                                                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                </Border>
-                                            </ControlTemplate>
-                                        </Button.Template>
+                                    <Button HorizontalAlignment="Right"
+                                            Style="{StaticResource GroupsOutlineButtonStyle}"
+                                            BorderBrush="#BFDBFE"
+                                            Foreground="#2563EB"
+                                            Click="RefreshGroupsButton_Click"
+                                            ToolTip="Tải lại dữ liệu nhóm và danh sách máy">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Path Data="M 12.5 4.5 A 5.5 5.5 0 1 0 13.5 8 M 12.5 1.5 V 4.8 H 9.2"
+                                                  Stroke="#2563EB"
+                                                  StrokeThickness="1.6"
+                                                  StrokeStartLineCap="Round"
+                                                  StrokeEndLineCap="Round"
+                                                  StrokeLineJoin="Round"
+                                                  Width="14"
+                                                  Height="14"
+                                                  Stretch="Uniform"
+                                                  VerticalAlignment="Center"
+                                                  Margin="0,0,6,0"/>
+                                            <TextBlock Text="Làm mới" VerticalAlignment="Center"/>
+                                        </StackPanel>
                                     </Button>
                                 </Grid>
+
                                 <UniformGrid Columns="5" Margin="-6,0">
-                                    <Border Style="{StaticResource DashboardCardStyle}" Margin="6,0" Padding="12">
-                                        <StackPanel>
-                                            <TextBlock Text="Tổng số máy" FontSize="11" Foreground="#475569"/>
-                                            <TextBlock x:Name="DashStatTotalMachines" Text="0" FontSize="20" FontWeight="Bold" Foreground="#0F172A" Margin="0,4,0,0"/>
-                                        </StackPanel>
+                                    <!-- KPI 1: Tổng số máy -->
+                                    <Border Style="{StaticResource DashboardCardStyle}" Margin="6,0" Padding="14,12">
+                                        <Grid>
+                                            <StackPanel>
+                                                <TextBlock Text="Tổng số máy" FontSize="11.5" FontWeight="Medium" Foreground="#475569"/>
+                                                <TextBlock x:Name="DashStatTotalMachines" Text="0" FontSize="21" FontWeight="Bold" Foreground="#0F172A" Margin="0,5,0,0"/>
+                                            </StackPanel>
+                                            <Border Width="28" Height="28" CornerRadius="7" Background="#EEF2FF" HorizontalAlignment="Right" VerticalAlignment="Top">
+                                                <Path Data="M 2 3 H 14 V 11 H 2 Z M 5 14 H 11 M 8 11 V 14"
+                                                      Stroke="#4F46E5"
+                                                      StrokeThickness="1.5"
+                                                      StrokeStartLineCap="Round"
+                                                      StrokeEndLineCap="Round"
+                                                      Width="14"
+                                                      Height="14"
+                                                      Stretch="Uniform"/>
+                                            </Border>
+                                        </Grid>
                                     </Border>
-                                    <Border Style="{StaticResource DashboardCardStyle}" Margin="6,0" Padding="12">
-                                        <StackPanel>
-                                            <TextBlock Text="Nhóm lớn nhất" FontSize="11" Foreground="#475569"/>
-                                            <TextBlock x:Name="DashStatTopGroup" Text="-" FontSize="20" FontWeight="Bold" Foreground="#0F172A" Margin="0,4,0,0"/>
-                                        </StackPanel>
+
+                                    <!-- KPI 2: Nhóm lớn nhất -->
+                                    <Border Style="{StaticResource DashboardCardStyle}" Margin="6,0" Padding="14,12">
+                                        <Grid>
+                                            <StackPanel Margin="0,0,32,0">
+                                                <TextBlock Text="Nhóm lớn nhất" FontSize="11.5" FontWeight="Medium" Foreground="#475569"/>
+                                                <TextBlock x:Name="DashStatTopGroup"
+                                                           Text="-"
+                                                           FontSize="17"
+                                                           FontWeight="Bold"
+                                                           Foreground="#0F172A"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
+                                                           Margin="0,7,0,0"/>
+                                            </StackPanel>
+                                            <Border Width="28" Height="28" CornerRadius="7" Background="#EFF6FF" HorizontalAlignment="Right" VerticalAlignment="Top">
+                                                <Path Data="M 8 2 L 14 5.5 L 8 9 L 2 5.5 Z M 2 9.5 L 8 13 L 14 9.5"
+                                                      Stroke="#2563EB"
+                                                      StrokeThickness="1.5"
+                                                      StrokeStartLineCap="Round"
+                                                      StrokeEndLineCap="Round"
+                                                      StrokeLineJoin="Round"
+                                                      Width="14"
+                                                      Height="14"
+                                                      Stretch="Uniform"/>
+                                            </Border>
+                                        </Grid>
                                     </Border>
-                                    <Border Style="{StaticResource DashboardCardStyle}" Margin="6,0" Padding="12">
-                                        <StackPanel>
-                                            <TextBlock Text="Nhóm lớn thứ 2" FontSize="11" Foreground="#475569"/>
-                                            <TextBlock x:Name="DashStatSecondGroup" Text="-" FontSize="20" FontWeight="Bold" Foreground="#0F172A" Margin="0,4,0,0"/>
-                                        </StackPanel>
+
+                                    <!-- KPI 3: Nhóm lớn thứ 2 -->
+                                    <Border Style="{StaticResource DashboardCardStyle}" Margin="6,0" Padding="14,12">
+                                        <Grid>
+                                            <StackPanel Margin="0,0,32,0">
+                                                <TextBlock Text="Nhóm lớn thứ 2" FontSize="11.5" FontWeight="Medium" Foreground="#475569"/>
+                                                <TextBlock x:Name="DashStatSecondGroup"
+                                                           Text="-"
+                                                           FontSize="17"
+                                                           FontWeight="Bold"
+                                                           Foreground="#0F172A"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
+                                                           Margin="0,7,0,0"/>
+                                            </StackPanel>
+                                            <Border Width="28" Height="28" CornerRadius="7" Background="#E0F2FE" HorizontalAlignment="Right" VerticalAlignment="Top">
+                                                <Path Data="M 3 5 H 13 M 3 8.5 H 13 M 3 12 H 9"
+                                                      Stroke="#0284C7"
+                                                      StrokeThickness="1.6"
+                                                      StrokeStartLineCap="Round"
+                                                      Width="14"
+                                                      Height="14"
+                                                      Stretch="Uniform"/>
+                                            </Border>
+                                        </Grid>
                                     </Border>
-                                    <Border Style="{StaticResource DashboardCardStyle}" Margin="6,0" Padding="12">
-                                        <StackPanel>
-                                            <TextBlock Text="Đang hoạt động" FontSize="11" Foreground="#475569"/>
-                                            <TextBlock x:Name="DashStatOnline" Text="0" FontSize="20" FontWeight="Bold" Foreground="#059669" Margin="0,4,0,0"/>
-                                        </StackPanel>
+
+                                    <!-- KPI 4: Đang hoạt động -->
+                                    <Border Style="{StaticResource DashboardCardStyle}" Margin="6,0" Padding="14,12">
+                                        <Grid>
+                                            <StackPanel>
+                                                <TextBlock Text="Đang hoạt động" FontSize="11.5" FontWeight="Medium" Foreground="#475569"/>
+                                                <TextBlock x:Name="DashStatOnline" Text="0" FontSize="21" FontWeight="Bold" Foreground="#059669" Margin="0,5,0,0"/>
+                                            </StackPanel>
+                                            <Border Width="28" Height="28" CornerRadius="7" Background="#ECFDF5" HorizontalAlignment="Right" VerticalAlignment="Top">
+                                                <Path Data="M 3.5 8.5 L 6.5 11.5 L 12.5 4.5"
+                                                      Stroke="#059669"
+                                                      StrokeThickness="1.8"
+                                                      StrokeStartLineCap="Round"
+                                                      StrokeEndLineCap="Round"
+                                                      StrokeLineJoin="Round"
+                                                      Width="14"
+                                                      Height="14"
+                                                      Stretch="Uniform"/>
+                                            </Border>
+                                        </Grid>
                                     </Border>
-                                    <Border Style="{StaticResource DashboardCardStyle}" Margin="6,0" Padding="12">
-                                        <StackPanel>
-                                            <TextBlock Text="Đang bảo trì/tắt" FontSize="11" Foreground="#475569"/>
-                                            <TextBlock x:Name="DashStatOffline" Text="0" FontSize="20" FontWeight="Bold" Foreground="#D97706" Margin="0,4,0,0"/>
-                                        </StackPanel>
+
+                                    <!-- KPI 5: Đang bảo trì/tắt -->
+                                    <Border Style="{StaticResource DashboardCardStyle}" Margin="6,0" Padding="14,12">
+                                        <Grid>
+                                            <StackPanel>
+                                                <TextBlock Text="Đang bảo trì/tắt" FontSize="11.5" FontWeight="Medium" Foreground="#475569"/>
+                                                <TextBlock x:Name="DashStatOffline" Text="0" FontSize="21" FontWeight="Bold" Foreground="#D97706" Margin="0,5,0,0"/>
+                                            </StackPanel>
+                                            <Border Width="28" Height="28" CornerRadius="7" Background="#FFFBEB" HorizontalAlignment="Right" VerticalAlignment="Top">
+                                                <Path Data="M 8 2.5 V 7.5 M 5 4 A 5.5 5.5 0 1 0 11 4"
+                                                      Stroke="#D97706"
+                                                      StrokeThickness="1.6"
+                                                      StrokeStartLineCap="Round"
+                                                      Width="14"
+                                                      Height="14"
+                                                      Stretch="Uniform"/>
+                                            </Border>
+                                        </Grid>
                                     </Border>
                                 </UniformGrid>
                             </StackPanel>
-                            
-                            <Border Grid.Row="1" Style="{StaticResource DashboardCardStyle}" Padding="0">
-                                <Grid>
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto"/>
-                                        <RowDefinition Height="*"/>
-                                    </Grid.RowDefinitions>
-                                    
-                                    <Grid Grid.Row="0" Margin="16">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto"/>
-                                            <ColumnDefinition Width="*"/>
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Text="DANH SÁCH MÁY" FontWeight="Bold" FontSize="12" Foreground="#334155" VerticalAlignment="Center"/>
-                                        
-                                        <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
-                                            <Border BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Background="White" Padding="8,4">
-                                                <StackPanel Orientation="Horizontal">
-                                                    <TextBlock Text="&#x1F50D;" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                                    <TextBox x:Name="GroupMachinesSearchTextBox" Width="150" BorderThickness="0" VerticalAlignment="Center" Background="Transparent" TextChanged="GroupMachinesSearchTextBox_TextChanged"/>
-                                                </StackPanel>
-                                            </Border>
-                                        </StackPanel>
+
+                            <!-- SECTION: DANH SÁCH MÁY -->
+                            <Grid Grid.Row="1">
+                                <!-- Tách lớp bóng đổ ra Border nền riêng (không bọc DataGrid) để scroll không phải chạy lại shader mỗi frame -->
+                                <Border Style="{StaticResource DashboardCardStyle}"
+                                        Padding="0"
+                                        IsHitTestVisible="False"/>
+
+                                <Border Background="White"
+                                        CornerRadius="12"
+                                        BorderBrush="#E2E8F0"
+                                        BorderThickness="1"
+                                        Padding="0">
+                                    <Grid>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="*"/>
+                                        </Grid.RowDefinitions>
+
+                                    <!-- Toolbar 1: Tiêu đề + Lọc nhóm + Tìm kiếm -->
+                                    <Border Grid.Row="0"
+                                            BorderBrush="#E2E8F0"
+                                            BorderThickness="0,0,0,1"
+                                            Padding="16,13">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+
+                                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="DANH SÁCH MÁY" FontWeight="Bold" FontSize="12" Foreground="#334155" VerticalAlignment="Center"/>
+                                                <Border Background="#F1F5F9" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="10" Padding="9,2" Margin="10,0,0,0" VerticalAlignment="Center">
+                                                    <TextBlock x:Name="GroupMachinesCountTextBlock" Text="0 máy" FontSize="11.5" FontWeight="SemiBold" Foreground="#475569"/>
+                                                </Border>
+                                            </StackPanel>
+
+                                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="Nhóm:" FontSize="12" FontWeight="Medium" Foreground="#475569" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                                <ComboBox x:Name="GroupFilterComboBox"
+                                                          Style="{StaticResource GroupsFilterComboBoxStyle}"
+                                                          Width="175"
+                                                          DisplayMemberPath="Label"
+                                                          SelectionChanged="GroupFilterComboBox_SelectionChanged"
+                                                          Margin="0,0,10,0"/>
+
+                                                <!-- Search input with vector icon + placeholder + clear button -->
+                                                <Border Width="240"
+                                                        MinHeight="32"
+                                                        BorderBrush="#CBD5E1"
+                                                        BorderThickness="1"
+                                                        CornerRadius="8"
+                                                        Background="White"
+                                                        Padding="9,0,4,0">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+
+                                                        <Path Grid.Column="0"
+                                                              Data="M 6.5 1 A 5.5 5.5 0 1 0 6.5 12 A 5.5 5.5 0 1 0 6.5 1 Z M 10.6 10.6 L 14.5 14.5"
+                                                              Stroke="#94A3B8"
+                                                              StrokeThickness="1.6"
+                                                              StrokeStartLineCap="Round"
+                                                              StrokeEndLineCap="Round"
+                                                              Width="14"
+                                                              Height="14"
+                                                              Stretch="Uniform"
+                                                              VerticalAlignment="Center"
+                                                              Margin="0,0,7,0"/>
+
+                                                        <Grid Grid.Column="1" VerticalAlignment="Center">
+                                                            <TextBlock x:Name="GroupMachinesSearchPlaceholder"
+                                                                       Text="Tìm tên máy, IP, nhóm..."
+                                                                       FontSize="12"
+                                                                       Foreground="#94A3B8"
+                                                                       IsHitTestVisible="False"
+                                                                       VerticalAlignment="Center"/>
+                                                            <TextBox x:Name="GroupMachinesSearchTextBox"
+                                                                     BorderThickness="0"
+                                                                     Background="Transparent"
+                                                                     Foreground="#0F172A"
+                                                                     FontSize="12.5"
+                                                                     Padding="0"
+                                                                     VerticalContentAlignment="Center"
+                                                                     TextChanged="GroupMachinesSearchTextBox_TextChanged"/>
+                                                        </Grid>
+
+                                                        <Button x:Name="GroupMachinesSearchClearButton"
+                                                                Grid.Column="2"
+                                                                Style="{StaticResource GroupsIconButtonStyle}"
+                                                                Width="24"
+                                                                Height="24"
+                                                                Visibility="Collapsed"
+                                                                Click="GroupMachinesSearchClearButton_Click"
+                                                                ToolTip="Xóa từ khóa tìm kiếm">
+                                                            <Path Data="M 3 3 L 9 9 M 9 3 L 3 9"
+                                                                  Stroke="#64748B"
+                                                                  StrokeThickness="1.6"
+                                                                  StrokeStartLineCap="Round"
+                                                                  Width="10"
+                                                                  Height="10"
+                                                                  Stretch="Uniform"/>
+                                                        </Button>
+                                                    </Grid>
+                                                </Border>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+
+                                    <!-- Toolbar 2: Thanh thao tác nhanh Chuyển nhóm -->
+                                    <Border Grid.Row="1"
+                                            Background="#F8FAFC"
+                                            BorderBrush="#E2E8F0"
+                                            BorderThickness="0,0,0,1"
+                                            Padding="16,9">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+
+                                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Border x:Name="GroupMachinesSelectionPillBorder"
+                                                        Background="#E2E8F0"
+                                                        BorderBrush="#CBD5E1"
+                                                        BorderThickness="1"
+                                                        CornerRadius="6"
+                                                        Padding="9,4"
+                                                        VerticalAlignment="Center">
+                                                    <TextBlock x:Name="GroupMachinesSelectionTextBlock"
+                                                               Text="Chưa chọn máy"
+                                                               FontSize="11.5"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="#475569"/>
+                                                </Border>
+
+                                                <Button x:Name="GroupMachinesSelectAllButton"
+                                                        Style="{StaticResource GroupsSubtleLinkButtonStyle}"
+                                                        Content="Chọn tất cả"
+                                                        Margin="8,0,0,0"
+                                                        Click="GroupMachinesSelectAllButton_Click"/>
+                                                <Button x:Name="GroupMachinesClearSelectionButton"
+                                                        Style="{StaticResource GroupsSubtleLinkButtonStyle}"
+                                                        Content="Bỏ chọn"
+                                                        Margin="2,0,0,0"
+                                                        IsEnabled="False"
+                                                        Click="GroupMachinesClearSelectionButton_Click"/>
+                                            </StackPanel>
+
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="Chuyển nhóm nhanh:" FontSize="12" FontWeight="Medium" Foreground="#475569" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                <ComboBox x:Name="GroupQuickMoveComboBox"
+                                                          Style="{StaticResource GroupsFilterComboBoxStyle}"
+                                                          Width="195"
+                                                          MinHeight="30"
+                                                          DisplayMemberPath="Label"
+                                                          SelectionChanged="GroupQuickMoveComboBox_SelectionChanged"
+                                                          Margin="0,0,8,0"/>
+                                                <Button x:Name="GroupQuickMoveButton"
+                                                        Style="{StaticResource GroupsPrimaryButtonStyle}"
+                                                        Content="Chuyển nhóm"
+                                                        IsEnabled="False"
+                                                        Click="GroupQuickMoveButton_Click"/>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+
+                                    <!-- DataGrid: Bảng danh sách máy (responsive full width, zero black grid lines) -->
+                                    <Grid Grid.Row="2">
+                                        <DataGrid x:Name="GroupMachinesDataGrid"
+                                                  AutoGenerateColumns="False"
+                                                  IsReadOnly="True"
+                                                  CanUserAddRows="False"
+                                                  HeadersVisibility="Column"
+                                                  GridLinesVisibility="None"
+                                                  RowHeaderWidth="0"
+                                                  RowHeight="42"
+                                                  ColumnHeaderHeight="40"
+                                                  SelectionMode="Extended"
+                                                  SelectionUnit="FullRow"
+                                                  BorderThickness="0"
+                                                  Margin="0,0,0,4"
+                                                  Background="White"
+                                                  FontSize="13.5"
+                                                  EnableRowVirtualization="True"
+                                                  EnableColumnVirtualization="False"
+                                                  VirtualizingPanel.IsVirtualizing="True"
+                                                  VirtualizingPanel.VirtualizationMode="Recycling"
+                                                  VirtualizingPanel.ScrollUnit="Pixel"
+                                                  VirtualizingPanel.CacheLength="2,2"
+                                                  VirtualizingPanel.CacheLengthUnit="Page"
+                                                  ScrollViewer.CanContentScroll="True"
+                                                  ScrollViewer.IsDeferredScrollingEnabled="False"
+                                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                                  PreviewMouseWheel="GroupMachinesDataGrid_PreviewMouseWheel"
+                                                  PreviewKeyDown="GroupMachinesDataGrid_PreviewKeyDown"
+                                                  Unloaded="GroupMachinesDataGrid_Unloaded"
+                                                  SelectionChanged="GroupMachinesDataGrid_SelectionChanged"
+                                                  ContextMenuOpening="GroupMachinesDataGrid_ContextMenuOpening"
+                                                  AlternationCount="2"
+                                                  PreviewMouseLeftButtonDown="GroupMachinesDataGrid_PreviewMouseLeftButtonDown"
+                                                  MouseMove="GroupMachinesDataGrid_MouseMove">
+                                            <DataGrid.Resources>
+                                                <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightBrushKey}" Color="#2563EB"/>
+                                                <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightTextBrushKey}" Color="White"/>
+                                            </DataGrid.Resources>
+                                            <DataGrid.RowStyle>
+                                                <Style TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}">
+                                                    <Setter Property="BorderBrush" Value="#F1F5F9"/>
+                                                    <Setter Property="BorderThickness" Value="0,0,0,1"/>
+                                                    <Setter Property="Cursor" Value="Hand"/>
+                                                    <EventSetter Event="PreviewMouseRightButtonDown" Handler="GroupMachinesDataGridRow_PreviewMouseRightButtonDown" />
+                                                </Style>
+                                            </DataGrid.RowStyle>
+                                            <DataGrid.ContextMenu>
+                                                <ContextMenu FontSize="{DynamicResource MachineContextMenuFontSize}">
+                                                    <ContextMenu.Resources>
+                                                        <Style TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
+                                                            <Setter Property="Padding" Value="{DynamicResource MachineContextMenuItemPadding}" />
+                                                        </Style>
+                                                    </ContextMenu.Resources>
+                                                    <MenuItem x:Name="GroupMachinesAssignGroupMenuItem" Header="Chuyển nhóm máy">
+                                                        <MenuItem Header="Đang tải nhóm máy..." IsEnabled="False" />
+                                                    </MenuItem>
+                                                </ContextMenu>
+                                            </DataGrid.ContextMenu>
+                                            <DataGrid.Columns>
+                                                <DataGridTemplateColumn Width="44" CanUserResize="False" CanUserSort="False">
+                                                    <DataGridTemplateColumn.HeaderStyle>
+                                                        <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">
+                                                            <Setter Property="Padding" Value="0"/>
+                                                            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+                                                        </Style>
+                                                    </DataGridTemplateColumn.HeaderStyle>
+                                                    <DataGridTemplateColumn.Header>
+                                                        <CheckBox x:Name="GroupMachinesSelectAllCheckBox"
+                                                                  IsThreeState="True"
+                                                                  Style="{StaticResource GroupRowSelectCheckBoxStyle}"
+                                                                  Click="GroupMachinesSelectAllCheckBox_Click"
+                                                                  ToolTip="Chọn / bỏ chọn tất cả máy đang hiển thị"/>
+                                                    </DataGridTemplateColumn.Header>
+                                                    <DataGridTemplateColumn.CellTemplate>
+                                                        <DataTemplate>
+                                                            <CheckBox Style="{StaticResource GroupRowSelectCheckBoxStyle}"
+                                                                      IsChecked="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}, Mode=OneWay}"/>
+                                                        </DataTemplate>
+                                                    </DataGridTemplateColumn.CellTemplate>
+                                                </DataGridTemplateColumn>
+
+                                                <DataGridTextColumn Header="Tên máy"
+                                                                    Binding="{Binding MachineName}"
+                                                                    Width="1.15*"
+                                                                    MinWidth="115"
+                                                                    ElementStyle="{StaticResource BoldBlackDataGridText}"/>
+
+                                                <DataGridTemplateColumn Header="Nhóm hiện tại" Width="1.15*" MinWidth="125" SortMemberPath="GroupName">
+                                                    <DataGridTemplateColumn.CellTemplate>
+                                                        <DataTemplate>
+                                                            <Border Style="{StaticResource BadgeBorderStyle}"
+                                                                    Background="#EEF2FF"
+                                                                    BorderBrush="#E0E7FF"
+                                                                    BorderThickness="1"
+                                                                    HorizontalAlignment="Left"
+                                                                    Margin="8,0">
+                                                                <TextBlock Text="{Binding GroupName}" Foreground="#4F46E5" FontSize="12" FontWeight="SemiBold"/>
+                                                            </Border>
+                                                        </DataTemplate>
+                                                    </DataGridTemplateColumn.CellTemplate>
+                                                </DataGridTemplateColumn>
+
+                                                <DataGridTextColumn Header="IP"
+                                                                    Binding="{Binding IpAddress}"
+                                                                    Width="1.15*"
+                                                                    MinWidth="120"
+                                                                    ElementStyle="{StaticResource GroupMachinesCellTextStyle}"/>
+
+                                                <DataGridTemplateColumn Header="Trạng thái" Width="1.25*" MinWidth="130" SortMemberPath="StatusText">
+                                                    <DataGridTemplateColumn.CellTemplate>
+                                                        <DataTemplate>
+                                                            <Border Background="{Binding StatusBadgeBackground}"
+                                                                    BorderBrush="{Binding StatusBadgeBorderBrush}"
+                                                                    BorderThickness="1"
+                                                                    CornerRadius="12"
+                                                                    Padding="9,3"
+                                                                    HorizontalAlignment="Left"
+                                                                    Margin="8,0">
+                                                                <StackPanel Orientation="Horizontal">
+                                                                    <Ellipse Width="7" Height="7" Fill="{Binding StatusBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                                                    <TextBlock Text="{Binding StatusText}" VerticalAlignment="Center" Foreground="{Binding StatusIconBrush}" FontSize="12" FontWeight="SemiBold"/>
+                                                                </StackPanel>
+                                                            </Border>
+                                                        </DataTemplate>
+                                                    </DataGridTemplateColumn.CellTemplate>
+                                                </DataGridTemplateColumn>
+
+                                                <DataGridTextColumn Header="Lần cuối online"
+                                                                    Binding="{Binding LastSeenAtText}"
+                                                                    Width="1.05*"
+                                                                    MinWidth="110"
+                                                                    ElementStyle="{StaticResource GroupMachinesCellTextStyle}"/>
+
+                                                <DataGridTextColumn Header="Giá khách"
+                                                                    Binding="{Binding HourlyRate, StringFormat={}{0:N0}}"
+                                                                    Width="0.9*"
+                                                                    MinWidth="92"
+                                                                    ElementStyle="{StaticResource GroupMachinesPriceCellStyle}">
+                                                    <DataGridTextColumn.HeaderStyle>
+                                                        <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">
+                                                            <Setter Property="HorizontalContentAlignment" Value="Right"/>
+                                                            <Setter Property="Padding" Value="12,10,16,10"/>
+                                                        </Style>
+                                                    </DataGridTextColumn.HeaderStyle>
+                                                </DataGridTextColumn>
+
+                                                <DataGridTextColumn Header="Giá hội viên"
+                                                                    Binding="{Binding MemberHourlyRate, StringFormat={}{0:N0}}"
+                                                                    Width="0.95*"
+                                                                    MinWidth="100"
+                                                                    ElementStyle="{StaticResource GroupMachinesMemberPriceCellStyle}">
+                                                    <DataGridTextColumn.HeaderStyle>
+                                                        <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">
+                                                            <Setter Property="HorizontalContentAlignment" Value="Right"/>
+                                                            <Setter Property="Padding" Value="12,10,16,10"/>
+                                                        </Style>
+                                                    </DataGridTextColumn.HeaderStyle>
+                                                </DataGridTextColumn>
+                                            </DataGrid.Columns>
+                                        </DataGrid>
+
+                                        <!-- Empty state when search/filter matches 0 rows -->
+                                        <Border x:Name="GroupMachinesEmptyStatePanel"
+                                                Background="White"
+                                                Visibility="Collapsed"
+                                                Padding="24">
+                                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <Border Width="48" Height="48" CornerRadius="12" Background="#F1F5F9" Margin="0,0,0,12">
+                                                    <Path Data="M 6.5 1 A 5.5 5.5 0 1 0 6.5 12 A 5.5 5.5 0 1 0 6.5 1 Z M 10.6 10.6 L 14.5 14.5"
+                                                          Stroke="#64748B"
+                                                          StrokeThickness="1.8"
+                                                          StrokeStartLineCap="Round"
+                                                          StrokeEndLineCap="Round"
+                                                          Width="20"
+                                                          Height="20"
+                                                          Stretch="Uniform"/>
+                                                </Border>
+                                                <TextBlock Text="Không tìm thấy máy nào phù hợp"
+                                                           FontSize="14"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="#0F172A"
+                                                           HorizontalAlignment="Center"/>
+                                                <TextBlock Text="Thử đổi nhóm lọc hoặc xóa từ khóa tìm kiếm hiện tại."
+                                                           FontSize="12"
+                                                           Foreground="#475569"
+                                                           Margin="0,4,0,14"
+                                                           HorizontalAlignment="Center"/>
+                                                <Button Style="{StaticResource GroupsOutlineButtonStyle}"
+                                                        Content="Xóa bộ lọc"
+                                                        HorizontalAlignment="Center"
+                                                        Click="GroupMachinesResetFiltersButton_Click"/>
+                                            </StackPanel>
+                                        </Border>
                                     </Grid>
-                                    
-                                    <DataGrid x:Name="GroupMachinesDataGrid"
-                                              Grid.Row="1"
-                                              AutoGenerateColumns="False"
-                                              IsReadOnly="True"
-                                              CanUserAddRows="False"
-                                              HeadersVisibility="Column"
-                                              GridLinesVisibility="Horizontal"
-                                              RowHeaderWidth="0"
-                                              SelectionMode="Extended"
-                                              BorderThickness="0,1,0,0"
-                                              BorderBrush="#E2E8F0"
-                                              FontSize="14"
-                                              SelectionChanged="GroupMachinesDataGrid_SelectionChanged"
-                                              ContextMenuOpening="GroupMachinesDataGrid_ContextMenuOpening"
-                                              AlternationCount="2"
-                                              PreviewMouseLeftButtonDown="GroupMachinesDataGrid_PreviewMouseLeftButtonDown"
-                                              MouseMove="GroupMachinesDataGrid_MouseMove">
-                                        <DataGrid.Resources>
-                                            <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightBrushKey}" Color="{Binding Source={x:Static SystemColors.HighlightColor}}"/>
-                                            <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightTextBrushKey}" Color="{Binding Source={x:Static SystemColors.HighlightTextColor}}"/>
-                                        </DataGrid.Resources>
-                                        <DataGrid.RowStyle>
-                                            <Style TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}">
-                                                <EventSetter Event="PreviewMouseRightButtonDown" Handler="GroupMachinesDataGridRow_PreviewMouseRightButtonDown" />
-                                            </Style>
-                                        </DataGrid.RowStyle>
-                                        <DataGrid.ContextMenu>
-                                            <ContextMenu FontSize="{DynamicResource MachineContextMenuFontSize}">
-                                                <ContextMenu.Resources>
-                                                    <Style TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
-                                                        <Setter Property="Padding" Value="{DynamicResource MachineContextMenuItemPadding}" />
-                                                    </Style>
-                                                </ContextMenu.Resources>
-                                                <MenuItem x:Name="GroupMachinesAssignGroupMenuItem" Header="Chuyển nhóm máy">
-                                                    <MenuItem Header="Đang tải nhóm máy..." IsEnabled="False" />
-                                                </MenuItem>
-                                            </ContextMenu>
-                                        </DataGrid.ContextMenu>
-                                        <DataGrid.Columns>
-                                            <DataGridTextColumn Header="Tên máy" Binding="{Binding MachineName}" Width="130" />
-                                            
-                                            <DataGridTemplateColumn Header="Nhóm hiện tại" Width="140">
-                                                <DataGridTemplateColumn.CellTemplate>
-                                                    <DataTemplate>
-                                                        <Border Style="{StaticResource BadgeBorderStyle}" Background="#EEF2FF" BorderBrush="#E0E7FF" BorderThickness="1" HorizontalAlignment="Left">
-                                                            <TextBlock Text="{Binding GroupName}" Foreground="#4F46E5" FontSize="12" FontWeight="SemiBold"/>
-                                                        </Border>
-                                                    </DataTemplate>
-                                                </DataGridTemplateColumn.CellTemplate>
-                                            </DataGridTemplateColumn>
-                                            
-                                            <DataGridTextColumn Header="IP" Binding="{Binding IpAddress}" Width="120" />
-                                            
-                                            <DataGridTemplateColumn Header="Trạng thái" Width="120">
-                                                <DataGridTemplateColumn.CellTemplate>
-                                                    <DataTemplate>
-                                                        <StackPanel Orientation="Horizontal">
-                                                            <Ellipse Width="8" Height="8" Fill="{Binding StatusBrush}" Margin="0,0,6,0"/>
-                                                            <TextBlock Text="{Binding StatusText}" VerticalAlignment="Center" Foreground="{Binding StatusIconBrush}" FontWeight="SemiBold"/>
-                                                        </StackPanel>
-                                                    </DataTemplate>
-                                                </DataGridTemplateColumn.CellTemplate>
-                                            </DataGridTemplateColumn>
-
-                                            <DataGridTextColumn Header="Lần cuối online" Binding="{Binding LastSeenAtText}" Width="150" />
-                                            <DataGridTextColumn Header="Giá khách" Binding="{Binding HourlyRate, StringFormat={}{0:N0}}" Width="100" />
-                                            <DataGridTextColumn Header="Giá hội viên" Binding="{Binding MemberHourlyRate, StringFormat={}{0:N0}}" Width="100" />
-                                        </DataGrid.Columns>
-                                    </DataGrid>
                                 </Grid>
-                            </Border>
+                                </Border>
+                            </Grid>
                         </Grid>
-
-
                     </Grid>
                 </TabItem>
 
@@ -8513,6 +9525,7 @@
                                                  <RowDefinition Height="Auto" />
                                                  <RowDefinition Height="Auto" />
                                                  <RowDefinition Height="Auto" />
+                                                 <RowDefinition Height="Auto" />
                                              </Grid.RowDefinitions>
 
                                             <TextBlock Grid.Row="0" FontSize="17" FontWeight="SemiBold" Foreground="#1E293B" Text="Cài đặt máy trạm" />
@@ -8542,7 +9555,7 @@
                                             <CheckBox x:Name="GuestLoginEnabledCheckBox"
                                                       Grid.Row="3"
                                                       Margin="0,12,0,0"
-                                                      Content="Cho phép đểng nhập Khách vãng lai"
+                                                      Content="Cho phép đăng nhập Khách vãng lai"
                                                       Checked="GuestLoginEnabledCheckBox_Changed"
                                                       Unchecked="GuestLoginEnabledCheckBox_Changed" />
 
@@ -8562,7 +9575,15 @@
                                                       Checked="MemberTopupRequestEnabledCheckBox_Changed"
                                                       Unchecked="MemberTopupRequestEnabledCheckBox_Changed" />
 
-                                            <Grid Grid.Row="6" Margin="0,10,0,0">
+                                            <CheckBox x:Name="ClientSystemTabEnabledCheckBox"
+                                                      Grid.Row="6"
+                                                      Margin="0,10,0,0"
+                                                      IsChecked="True"
+                                                      Content="Cho phép hiển thị tab Hệ thống (Cấu hình Server IP) ở app client"
+                                                      Checked="ClientSystemTabEnabledCheckBox_Changed"
+                                                      Unchecked="ClientSystemTabEnabledCheckBox_Changed" />
+
+                                            <Grid Grid.Row="7" Margin="0,10,0,0">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="260" />
                                                     <ColumnDefinition Width="*" />
@@ -8577,7 +9598,7 @@
                                                          Text="1000" />
                                             </Grid>
 
-                                            <Grid Grid.Row="7" Margin="0,10,0,0">
+                                            <Grid Grid.Row="8" Margin="0,10,0,0">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="260" />
                                                     <ColumnDefinition Width="*" />
@@ -8592,7 +9613,7 @@
                                                          Text="1000" />
                                             </Grid>
 
-                                            <Grid Grid.Row="8" Margin="0,10,0,0">
+                                            <Grid Grid.Row="9" Margin="0,10,0,0">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="260" />
                                                     <ColumnDefinition Width="*" />
@@ -8609,12 +9630,12 @@
                                             </Grid>
 
                                             <TextBlock x:Name="AutoCollapseStatusTextBlock"
-                                                       Grid.Row="9"
+                                                       Grid.Row="10"
                                                        Margin="0,8,0,0"
                                                        Foreground="#64748B"
                                                        Text="Đang tải cài đặt tự động thu gọn..." />
                                                        
-                                            <Grid Grid.Row="10" Margin="0,10,0,0">
+                                            <Grid Grid.Row="11" Margin="0,10,0,0">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="260" />
                                                     <ColumnDefinition Width="*" />
@@ -8630,18 +9651,18 @@
                                             </Grid>
 
                                             <TextBlock x:Name="GameLauncherPathStatusTextBlock"
-                                                       Grid.Row="11"
+                                                       Grid.Row="12"
                                                        Margin="0,8,0,0"
                                                        Foreground="#64748B"
                                                        Text="Đang tải cấu hình Menu Game..." />
 
                                             <CheckBox x:Name="VpnEnabledCheckBox"
-                                                      Grid.Row="12"
+                                                      Grid.Row="13"
                                                       Margin="0,12,0,0"
                                                       IsChecked="True"
                                                       Content="Kích hoạt tính năng VPN (Cloudflare WARP) trên máy trạm" />
 
-                                            <Grid Grid.Row="13" Margin="0,10,0,0">
+                                            <Grid Grid.Row="14" Margin="0,10,0,0">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="260" />
                                                     <ColumnDefinition Width="*" />
@@ -8656,7 +9677,7 @@
                                                          Text="D:\Games\Tools\Cloudflare_WARP_Release-x64.msi" />
                                             </Grid>
 
-                                            <Grid Grid.Row="14" Margin="0,10,0,0">
+                                            <Grid Grid.Row="15" Margin="0,10,0,0">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="260" />
                                                     <ColumnDefinition Width="*" />
@@ -8672,7 +9693,7 @@
                                             </Grid>
 
                                             <TextBlock x:Name="VpnSettingsStatusTextBlock"
-                                                       Grid.Row="15"
+                                                       Grid.Row="16"
                                                        Margin="0,8,0,0"
                                                        Foreground="#64748B"
                                                        Text="Đang tải cấu hình VPN..." />

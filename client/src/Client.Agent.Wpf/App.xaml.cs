@@ -24,6 +24,7 @@ using Client.Agent.Wpf.Models;
 using Client.Agent.Wpf.Services;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Win32;
 using Drawing = System.Drawing;
 using DrawingDrawing2D = System.Drawing.Drawing2D;
 using DrawingImaging = System.Drawing.Imaging;
@@ -67,6 +68,7 @@ public partial class App : Application
     private string? _adminUsername;
     private bool _isMemberWithdrawEnabled = true;
     private bool _isMemberTopupRequestEnabled = true;
+    private bool _allowClientSystemTab = true;
     private string _vietQrBankId = "MB";
     private string _vietQrAccountNo = "0123456789";
     private string _vietQrAccountName = "NGUYEN VAN A";
@@ -114,6 +116,11 @@ public partial class App : Application
     private readonly Dictionary<string, DateTime> _websiteDomainLastSentAt =
         new(StringComparer.OrdinalIgnoreCase);
     private bool _isBillingServerConnected;
+    private DateTime _lastLocalSessionTransitionUtc = DateTime.MinValue;
+    private DateTime _lastSessionPresenceRecoveryUtc = DateTime.MinValue;
+    private int _isSystemResumeRecoveryRunning;
+    private int _isSessionPresenceRecoveryRunning;
+    private int _isOfflineAdminLockEnforcementRunning;
     private bool _suppressGuestPresenceForAutoResumedUnpaidSession;
     private string _lastAutoLaunchAttemptedGameLauncherPath = string.Empty;
     private string _lastAutoLaunchSucceededGameLauncherPath = string.Empty;
@@ -212,11 +219,13 @@ public partial class App : Application
 
         _lockScreenWindow = new LockScreenWindow();
         _lockScreenWindow.ApplyBackgroundConfiguration(_lockScreenBackgroundMode, _lockScreenBackgroundUrl, _lockScreenIntervalSeconds);
+        _lockScreenWindow.SetSystemTabEnabled(_allowClientSystemTab);
         _lockScreenWindow.SetCurrentServerUrl(_settings.ServerUrl);
         _lockScreenWindow.SetAgentId(_settings.AgentId);
         _lockScreenWindow.PrepareForLock();
 
         StartSocketService();
+        SystemEvents.PowerModeChanged += OnSystemPowerModeChanged;
 
         // Defer non-critical startup work so lock screen becomes interactive sooner.
         Dispatcher.BeginInvoke(
@@ -283,6 +292,7 @@ public partial class App : Application
             // Keep shutdown path resilient.
         }
 
+        SystemEvents.PowerModeChanged -= OnSystemPowerModeChanged;
         _mainWindow?.AllowShutdown();
         _lockScreenWindow?.AllowShutdown();
         _backgroundSyncTimer.Stop();
@@ -421,6 +431,11 @@ public partial class App : Application
             {
                 _mainWindow?.SynchronizeSessionBilling(elapsedSeconds, estimatedCost);
             });
+        };
+        _socketService.HasLocalActiveSessionProvider = HasLocalActiveSession;
+        _socketService.SessionAckStateHandler = (hasActiveSession, lastClosedReason, pcStatus, _, _) =>
+        {
+            _ = HandleServerSessionAckStateAsync(hasActiveSession, lastClosedReason, pcStatus);
         };
 
 
@@ -678,9 +693,9 @@ public partial class App : Application
                     return (true, "shutdown triggered");
 
                 case "CLOSE_APPS":
-                    var closedCount = CloseUserApplications();
+                    var closedCount = await CloseUserApplicationsAsync();
                     Dispatcher.Invoke(() =>
-                        _mainWindow?.SetLastCommand($"CLOSE_APPS @ {DateTime.Now:HH:mm:ss}"));
+                        _mainWindow?.SetLastCommand($"CLOSE_APPS ({closedCount}) @ {DateTime.Now:HH:mm:ss}"));
                     return (true, $"closed {closedCount} app(s)");
 
                 case "PAUSE":
@@ -2643,6 +2658,7 @@ public async void OpenLoyaltyPanelFromClientUi()
             _lockScreenIntervalSeconds = Math.Max(1, payload.LockScreenIntervalSeconds);
             _isMemberWithdrawEnabled = payload.AllowMemberWithdraw;
             _isMemberTopupRequestEnabled = payload.AllowMemberTopupRequest;
+            _allowClientSystemTab = payload.AllowClientSystemTab;
             Client.Agent.Wpf.MainWindow.PricingStep = payload.PricingStep;
             Client.Agent.Wpf.MainWindow.MinimumCharge = payload.MinimumCharge;
             _vietQrBankId = payload.VietQrBankId ?? "MB";
@@ -2663,6 +2679,7 @@ public async void OpenLoyaltyPanelFromClientUi()
 
             Dispatcher.Invoke(() =>
             {
+                _lockScreenWindow?.SetSystemTabEnabled(_allowClientSystemTab);
                 _lockScreenWindow?.ApplyBackgroundConfiguration(
                     _lockScreenBackgroundMode,
                     _lockScreenBackgroundUrl,
@@ -2845,6 +2862,12 @@ public async void OpenLoyaltyPanelFromClientUi()
 
     private void TrackMachineState(string state)
     {
+        if (!string.IsNullOrWhiteSpace(state) &&
+            !string.Equals(_currentMachineState, state, StringComparison.OrdinalIgnoreCase))
+        {
+            _lastLocalSessionTransitionUtc = DateTime.UtcNow;
+        }
+
         _currentMachineState = string.IsNullOrWhiteSpace(state)
             ? _currentMachineState
             : state;
@@ -4896,9 +4919,236 @@ LIMIT $limit;";
             {
                 _ = ReportAdminPresenceAsync(true, _adminUsername ?? "Administrator");
             }
+            if (_activeMemberSession is not null)
+            {
+                _ = SyncActiveMemberUsageAsync("SOCKET_RECONNECT", true);
+            }
             _ = RefreshAndApplyWebFilterAsync(force: true);
             _ = RefreshServiceCostUiAsync(force: true);
             _ = SyncWebsiteLogsAsync(force: true);
+        }
+    }
+
+    private bool HasLocalActiveSession()
+    {
+        if (string.Equals(_currentMachineState, "LOCKED", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return _activeMemberSession is not null ||
+               _isAdminSession ||
+               _isPostpaidGuestSession ||
+               (_guestPrepaidTotalMinutes.HasValue && _guestPrepaidTotalMinutes.Value > 0);
+    }
+
+    private void OnSystemPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == PowerModes.Suspend)
+        {
+            // Capture timestamp synchronously before OS freezes dispatcher threads.
+            _mainWindow?.NotifySystemSuspendFromBackground();
+            Dispatcher.BeginInvoke(
+                DispatcherPriority.Send,
+                new Action(() =>
+                {
+                    _mainWindow?.PauseSessionForSystemSleep();
+                }));
+            _ = _logger?.InfoAsync("OS Suspend -> paused local usage timer");
+            return;
+        }
+
+        if (e.Mode == PowerModes.Resume)
+        {
+            Dispatcher.BeginInvoke(
+                DispatcherPriority.Send,
+                new Action(() =>
+                {
+                    _mainWindow?.ResumeSessionAfterSystemWake();
+                    RestartTimersAfterSystemWake();
+                }));
+            _ = Task.Run(HandleSystemResumeRecoveryAsync);
+        }
+    }
+
+    private void RestartTimersAfterSystemWake()
+    {
+        _backgroundSyncTimer.Stop();
+        _backgroundSyncTimer.Start();
+
+        _websiteLogSyncTimer.Stop();
+        _websiteLogSyncTimer.Start();
+
+        _appUsageTimer.Stop();
+        _appUsageTimer.Start();
+    }
+
+    private async Task HandleSystemResumeRecoveryAsync()
+    {
+        if (Interlocked.CompareExchange(ref _isSystemResumeRecoveryRunning, 1, 0) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            if (_logger is not null)
+            {
+                await _logger.InfoAsync("OS Resume -> restoring socket connection and active session sync");
+            }
+
+            await Task.Delay(500);
+            if (_socketService is not null)
+            {
+                await _socketService.HandleSystemResumeAsync();
+            }
+
+            // Wi-Fi/DHCP often takes 2-3 seconds after modern standby wake before NIC is ready.
+            if (!_isBillingServerConnected && _socketService is not null)
+            {
+                await Task.Delay(2000);
+                if (!_isBillingServerConnected)
+                {
+                    await _socketService.HandleSystemResumeAsync();
+                }
+            }
+
+            if (_activeMemberSession is not null)
+            {
+                await SyncActiveMemberUsageAsync("SYSTEM_RESUME", true);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (_logger is not null)
+            {
+                await _logger.WarnAsync($"System resume recovery warning: {ex.Message}");
+            }
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _isSystemResumeRecoveryRunning, 0);
+        }
+    }
+
+    private async Task HandleServerSessionAckStateAsync(
+        bool hasActiveSession,
+        string? lastClosedReason,
+        string? pcStatus)
+    {
+        if (!HasLocalActiveSession())
+        {
+            return;
+        }
+
+        if (hasActiveSession)
+        {
+            return;
+        }
+
+        // Ignore brief startup/login race while initial /members/presence POST is in flight.
+        if (DateTime.UtcNow - _lastLocalSessionTransitionUtc < TimeSpan.FromSeconds(5))
+        {
+            return;
+        }
+
+        if (string.Equals(lastClosedReason, "ADMIN_LOCK", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(pcStatus, "LOCKED", StringComparison.OrdinalIgnoreCase))
+        {
+            if (Interlocked.CompareExchange(ref _isOfflineAdminLockEnforcementRunning, 1, 0) != 0)
+            {
+                return;
+            }
+
+            try
+            {
+                if (_logger is not null)
+                {
+                    await _logger.InfoAsync("Server indicated offline ADMIN_LOCK during sleep -> locking machine");
+                }
+
+                await TrackAndClearMemberSessionAsync("ADMIN_OFFLINE_LOCK");
+                _isPostpaidGuestSession = false;
+                _guestPrepaidTotalMinutes = null;
+                Dispatcher.Invoke(() => LockMachine(force: true));
+            }
+            catch (Exception ex)
+            {
+                if (_logger is not null)
+                {
+                    await _logger.WarnAsync($"Offline admin lock enforcement error: {ex.Message}");
+                }
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _isOfflineAdminLockEnforcementRunning, 0);
+            }
+            return;
+        }
+
+        await RecoverActiveSessionPresenceOnServerAsync();
+    }
+
+    private async Task RecoverActiveSessionPresenceOnServerAsync()
+    {
+        var now = DateTime.UtcNow;
+        if (now - _lastSessionPresenceRecoveryUtc < TimeSpan.FromSeconds(8))
+        {
+            return;
+        }
+
+        if (Interlocked.CompareExchange(ref _isSessionPresenceRecoveryRunning, 1, 0) != 0)
+        {
+            return;
+        }
+
+        _lastSessionPresenceRecoveryUtc = now;
+        try
+        {
+            var memberSession = _activeMemberSession;
+            if (memberSession is not null)
+            {
+                using var response = await _httpClient.PostAsJsonAsync(
+                    BuildApiUrl("/members/presence"),
+                    new
+                    {
+                        agentId = _settings.AgentId,
+                        memberId = memberSession.MemberId,
+                        username = memberSession.Username,
+                        fullName = memberSession.FullName,
+                        isActive = true,
+                        isResume = true,
+                    });
+
+                if (_logger is not null)
+                {
+                    await _logger.InfoAsync(
+                        $"Recovered member presence after wake/reconnect (member={memberSession.Username}, ok={response.IsSuccessStatusCode})");
+                }
+                return;
+            }
+
+            if (_isAdminSession)
+            {
+                await ReportAdminPresenceAsync(true, _adminUsername ?? "Administrator");
+                return;
+            }
+
+            if (_isPostpaidGuestSession || (_guestPrepaidTotalMinutes ?? 0) > 0)
+            {
+                await ReportGuestPresenceAsync(true);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (_logger is not null)
+            {
+                await _logger.WarnAsync($"Failed to recover server session presence: {ex.Message}");
+            }
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _isSessionPresenceRecoveryRunning, 0);
         }
     }
 
@@ -5040,59 +5290,139 @@ LIMIT $limit;";
         Process.Start(psi);
     }
 
-    private static int CloseUserApplications()
+    private static async Task<int> CloseUserApplicationsAsync()
     {
-        var currentPid = Process.GetCurrentProcess().Id;
-        var closed = 0;
-        var skipNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "explorer",
-            "dwm",
-            "winlogon",
-            "csrss",
-            "services",
-            "lsass",
-            "svchost",
-            "ShellExperienceHost",
-            "StartMenuExperienceHost",
-            "Taskmgr",
-        };
+        using var currentProcess = Process.GetCurrentProcess();
+        var currentPid = currentProcess.Id;
+        var currentSessionId = currentProcess.SessionId;
+        var currentProcessName = currentProcess.ProcessName;
 
-        foreach (var process in Process.GetProcesses())
+        var targets = new List<(Process Proc, bool AllowForceKill)>();
+        var closedPids = new HashSet<int>();
+        var graceClosedCount = 0;
+
+        try
         {
-            try
+            foreach (var process in Process.GetProcesses())
             {
-                if (process.Id == currentPid)
+                var keepProcess = false;
+                try
                 {
-                    continue;
-                }
+                    if (process.Id == currentPid || process.SessionId != currentSessionId)
+                    {
+                        continue;
+                    }
 
-                if (skipNames.Contains(process.ProcessName))
-                {
-                    continue;
-                }
+                    var name = process.ProcessName;
+                    if (string.Equals(name, currentProcessName, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(name, "Taskmgr", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(name, "SearchApp", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
 
-                if (string.IsNullOrWhiteSpace(process.MainWindowTitle))
-                {
-                    continue;
-                }
+                    var isUwpFrameHost = string.Equals(name, "ApplicationFrameHost", StringComparison.OrdinalIgnoreCase);
+                    if (!isUwpFrameHost && Client.Agent.Wpf.Services.AppUsageTracker.IsProtectedSystemProcess(name))
+                    {
+                        continue;
+                    }
 
-                if (process.CloseMainWindow())
+                    if (process.MainWindowHandle == IntPtr.Zero ||
+                        string.IsNullOrWhiteSpace(process.MainWindowTitle))
+                    {
+                        continue;
+                    }
+
+                    targets.Add((process, !isUwpFrameHost));
+                    keepProcess = true;
+                }
+                catch
                 {
-                    closed++;
+                    // Ignore per-process access issues.
+                }
+                finally
+                {
+                    if (!keepProcess)
+                    {
+                        process.Dispose();
+                    }
                 }
             }
-            catch
+
+            if (targets.Count == 0)
             {
-                // Ignore per-process access issues.
+                return 0;
             }
-            finally
+
+            var hasForceKillTargets = false;
+            foreach (var (process, allowForceKill) in targets)
+            {
+                try
+                {
+                    var sentClose = process.CloseMainWindow();
+                    if (!allowForceKill && sentClose)
+                    {
+                        graceClosedCount++;
+                    }
+                }
+                catch
+                {
+                    // Ignore graceful close failures; fallback below will force-kill if allowed.
+                }
+
+                if (allowForceKill)
+                {
+                    hasForceKillTargets = true;
+                }
+            }
+
+            if (hasForceKillTargets)
+            {
+                await Task.Delay(500).ConfigureAwait(false);
+
+                foreach (var (process, allowForceKill) in targets)
+                {
+                    if (!allowForceKill)
+                    {
+                        continue;
+                    }
+
+                    try
+                    {
+                        process.Refresh();
+                        if (process.HasExited)
+                        {
+                            closedPids.Add(process.Id);
+                            continue;
+                        }
+
+                        try
+                        {
+                            process.Kill(entireProcessTree: true);
+                        }
+                        catch
+                        {
+                            process.Kill();
+                        }
+
+                        closedPids.Add(process.Id);
+                    }
+                    catch
+                    {
+                        // Ignore processes that already exited or are elevated/protected.
+                    }
+                }
+            }
+        }
+        finally
+        {
+            foreach (var (process, _) in targets)
             {
                 process.Dispose();
             }
         }
 
-        return closed;
+        return closedPids.Count + graceClosedCount;
     }
 
     private static string GetLogDirectory()

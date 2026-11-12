@@ -40,6 +40,8 @@ public sealed class AdminShellSettings
 
     public bool EnableMembersPagination { get; set; } = false;
 
+    public bool FilterTopFrequentTopupMembers { get; set; } = true;
+
     public bool AutoBackupOnExit { get; set; } = true;
 
     public bool IsLiteMode { get; set; } = false;
@@ -215,6 +217,12 @@ public sealed class MachineRow : ObservableObject
     private string _remainingText = "-";
     public string RemainingText { get => _remainingText; set => SetProperty(ref _remainingText, value); }
 
+    private string _promoTimeText = "-";
+    public string PromoTimeText { get => _promoTimeText; set => SetProperty(ref _promoTimeText, value); }
+
+    private bool _hasPromoHighlight;
+    public bool HasPromoHighlight { get => _hasPromoHighlight; set => SetProperty(ref _hasPromoHighlight, value); }
+
     private string _moneyText = "-";
     public string MoneyText { get => _moneyText; set => SetProperty(ref _moneyText, value); }
 
@@ -312,6 +320,8 @@ public sealed class MemberItem
     public string MemberType { get; set; } = "REGULAR";
     public string CreatedAt { get; set; } = string.Empty;
     public string? LastLoginAt { get; set; }
+    public int TopupCount { get; set; }
+    public string? LastTopupAt { get; set; }
     public string? AvatarId { get; set; }
 }
 
@@ -372,6 +382,7 @@ public sealed class ClientRuntimeSettingsResponse
     public int LockScreenIntervalSeconds { get; set; } = 5;
     public bool AllowMemberWithdraw { get; set; } = true;
     public bool AllowMemberTopupRequest { get; set; } = true;
+    public bool AllowClientSystemTab { get; set; } = true;
     public int AutoCollapseIntervalSeconds { get; set; } = 0;
     public string GameLauncherPath { get; set; } = string.Empty;
     public string? VietQrBankId { get; set; }
@@ -514,6 +525,8 @@ public sealed class MemberRow : System.ComponentModel.INotifyPropertyChanged
     public string Rank { get; set; } = "S\u1eaft";
     public decimal TotalTopupRaw { get; set; }
     public int AvailablePoints { get; set; }
+    public int TopupCount { get; set; }
+    public DateTime? LastTopupAtUtc { get; set; }
     public string TotalTopupText { get; set; } = "0";
     public string PasswordState { get; set; } = "Ch\u01b0a \u0111\u1eb7t";
     public string ActiveText { get; set; } = "Ho\u1ea1t \u0111\u1ed9ng";
@@ -924,7 +937,12 @@ public sealed class GroupMachineRow
     public decimal MemberHourlyRate { get; set; }
     public string MachineName { get; set; } = "-";
     public string AgentId { get; set; } = "-";
+    public string StatusCode { get; set; } = "OFFLINE";
     public string StatusText { get; set; } = "-";
+    public Brush StatusBrush { get; set; } = Brushes.SlateGray;
+    public Brush StatusIconBrush { get; set; } = Brushes.SlateGray;
+    public Brush StatusBadgeBackground { get; set; } = Brushes.Transparent;
+    public Brush StatusBadgeBorderBrush { get; set; } = Brushes.LightGray;
     public string IpAddress { get; set; } = "-";
     public string LastSeenAtText { get; set; } = "-";
 }

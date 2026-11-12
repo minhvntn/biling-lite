@@ -23,6 +23,7 @@ public partial class MainWindow : Window
     private List<MemberRow> _allMappedMembers = new();
     private int _membersCurrentPage = 1;
     private int _membersPageSize = 50;
+    private bool _hideInactiveMembers = true;
 
     private async Task RefreshMembersAsync(bool forceRefresh = false)
     {
@@ -30,7 +31,7 @@ public partial class MainWindow : Window
         {
             var selectedMemberId = _selectedMemberId ?? (MembersDataGrid.SelectedItem as MemberRow)?.Id;
             var search = _memberSearchKeyword.Trim();
-            var hideInactive = HideInactiveMembersCheckBox?.IsChecked ?? true;
+            var hideInactive = _hideInactiveMembers;
             var cacheKey = $"{search.ToLowerInvariant()}_hide_{hideInactive}";
             MemberListResponse? response;
 
@@ -83,8 +84,20 @@ public partial class MainWindow : Window
                 UpdateMachineSummary(_machineRows);
             }
 
-            _allMappedMembers = mapped;
-            if (forceRefresh || string.IsNullOrWhiteSpace(search))
+            var isTopFrequentMode = IsTopFrequentTopupFilterActive();
+            var displayMembers = isTopFrequentMode
+                ? mapped
+                    .Where(x => x.IsActive && (x.TopupCount > 0 || x.TotalTopupRaw > 0))
+                    .OrderByDescending(x => x.TopupCount)
+                    .ThenByDescending(x => x.LastTopupAtUtc ?? DateTime.MinValue)
+                    .ThenByDescending(x => x.TotalTopupRaw)
+                    .ThenBy(x => x.Username, StringComparer.OrdinalIgnoreCase)
+                    .Take(15)
+                    .ToList()
+                : mapped;
+
+            _allMappedMembers = displayMembers;
+            if (forceRefresh || string.IsNullOrWhiteSpace(search) || isTopFrequentMode)
             {
                 _membersCurrentPage = 1;
             }
@@ -207,15 +220,23 @@ public partial class MainWindow : Window
 
             if (PaginationInfoTextBlock != null)
             {
-                var isHiding = (HideInactiveMembersCheckBox?.IsChecked ?? true) && string.IsNullOrWhiteSpace(_memberSearchKeyword);
-                if (isHiding && _membersCacheResponse?.TotalAll != null && _membersCacheResponse.TotalAll > totalItems)
+                if (IsTopFrequentTopupFilterActive())
                 {
-                    int hiddenCount = _membersCacheResponse.TotalAll.Value - totalItems;
-                    PaginationInfoTextBlock.Text = $"Hiển thị {totalItems:N0} hội viên hoạt động (Đang ẩn {hiddenCount:N0} hội viên >30 ngày)";
+                    var totalActive = _membersCacheResponse?.Total ?? totalItems;
+                    PaginationInfoTextBlock.Text = $"Hiển thị Top {totalItems:N0} hội viên thường xuyên nạp (trên {totalActive:N0} hội viên)";
                 }
                 else
                 {
-                    PaginationInfoTextBlock.Text = $"Hiển thị toàn bộ {totalItems:N0} hội viên (Không phân trang)";
+                    var isHiding = _hideInactiveMembers && string.IsNullOrWhiteSpace(_memberSearchKeyword);
+                    if (isHiding && _membersCacheResponse?.TotalAll != null && _membersCacheResponse.TotalAll > totalItems)
+                    {
+                        int hiddenCount = _membersCacheResponse.TotalAll.Value - totalItems;
+                        PaginationInfoTextBlock.Text = $"Hiển thị {totalItems:N0} hội viên hoạt động (Đang ẩn {hiddenCount:N0} hội viên >30 ngày)";
+                    }
+                    else
+                    {
+                        PaginationInfoTextBlock.Text = $"Hiển thị toàn bộ {totalItems:N0} hội viên (Không phân trang)";
+                    }
                 }
             }
             return;
@@ -238,15 +259,23 @@ public partial class MainWindow : Window
         int endIndex = Math.Min(_membersCurrentPage * _membersPageSize, totalItems);
         if (PaginationInfoTextBlock != null)
         {
-            var isHiding = (HideInactiveMembersCheckBox?.IsChecked ?? true) && string.IsNullOrWhiteSpace(_memberSearchKeyword);
-            if (isHiding && _membersCacheResponse?.TotalAll != null && _membersCacheResponse.TotalAll > totalItems)
+            if (IsTopFrequentTopupFilterActive())
             {
-                int hiddenCount = _membersCacheResponse.TotalAll.Value - totalItems;
-                PaginationInfoTextBlock.Text = $"Hiển thị {startIndex} - {endIndex} của {totalItems:N0} hội viên hoạt động (Ẩn {hiddenCount:N0} >30 ngày)";
+                var totalActive = _membersCacheResponse?.Total ?? totalItems;
+                PaginationInfoTextBlock.Text = $"Hiển thị {startIndex} - {endIndex} (Top {totalItems:N0} thường xuyên nạp / {totalActive:N0} hội viên)";
             }
             else
             {
-                PaginationInfoTextBlock.Text = $"Hiển thị {startIndex} - {endIndex} của {totalItems:N0} hội viên";
+                var isHiding = _hideInactiveMembers && string.IsNullOrWhiteSpace(_memberSearchKeyword);
+                if (isHiding && _membersCacheResponse?.TotalAll != null && _membersCacheResponse.TotalAll > totalItems)
+                {
+                    int hiddenCount = _membersCacheResponse.TotalAll.Value - totalItems;
+                    PaginationInfoTextBlock.Text = $"Hiển thị {startIndex} - {endIndex} của {totalItems:N0} hội viên hoạt động (Ẩn {hiddenCount:N0} >30 ngày)";
+                }
+                else
+                {
+                    PaginationInfoTextBlock.Text = $"Hiển thị {startIndex} - {endIndex} của {totalItems:N0} hội viên";
+                }
             }
         }
         
@@ -320,6 +349,15 @@ public partial class MainWindow : Window
             Rank = string.IsNullOrWhiteSpace(item.Rank) ? "S\u1eaft" : item.Rank,
             TotalTopupRaw = item.TotalTopup,
             AvailablePoints = item.AvailablePoints,
+            TopupCount = item.TopupCount,
+            LastTopupAtUtc = !string.IsNullOrWhiteSpace(item.LastTopupAt) &&
+                             DateTime.TryParse(
+                                 item.LastTopupAt,
+                                 CultureInfo.InvariantCulture,
+                                 DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal,
+                                 out var parsedLastTopupAt)
+                ? parsedLastTopupAt
+                : null,
             TotalTopupText = item.TotalTopup.ToString("N0", CultureInfo.InvariantCulture),
             PasswordState = item.HasPassword ? "\u0110\u00e3 \u0111\u1eb7t" : "Ch\u01b0a \u0111\u1eb7t",
             ActiveText = item.IsActive ? "Ho\u1ea1t \u0111\u1ed9ng" : "T\u1ea1m kh\u00f3a",
@@ -420,8 +458,69 @@ public partial class MainWindow : Window
         UpdateTotalTopupDisplay();
     }
 
-    private async void HideInactiveMembersCheckBox_Click(object sender, RoutedEventArgs e)
+    private bool IsTopFrequentTopupFilterActive() =>
+        _settings.FilterTopFrequentTopupMembers &&
+        string.IsNullOrWhiteSpace(_memberSearchKeyword);
+
+    private void UpdateMembersDisplayMenuVisuals()
     {
+        if (HideInactiveMembersIcon != null)
+        {
+            HideInactiveMembersIcon.Text = _hideInactiveMembers ? "✔" : string.Empty;
+        }
+        if (HideInactiveMembersMenuItem != null)
+        {
+            HideInactiveMembersMenuItem.FontWeight = _hideInactiveMembers ? FontWeights.SemiBold : FontWeights.Normal;
+        }
+
+        var isTopFrequent = _settings.FilterTopFrequentTopupMembers;
+        if (TopFrequentTopupMembersIcon != null)
+        {
+            TopFrequentTopupMembersIcon.Text = isTopFrequent ? "✔" : string.Empty;
+        }
+        if (TopFrequentTopupMembersMenuItem != null)
+        {
+            TopFrequentTopupMembersMenuItem.FontWeight = isTopFrequent ? FontWeights.SemiBold : FontWeights.Normal;
+        }
+
+        var activeFilterCount = (_hideInactiveMembers ? 1 : 0) + (isTopFrequent ? 1 : 0);
+        if (MembersDisplayCountBadgeText != null)
+        {
+            MembersDisplayCountBadgeText.Text = activeFilterCount.ToString(CultureInfo.InvariantCulture);
+        }
+        if (MembersDisplayCountBadgeBorder != null)
+        {
+            MembersDisplayCountBadgeBorder.Visibility = activeFilterCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    private void MembersDisplayDropdownButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (MembersDisplayContextMenu is null || MembersDisplayDropdownButton is null)
+        {
+            return;
+        }
+
+        UpdateMembersDisplayMenuVisuals();
+        MembersDisplayContextMenu.PlacementTarget = MembersDisplayDropdownButton;
+        MembersDisplayContextMenu.Placement = PlacementMode.Bottom;
+        MembersDisplayContextMenu.VerticalOffset = 4;
+        MembersDisplayContextMenu.IsOpen = true;
+    }
+
+    private async void TopFrequentTopupMembersMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.FilterTopFrequentTopupMembers = !_settings.FilterTopFrequentTopupMembers;
+        SaveSettings();
+        UpdateMembersDisplayMenuVisuals();
+        _membersCurrentPage = 1;
+        await RefreshMembersAsync();
+    }
+
+    private async void HideInactiveMembersMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        _hideInactiveMembers = !_hideInactiveMembers;
+        UpdateMembersDisplayMenuVisuals();
         _membersCurrentPage = 1;
         await RefreshMembersAsync(forceRefresh: true);
     }

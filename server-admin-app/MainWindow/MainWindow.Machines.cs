@@ -278,6 +278,14 @@ public partial class MainWindow : Window
             }
         }
         
+        var promoTimeText = "-";
+        var hasPromoHighlight = false;
+        if (!isOffline && activeMember is not null && activeMember.PlaySeconds > 0)
+        {
+            promoTimeText = FormatRemainingTime(activeMember.PlaySeconds);
+            hasPromoHighlight = true;
+        }
+
         var moneyText = "-";
         if (item.ActiveSession is not null && !isOffline)
         {
@@ -330,6 +338,8 @@ public partial class MainWindow : Window
             StartedAtText = startedAt?.ToString("HH:mm:ss") ?? "-",
             UsedText = usedText,
             RemainingText = remainingText,
+            PromoTimeText = promoTimeText,
+            HasPromoHighlight = hasPromoHighlight,
             MoneyText = moneyText,
             ServiceAmountRaw = 0,
             ServiceAmountText = (item.ActiveSession is null || isOffline) ? "-" : "0",
@@ -4829,6 +4839,7 @@ public partial class MainWindow
         ApplySingleColumnVisibility(MachineStartTimeColumn, ToggleColStartTimeIcon, ToggleColStartTimeMenuItem, "StartTime");
         ApplySingleColumnVisibility(MachineUsedTimeColumn, ToggleColUsedTimeIcon, ToggleColUsedTimeMenuItem, "UsedTime");
         ApplySingleColumnVisibility(MachineRemainingTimeColumn, ToggleColRemainingTimeIcon, ToggleColRemainingTimeMenuItem, "RemainingTime");
+        ApplySingleColumnVisibility(MachinePromoTimeColumn, ToggleColPromoTimeIcon, ToggleColPromoTimeMenuItem, "PromoTime");
         ApplySingleColumnVisibility(MachineFeeColumn, ToggleColFeeIcon, ToggleColFeeMenuItem, "Fee");
         ApplySingleColumnVisibility(MachineServiceFeeColumn, ToggleColServiceFeeIcon, ToggleColServiceFeeMenuItem, "ServiceFee");
         ApplySingleColumnVisibility(MachineDateColumn, ToggleColDateIcon, ToggleColDateMenuItem, "Date");
@@ -4886,7 +4897,7 @@ public partial class MainWindow
     private void ShowAllMachineColumns_Click(object sender, RoutedEventArgs e)
     {
         _settings.MachineColumnsVisibility ??= new(StringComparer.OrdinalIgnoreCase);
-        foreach (var key in new[] { "Name", "Status", "User", "StartTime", "UsedTime", "RemainingTime", "Fee", "ServiceFee", "Date", "Ip", "Group" })
+        foreach (var key in new[] { "Name", "Status", "User", "StartTime", "UsedTime", "RemainingTime", "PromoTime", "Fee", "ServiceFee", "Date", "Ip", "Group" })
         {
             _settings.MachineColumnsVisibility[key] = true;
         }
@@ -4903,6 +4914,7 @@ public partial class MainWindow
         _settings.MachineColumnsVisibility["StartTime"] = true;
         _settings.MachineColumnsVisibility["UsedTime"] = true;
         _settings.MachineColumnsVisibility["RemainingTime"] = true;
+        _settings.MachineColumnsVisibility["PromoTime"] = true;
         _settings.MachineColumnsVisibility["Fee"] = true;
         _settings.MachineColumnsVisibility["ServiceFee"] = false;
         _settings.MachineColumnsVisibility["Date"] = false;
@@ -5006,6 +5018,8 @@ public partial class MainWindow
         target.StartedAtText = source.StartedAtText;
         target.UsedText = source.UsedText;
         target.RemainingText = source.RemainingText;
+        target.PromoTimeText = source.PromoTimeText;
+        target.HasPromoHighlight = source.HasPromoHighlight;
         target.MoneyText = source.MoneyText;
         target.ServiceAmountRaw = source.ServiceAmountRaw;
         target.ServiceAmountText = source.ServiceAmountText;

@@ -546,6 +546,7 @@ public partial class MainWindow : Window
             _desktopWallpaperStyle = (response.DesktopWallpaperStyle ?? "fill").ToLowerInvariant().Trim();
             MemberWithdrawEnabledCheckBox.IsChecked = response.AllowMemberWithdraw;
             MemberTopupRequestEnabledCheckBox.IsChecked = response.AllowMemberTopupRequest;
+            ClientSystemTabEnabledCheckBox.IsChecked = response.AllowClientSystemTab;
 
             ReadyAutoShutdownMinutesTextBox.Text = _readyAutoShutdownMinutes.ToString(CultureInfo.InvariantCulture);
             AutoCollapseIntervalTextBox.Text = _autoCollapseIntervalSeconds.ToString(CultureInfo.InvariantCulture);
@@ -689,6 +690,7 @@ public partial class MainWindow : Window
                     lockScreenIntervalSeconds = intervalSeconds,
                     allowMemberWithdraw = MemberWithdrawEnabledCheckBox.IsChecked == true,
                     allowMemberTopupRequest = MemberTopupRequestEnabledCheckBox.IsChecked == true,
+                    allowClientSystemTab = ClientSystemTabEnabledCheckBox.IsChecked == true,
                     autoCollapseIntervalSeconds = collapseSeconds,
                     gameLauncherPath = GameLauncherPathTextBox.Text.Trim(),
                     vpnEnabled = VpnEnabledCheckBox.IsChecked == true,
@@ -1350,6 +1352,18 @@ public partial class MainWindow : Window
         var isEnabled = MemberTopupRequestEnabledCheckBox.IsChecked == true;
         AppendServiceLog(
             $"[{DateTime.Now:HH:mm:ss}] Tinh nang nap tien nhanh hoi vien da thay doi: {(isEnabled ? "BAT" : "TAT")}. Bam \"Luu cai dat\" de ap dung.");
+    }
+
+    private void ClientSystemTabEnabledCheckBox_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_readyShutdownSettingsInitialized || _isLoadingReadyShutdownSettings)
+        {
+            return;
+        }
+
+        var isEnabled = ClientSystemTabEnabledCheckBox.IsChecked == true;
+        AppendServiceLog(
+            $"[{DateTime.Now:HH:mm:ss}] Cài đặt hiển thị tab Hệ thống máy trạm đã thay đổi: {(isEnabled ? "BẬT" : "TẮT")}. Bấm \"Lưu cài đặt\" để áp dụng.");
     }
 
     private void BrowseLockScreenBackgroundFileButton_Click(object sender, RoutedEventArgs e)

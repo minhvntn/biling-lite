@@ -51,6 +51,18 @@ export type TopupPayload = {
   amount: number;
   note?: string;
   createdBy?: string;
+  ratePerHour?: number;
+};
+
+export type TopupPromoTier = {
+  minAmount: number;
+  bonusRate: number;
+};
+
+export type TopupPromoConfig = {
+  enabled: boolean;
+  tiers: TopupPromoTier[];
+  ratePerHour: number;
 };
 
 export type BuyHoursPayload = {
@@ -58,6 +70,20 @@ export type BuyHoursPayload = {
   ratePerHour?: number;
   note?: string;
   createdBy?: string;
+};
+
+export type TransferBalancePayload = {
+  targetUsername: string;
+  amount: number;
+  note?: string;
+  createdBy?: string;
+};
+
+export type TransferBalanceResponse = {
+  sourceMember: MemberItem;
+  targetMember: MemberItem;
+  amount: number;
+  transferredAt: string;
 };
 
 export type MemberTopupRequestItem = {

@@ -24,6 +24,9 @@ public sealed class AppUsageTracker
         "System", "Idle", "Client.Agent.Wpf", "Server.Admin.App"
     };
 
+    internal static bool IsProtectedSystemProcess(string processName) =>
+        !string.IsNullOrWhiteSpace(processName) && SystemProcesses.Contains(processName);
+
     public static List<AppInfo> GetRunningApps()
     {
         var apps = new List<AppInfo>();

@@ -2,15 +2,66 @@ import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createMember,
   fetchMembers,
-  importGcafeMembers,
+  fetchTopupPromoConfig,
   topupMember,
+  transferMemberBalance,
   withdrawMemberBalance,
 } from '../api/members';
 import { TopNav } from '../components/TopNav';
-import { MemberItem } from '../types/member';
+import { MemberItem, TopupPromoConfig } from '../types/member';
+
+const TRANSFER_QUICK_AMOUNTS = [5000, 10000, 20000, 50000, 100000];
+
+const TRANSFER_ERROR_MAP: Record<string, string> = {
+  'Khong tim thay hoi vien chuyen tien': 'Không tìm thấy hội viên chuyển tiền',
+  'Khong tim thay hoi vien nhan tien': 'Không tìm thấy hội viên nhận tiền',
+  'Khong the chuyen tien cho chinh minh': 'Không thể chuyển tiền cho chính mình',
+  'Tai khoan hoi vien khong hoat dong': 'Tài khoản hội viên đang tạm khóa, không thể chuyển tiền',
+  'So du khong du de chuyen tien': 'Số dư hiện tại không đủ để chuyển tiền',
+};
+
+function formatTransferError(error: unknown): string {
+  if (!(error instanceof Error)) {
+    return 'Chuyển tiền thất bại';
+  }
+  return TRANSFER_ERROR_MAP[error.message] ?? (error.message || 'Chuyển tiền thất bại');
+}
 
 function formatMoney(value: number): string {
   return value.toLocaleString('vi-VN');
+}
+
+function formatPromoMinutesText(minutes: number): string {
+  if (minutes <= 0) return '0';
+  return Number(minutes.toFixed(1)).toString();
+}
+
+function formatMemberPromoSummary(playSeconds: number): string {
+  const safeSeconds = Math.max(0, Number(playSeconds || 0));
+  if (safeSeconds <= 0) {
+    return '0.00h';
+  }
+  const hours = (safeSeconds / 3600).toFixed(2);
+  const minutes = Math.round(safeSeconds / 60);
+  return `${hours}h (${minutes} phút)`;
+}
+
+function calculateTopupPromoPreview(amount: number, promoConfig: TopupPromoConfig | null) {
+  if (!promoConfig?.enabled || promoConfig.tiers.length === 0 || !Number.isFinite(amount) || amount <= 0) {
+    return { bonusAmount: 0, bonusRate: 0, bonusMinutes: 0 };
+  }
+
+  const matchedTier = [...promoConfig.tiers]
+    .filter((tier) => amount >= tier.minAmount)
+    .sort((a, b) => b.minAmount - a.minAmount)[0];
+
+  if (!matchedTier) {
+    return { bonusAmount: 0, bonusRate: 0, bonusMinutes: 0 };
+  }
+
+  const bonusAmount = Math.round(amount * (matchedTier.bonusRate / 100) * 100) / 100;
+  const bonusMinutes = promoConfig.ratePerHour > 0 ? (bonusAmount / promoConfig.ratePerHour) * 60 : 0;
+  return { bonusAmount, bonusRate: matchedTier.bonusRate, bonusMinutes };
 }
 
 export function MembersPage() {
@@ -23,8 +74,6 @@ export function MembersPage() {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showDetailModal, setShowDetailModal] = useState(false);
   const [isMounted, setIsMounted] = useState(false);
-  const [importingGcafe, setImportingGcafe] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [newUsername, setNewUsername] = useState('');
   const [newFullName, setNewFullName] = useState('');
@@ -34,15 +83,44 @@ export function MembersPage() {
   const [newReferredByCode, setNewReferredByCode] = useState('');
 
   const [topupAmount, setTopupAmount] = useState('50000');
+  const [topupPending, setTopupPending] = useState(false);
+  const [topupPromoConfig, setTopupPromoConfig] = useState<TopupPromoConfig | null>(null);
+  const promoConfigLoadedRef = useRef(false);
   const [withdrawAmount, setWithdrawAmount] = useState('');
+  const detailModalBodyRef = useRef<HTMLDivElement | null>(null);
+  const [transferOptions, setTransferOptions] = useState<MemberItem[]>([]);
+  const [transferTargetSearch, setTransferTargetSearch] = useState('');
+  const [transferTargetUsername, setTransferTargetUsername] = useState('');
+  const [transferAmount, setTransferAmount] = useState('');
+  const [transferPending, setTransferPending] = useState(false);
 
+  const [enablePagination, setEnablePagination] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('admin.members.pagination') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 10;
 
-  const paginatedMembers = useMemo(() => {
+  const displayedMembers = useMemo(() => {
+    if (!enablePagination) {
+      return members;
+    }
     const startIndex = (currentPage - 1) * itemsPerPage;
     return members.slice(startIndex, startIndex + itemsPerPage);
-  }, [members, currentPage]);
+  }, [members, currentPage, enablePagination]);
+
+  const handleTogglePagination = (checked: boolean) => {
+    setEnablePagination(checked);
+    setCurrentPage(1);
+    try {
+      localStorage.setItem('admin.members.pagination', String(checked));
+    } catch {
+      // Ignore storage error
+    }
+  };
 
   const totalPages = useMemo(() => {
     return Math.ceil(members.length / itemsPerPage) || 1;
@@ -52,6 +130,59 @@ export function MembersPage() {
     () => members.find((member) => member.id === selectedMemberId) ?? null,
     [members, selectedMemberId],
   );
+
+  const transferRecipientCandidates = useMemo(() => {
+    const pool = transferOptions.length > 0 ? transferOptions : members;
+    const keyword = transferTargetSearch.trim().toLowerCase();
+
+    return pool
+      .filter((item) => item.id !== selectedMemberId && item.isActive)
+      .filter((item) => {
+        if (!keyword) {
+          return true;
+        }
+        return (
+          item.username.toLowerCase().includes(keyword) ||
+          item.fullName.toLowerCase().includes(keyword) ||
+          (item.phone?.toLowerCase().includes(keyword) ?? false)
+        );
+      })
+      .sort((a, b) => a.username.localeCompare(b.username, undefined, { sensitivity: 'base' }));
+  }, [transferOptions, members, selectedMemberId, transferTargetSearch]);
+
+  const transferNumericAmount = Number(transferAmount);
+  const allTransferBalanceValue = selectedMember
+    ? String(Number(selectedMember.balance.toFixed(2)))
+    : '';
+  const isTransferBalanceInsufficient = Boolean(
+    selectedMember &&
+    Number.isFinite(transferNumericAmount) &&
+    transferNumericAmount > selectedMember.balance,
+  );
+  const canSubmitTransfer = Boolean(
+    selectedMember &&
+    selectedMember.isActive &&
+    !transferPending &&
+    transferTargetUsername &&
+    Number.isFinite(transferNumericAmount) &&
+    transferNumericAmount >= 1000 &&
+    transferNumericAmount <= selectedMember.balance,
+  );
+
+  const topupPromoPreview = useMemo(
+    () => calculateTopupPromoPreview(Number(topupAmount), topupPromoConfig),
+    [topupAmount, topupPromoConfig],
+  );
+
+  const openMemberDetail = (memberId: string) => {
+    setMessage(null);
+    setError(null);
+    setTransferTargetSearch('');
+    setTransferTargetUsername('');
+    setTransferAmount('');
+    setSelectedMemberId(memberId);
+    setShowDetailModal(true);
+  };
 
   const loadMembers = async (searchKeyword?: string) => {
     setLoading(true);
@@ -95,6 +226,54 @@ export function MembersPage() {
     }
   }, [members, totalPages, currentPage]);
 
+  useEffect(() => {
+    if (!showDetailModal) {
+      return;
+    }
+
+    if (!search.trim()) {
+      setTransferOptions(members);
+      return;
+    }
+
+    let cancelled = false;
+    void fetchMembers()
+      .then((res) => {
+        if (!cancelled) {
+          setTransferOptions(res.items);
+        }
+      })
+      .catch(() => {
+        // Fallback silently to loaded members list
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [showDetailModal, search, members]);
+
+  useEffect(() => {
+    if (!showDetailModal && promoConfigLoadedRef.current) {
+      return;
+    }
+
+    let cancelled = false;
+    void fetchTopupPromoConfig()
+      .then((config) => {
+        if (!cancelled) {
+          promoConfigLoadedRef.current = true;
+          setTopupPromoConfig(config);
+        }
+      })
+      .catch(() => {
+        // Ignore promo config load failures; backend still enforces configured promos on submit
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [showDetailModal]);
+
   const handleCreateMember = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setMessage(null);
@@ -125,23 +304,46 @@ export function MembersPage() {
   };
 
   const handleTopup = async () => {
-    if (!selectedMemberId) {
+    if (!selectedMemberId || topupPending) {
+      return;
+    }
+
+    const amount = Number(topupAmount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setError('Số tiền nạp phải lớn hơn 0 đ');
       return;
     }
 
     setMessage(null);
     setError(null);
+    setTopupPending(true);
 
     try {
-      await topupMember(selectedMemberId, {
-        amount: Number(topupAmount),
+      const response = await topupMember(selectedMemberId, {
+        amount,
         createdBy: 'admin.web',
+        ratePerHour: topupPromoConfig?.ratePerHour,
       });
 
-      setMessage('Nạp tiền thành công');
+      if (response.member) {
+        setMembers((prev) =>
+          prev.map((item) => (item.id === response.member.id ? { ...item, ...response.member } : item)),
+        );
+      }
+
+      const bonusSeconds = Number(response.transaction?.playSecondsDelta || 0);
+      if (bonusSeconds > 0) {
+        const bonusMinutesText = formatPromoMinutesText(bonusSeconds / 60);
+        setMessage(`Nạp ${formatMoney(amount)} đ thành công (+${bonusMinutesText} phút vào TK KM)`);
+      } else {
+        setMessage(`Nạp ${formatMoney(amount)} đ thành công`);
+      }
+
       await loadMembers(search);
     } catch (topupError) {
       setError(topupError instanceof Error ? topupError.message : 'Nạp tiền thất bại');
+    } finally {
+      setTopupPending(false);
     }
   };
 
@@ -167,38 +369,86 @@ export function MembersPage() {
     }
   };
 
-  const handleGcafeFileSelected = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-
-    // Reset input value so user can re-select if needed
-    event.target.value = '';
-
-    // Validate đuôi tệp phải là .gbsdat
-    if (!file.name.toLowerCase().endsWith('.gbsdat')) {
-      setError('Định dạng tệp không hợp lệ! Hệ thống chỉ chấp nhận tệp sao lưu GCafe có đuôi mở rộng là .gbsdat (Ví dụ: Main.gbsdat).');
+  const handleTransfer = async () => {
+    if (!selectedMember || transferPending) {
       return;
     }
 
-    setImportingGcafe(true);
+    const recipient = transferTargetUsername.trim().toUpperCase();
+    const amount = Number(transferAmount);
+
+    if (!selectedMember.isActive) {
+      setError('Tài khoản hội viên đang tạm khóa, không thể chuyển tiền');
+      detailModalBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    if (!recipient) {
+      setError('Vui lòng chọn hội viên nhận tiền');
+      detailModalBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    if (recipient === selectedMember.username.trim().toUpperCase()) {
+      setError('Không thể chuyển tiền cho chính mình');
+      detailModalBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    if (!Number.isFinite(amount) || amount < 1000) {
+      setError('Số tiền chuyển tối thiểu là 1.000 đ');
+      detailModalBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    if (amount > selectedMember.balance) {
+      setError(`Số dư không đủ để chuyển (hiện có ${formatMoney(selectedMember.balance)} đ)`);
+      detailModalBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
     setMessage(null);
     setError(null);
+    setTransferPending(true);
 
     try {
-      const res = await importGcafeMembers(file);
+      const response = await transferMemberBalance(selectedMember.id, {
+        targetUsername: recipient,
+        amount,
+        createdBy: 'admin.web',
+      });
+
+      const applyUpdatedMembers = (list: MemberItem[]) =>
+        list.map((item) => {
+          if (item.id === response.sourceMember.id) {
+            return { ...item, ...response.sourceMember };
+          }
+          if (item.id === response.targetMember.id) {
+            return { ...item, ...response.targetMember };
+          }
+          return item;
+        });
+
+      setMembers(applyUpdatedMembers);
+      setTransferOptions(applyUpdatedMembers);
+      setTransferTargetSearch('');
+      setTransferTargetUsername('');
+      setTransferAmount('');
       setMessage(
-        `✅ Nhập GCafe thành công! Tổng: ${res.processed} tài khoản (Thêm mới: ${res.imported}, Cập nhật: ${res.updated}, Thất bại: ${res.failed}). Tổng tiền nạp vào: ${formatMoney(res.totalMoney)} đ.`
+        `Đã chuyển ${formatMoney(response.amount)} đ từ ${response.sourceMember.username} sang ${response.targetMember.username}`,
       );
+      detailModalBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
       await loadMembers(search);
-    } catch (importErr) {
-      setError(importErr instanceof Error ? importErr.message : 'Nhập hội viên từ GCafe thất bại');
+    } catch (transferError) {
+      setError(formatTransferError(transferError));
+      detailModalBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
     } finally {
-      setImportingGcafe(false);
+      setTransferPending(false);
     }
   };
 
   return (
-    <main className="layout" style={{ maxWidth: '800px', margin: '0 auto' }}>
+    <main className="layout members-layout">
       <TopNav />
 
       {/* Hero / Header Row */}
@@ -206,35 +456,6 @@ export function MembersPage() {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', flexWrap: 'wrap', gap: '0.5rem' }}>
           <h1 style={{ margin: 0, fontSize: '1.25rem' }}>Hội viên</h1>
           <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
-            <input
-              type="file"
-              ref={fileInputRef}
-              accept=".gbsdat"
-              style={{ display: 'none' }}
-              onChange={handleGcafeFileSelected}
-            />
-            <button
-              onClick={() => fileInputRef.current?.click()}
-              disabled={importingGcafe}
-              style={{
-                background: '#10B981',
-                color: '#fff',
-                padding: '0.4rem 0.8rem',
-                borderRadius: '6px',
-                fontWeight: 600,
-                cursor: importingGcafe ? 'not-allowed' : 'pointer',
-                border: 'none',
-                fontSize: '0.8rem',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.35rem',
-                boxShadow: '0 2px 4px rgba(16,185,129,0.15)',
-                opacity: importingGcafe ? 0.7 : 1,
-              }}
-              title="Chọn file Main.gbsdat từ bản sao lưu GCafe"
-            >
-              <span>📥</span> {importingGcafe ? 'Đang nhập...' : 'Nhập từ GCafe'}
-            </button>
             <button
               onClick={() => {
                 setError(null);
@@ -260,21 +481,21 @@ export function MembersPage() {
             </button>
           </div>
         </div>
-        <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--muted)' }}>Tạo tài khoản, nạp tiền và quy đổi tiền thành giờ chơi</p>
       </section>
 
       {message && <p className="info" style={{ color: '#155724', background: '#d4edda', border: '1px solid #c3e6cb', padding: '0.5rem 0.75rem', borderRadius: '6px', marginBottom: '0.6rem', fontSize: '0.8rem' }}>{message}</p>}
       {error && <p className="error" style={{ color: '#721c24', background: '#f8d7da', border: '1px solid #f5c6cb', padding: '0.5rem 0.75rem', borderRadius: '6px', marginBottom: '0.6rem', fontSize: '0.8rem' }}>{error}</p>}
 
       {/* Auto Search Bar - Compact style */}
-      <div style={{ display: 'flex', gap: '0.4rem', marginBottom: '0.6rem' }}>
+      <div style={{ display: 'flex', gap: '0.4rem', marginBottom: '0.6rem', alignItems: 'center', flexWrap: 'wrap' }}>
         <input
           value={search}
           onChange={(event) => setSearch(event.target.value)}
-          placeholder="Tìm username / họ tên / số điện thoại..."
+          placeholder="Tìm tên"
           type="search"
           style={{
             flex: 1,
+            minWidth: '160px',
             padding: '0.45rem 0.65rem',
             borderRadius: '6px',
             border: '1px solid var(--line)',
@@ -302,85 +523,128 @@ export function MembersPage() {
             Làm mới
           </button>
         )}
+        <label
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '0.4rem',
+            padding: '0.42rem 0.65rem',
+            borderRadius: '6px',
+            border: `1px solid ${enablePagination ? '#0066cc' : 'var(--line)'}`,
+            background: enablePagination ? '#eff6ff' : 'var(--surface)',
+            color: enablePagination ? '#0066cc' : 'var(--text)',
+            fontSize: '0.78rem',
+            fontWeight: 600,
+            cursor: 'pointer',
+            whiteSpace: 'nowrap',
+            userSelect: 'none',
+          }}
+          title="Bật hoặc tắt phân trang danh sách hội viên"
+        >
+          <input
+            type="checkbox"
+            checked={enablePagination}
+            onChange={(event) => handleTogglePagination(event.target.checked)}
+            style={{
+              margin: 0,
+              width: '15px',
+              height: '15px',
+              accentColor: '#0066cc',
+              cursor: 'pointer',
+            }}
+          />
+          <span>Phân trang</span>
+        </label>
       </div>
 
       {/* Compact Member Table */}
-      <section style={{ margin: 0, width: '100%', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
-        <div style={{
-          background: 'var(--surface)',
-          border: '1px solid var(--line)',
-          borderRadius: '8px',
-          overflow: 'hidden',
-          width: '100%'
-        }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem', tableLayout: 'fixed' }}>
-            <thead>
-              <tr style={{ background: 'var(--surface-2)', borderBottom: '1px solid var(--line)' }}>
-                <th style={{ padding: '0.5rem 0.4rem', textAlign: 'left', fontWeight: 600, color: 'var(--text)', width: '38%' }}>Username</th>
-                <th style={{ padding: '0.5rem 0.4rem', textAlign: 'left', fontWeight: 600, color: 'var(--text)', width: '25%' }}>Số dư</th>
-                <th style={{ padding: '0.5rem 0.4rem', textAlign: 'left', fontWeight: 600, color: 'var(--text)', width: '22%' }}>Giờ chơi KM</th>
-                <th style={{ padding: '0.5rem 0.4rem', textAlign: 'center', fontWeight: 600, color: 'var(--text)', width: '15%' }}>Chọn</th>
-              </tr>
-            </thead>
-            <tbody>
-              {paginatedMembers.map((member) => (
-                <tr
-                  key={member.id}
-                  onClick={() => {
-                    setSelectedMemberId(member.id);
-                    setShowDetailModal(true);
-                  }}
-                  style={{
-                    borderBottom: '1px solid var(--line)',
-                    cursor: 'pointer',
-                    background: selectedMemberId === member.id ? 'var(--surface-2)' : 'transparent'
-                  }}
-                >
-                  <td style={{ padding: '0.5rem 0.4rem', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {member.username}
-                  </td>
-                  <td style={{ padding: '0.5rem 0.4rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {formatMoney(member.balance)} đ
-                  </td>
-                  <td style={{ padding: '0.5rem 0.4rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: '#10B981', fontWeight: 600 }}>
-                    {(Number(member.playSeconds || 0) / 3600).toFixed(2)}h
-                  </td>
-                  <td style={{ padding: '0.5rem 0.4rem', textAlign: 'center' }}>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedMemberId(member.id);
-                        setShowDetailModal(true);
-                      }}
-                      style={{
-                        background: selectedMemberId === member.id ? '#0066cc' : 'var(--surface-2)',
-                        color: selectedMemberId === member.id ? '#fff' : 'var(--text)',
-                        padding: '0.25rem 0.5rem',
-                        borderRadius: '4px',
-                        fontSize: '0.75rem',
-                        fontWeight: 600,
-                        border: '1px solid var(--line)',
-                        cursor: 'pointer'
-                      }}
-                    >
-                      Chọn
-                    </button>
-                  </td>
-                </tr>
-              ))}
-              {!loading && members.length === 0 && (
+      <section className="members-table-section">
+        <div className="members-table-card">
+          <div className="members-table-scroll">
+            <table className="members-table">
+              <thead>
                 <tr>
-                  <td colSpan={3} style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--muted)' }}>
-                    Chưa có hội viên nào
-                  </td>
+                  <th style={{ padding: '0.5rem 0.4rem', textAlign: 'left', fontWeight: 600, color: 'var(--text)' }}>Username</th>
+                  <th style={{ padding: '0.5rem 0.4rem', textAlign: 'left', fontWeight: 600, color: 'var(--text)', width: '25%' }}>Số dư</th>
+                  <th style={{ padding: '0.5rem 0.4rem', textAlign: 'left', fontWeight: 600, color: 'var(--text)', width: '23%' }}>Giờ chơi KM</th>
+                  <th style={{ padding: '0.5rem 0.2rem', textAlign: 'center', width: '38px' }} aria-label="Thao tác" />
                 </tr>
-              )}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {displayedMembers.map((member) => (
+                  <tr
+                    key={member.id}
+                    onClick={() => openMemberDetail(member.id)}
+                    style={{
+                      cursor: 'pointer',
+                      background: selectedMemberId === member.id ? 'var(--surface-2)' : 'transparent'
+                    }}
+                  >
+                    <td style={{ padding: '0.5rem 0.4rem', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {member.username}
+                    </td>
+                    <td style={{ padding: '0.5rem 0.4rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {formatMoney(member.balance)} đ
+                    </td>
+                    <td style={{ padding: '0.5rem 0.4rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: '#10B981', fontWeight: 600 }}>
+                      {(Number(member.playSeconds || 0) / 3600).toFixed(2)}h
+                    </td>
+                    <td style={{ padding: '0.35rem 0.2rem', textAlign: 'center' }}>
+                      <button
+                        type="button"
+                        title={`Chi tiết ${member.username}`}
+                        aria-label={`Chọn ${member.username}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openMemberDetail(member.id);
+                        }}
+                        style={{
+                          background: selectedMemberId === member.id ? '#0066cc' : 'var(--surface-2)',
+                          color: selectedMemberId === member.id ? '#fff' : 'var(--text)',
+                          width: '26px',
+                          height: '26px',
+                          padding: 0,
+                          borderRadius: '6px',
+                          border: `1px solid ${selectedMemberId === member.id ? '#0066cc' : 'var(--line)'}`,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          verticalAlign: 'middle'
+                        }}
+                      >
+                        <svg
+                          width="14"
+                          height="14"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <polyline points="9 18 15 12 9 6" />
+                        </svg>
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+                {!loading && members.length === 0 && (
+                  <tr>
+                    <td colSpan={4} style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--muted)' }}>
+                      Chưa có hội viên nào
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
 
           {/* Pagination Controls */}
-          {totalPages > 1 && (
+          {enablePagination && totalPages > 1 && (
             <div style={{
+              flexShrink: 0,
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
@@ -561,7 +825,7 @@ export function MembersPage() {
                 ×
               </button>
             </div>
-            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '1rem', padding: '1rem', overflowY: 'auto', maxHeight: '70vh' }}>
+            <div ref={detailModalBodyRef} className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '1rem', padding: '1rem', overflowY: 'auto', maxHeight: '70vh' }}>
               {message && <p className="info" style={{ color: '#155724', background: '#d4edda', border: '1px solid #c3e6cb', padding: '0.5rem 0.75rem', borderRadius: '6px', margin: 0, fontSize: '0.8rem' }}>{message}</p>}
               {error && <p className="error" style={{ color: '#721c24', background: '#f8d7da', border: '1px solid #f5c6cb', padding: '0.5rem 0.75rem', borderRadius: '6px', margin: 0, fontSize: '0.8rem' }}>{error}</p>}
 
@@ -570,18 +834,6 @@ export function MembersPage() {
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <span style={{ color: 'var(--muted)' }}>Tên đăng nhập:</span>
                     <strong style={{ color: 'var(--text)' }}>{selectedMember.username}</strong>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ color: 'var(--muted)' }}>Họ tên:</span>
-                    <span style={{ color: 'var(--text)' }}>{selectedMember.fullName}</span>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ color: 'var(--muted)' }}>Số điện thoại:</span>
-                    <span style={{ color: 'var(--text)' }}>{selectedMember.phone ?? '-'}</span>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ color: 'var(--muted)' }}>CCCD/CMND:</span>
-                    <span style={{ color: 'var(--text)' }}>{selectedMember.identityNumber ?? '-'}</span>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <span style={{ color: 'var(--muted)' }}>Trạng thái:</span>
@@ -605,6 +857,12 @@ export function MembersPage() {
                   <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid var(--line)', paddingTop: '0.4rem', marginTop: '0.2rem' }}>
                     <span style={{ color: 'var(--muted)' }}>Số dư tài khoản:</span>
                     <strong style={{ color: '#0066cc', fontSize: '0.95rem' }}>{formatMoney(selectedMember.balance)} đ</strong>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span style={{ color: 'var(--muted)' }}>Giờ chơi KM:</span>
+                    <strong style={{ color: '#10B981', fontSize: '0.9rem' }}>
+                      {formatMemberPromoSummary(selectedMember.playSeconds)}
+                    </strong>
                   </div>
                 </div>
               </div>
@@ -631,25 +889,52 @@ export function MembersPage() {
                     }}
                   />
                   <button
+                    type="button"
                     onClick={() => void handleTopup()}
+                    disabled={topupPending || Number(topupAmount) <= 0}
                     style={{
-                      background: '#12b76a',
-                      color: '#fff',
+                      background: topupPending || Number(topupAmount) <= 0 ? 'var(--surface-3)' : '#12b76a',
+                      color: topupPending || Number(topupAmount) <= 0 ? 'var(--muted)' : '#fff',
                       border: 'none',
                       padding: '0.4rem 0.8rem',
                       borderRadius: '5px',
                       fontWeight: 600,
-                      cursor: 'pointer',
+                      cursor: topupPending || Number(topupAmount) <= 0 ? 'not-allowed' : 'pointer',
                       fontSize: '0.8rem'
                     }}
                   >
-                    Nạp tiền
+                    {topupPending ? 'Đang nạp...' : 'Nạp tiền'}
                   </button>
                 </div>
+                {topupPromoPreview.bonusAmount > 0 && (
+                  <div
+                    style={{
+                      marginTop: '0.45rem',
+                      padding: '0.35rem 0.55rem',
+                      borderRadius: '6px',
+                      background: '#dcfce7',
+                      border: '1px solid #86efac',
+                      color: '#15803d',
+                      fontSize: '0.76rem',
+                      fontWeight: 600,
+                    }}
+                  >
+                    + Khuyến mãi ({topupPromoPreview.bonusRate}%): {formatMoney(topupPromoPreview.bonusAmount)} đ
+                    {topupPromoPreview.bonusMinutes > 0
+                      ? ` (~${formatPromoMinutesText(topupPromoPreview.bonusMinutes)} phút vào TK KM)`
+                      : ' (vào TK KM)'}
+                  </div>
+                )}
+                {topupPromoConfig?.enabled && topupPromoConfig.tiers.length > 0 && topupPromoPreview.bonusAmount === 0 && (
+                  <div style={{ marginTop: '0.35rem', fontSize: '0.72rem', color: 'var(--muted)' }}>
+                    Nạp từ {formatMoney(topupPromoConfig.tiers[0].minAmount)} đ để nhận khuyến mãi {topupPromoConfig.tiers[0].bonusRate}% vào TK KM
+                  </div>
+                )}
                 {/* Actions chọn nhanh */}
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginTop: '0.5rem' }}>
-                  {[1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000, 20000].map((val) => (
+                  {[1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000, 20000, 30000, 50000, 100000].map((val) => (
                     <button
+                      type="button"
                       key={val}
                       onClick={() => setTopupAmount(String(val))}
                       style={{
@@ -727,6 +1012,202 @@ export function MembersPage() {
                       {val.toLocaleString('vi-VN')}
                     </button>
                   ))}
+                </div>
+              </div>
+
+              {/* Form Chuyển tiền cho hội viên khác */}
+              <div style={{ borderTop: '1px solid var(--line)', paddingTop: '0.75rem' }}>
+                <h4 style={{ margin: '0 0 0.45rem 0', fontSize: '0.85rem' }}>Chuyển tiền cho hội viên khác</h4>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                  <input
+                    type="search"
+                    value={transferTargetSearch}
+                    onChange={(event) => {
+                      const nextSearch = event.target.value;
+                      setTransferTargetSearch(nextSearch);
+                      const normalized = nextSearch.trim().toUpperCase();
+                      if (normalized) {
+                        const pool = transferOptions.length > 0 ? transferOptions : members;
+                        const exact = pool.find(
+                          (item) =>
+                            item.id !== selectedMember.id &&
+                            item.isActive &&
+                            item.username.trim().toUpperCase() === normalized,
+                        );
+                        if (exact) {
+                          setTransferTargetUsername(exact.username);
+                        }
+                      }
+                    }}
+                    placeholder="Tìm hội viên nhận (username / họ tên / SĐT)..."
+                    style={{
+                      width: '100%',
+                      padding: '0.4rem 0.5rem',
+                      borderRadius: '5px',
+                      border: '1px solid var(--line)',
+                      background: 'var(--surface)',
+                      color: 'var(--text)',
+                      fontSize: '0.78rem',
+                      boxSizing: 'border-box',
+                    }}
+                  />
+                  <select
+                    value={transferTargetUsername}
+                    onChange={(event) => setTransferTargetUsername(event.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '0.42rem 0.5rem',
+                      borderRadius: '5px',
+                      border: '1px solid var(--line)',
+                      background: 'var(--surface)',
+                      color: 'var(--text)',
+                      fontSize: '0.8rem',
+                    }}
+                  >
+                    <option value="">
+                      {transferRecipientCandidates.length > 0
+                        ? `-- Chọn hội viên nhận (${transferRecipientCandidates.length}) --`
+                        : 'Không tìm thấy hội viên nhận phù hợp'}
+                    </option>
+                    {transferRecipientCandidates.map((candidate) => (
+                      <option key={candidate.id} value={candidate.username}>
+                        {candidate.username}
+                        {candidate.fullName && candidate.fullName !== candidate.username
+                          ? ` - ${candidate.fullName}`
+                          : ''}
+                        {` (${formatMoney(candidate.balance)} đ)`}
+                      </option>
+                    ))}
+                  </select>
+
+                  <div style={{ display: 'flex', gap: '0.3rem' }}>
+                    <input
+                      type="number"
+                      min={1000}
+                      max={100000000}
+                      value={transferAmount}
+                      onChange={(event) => setTransferAmount(event.target.value)}
+                      placeholder="Số tiền chuyển (tối thiểu 1.000 đ)"
+                      style={{
+                        flex: 1,
+                        padding: '0.4rem 0.5rem',
+                        borderRadius: '5px',
+                        border: '1px solid var(--line)',
+                        background: 'var(--surface)',
+                        color: 'var(--text)',
+                        fontSize: '0.8rem',
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleTransfer()}
+                      disabled={!canSubmitTransfer}
+                      style={{
+                        background: canSubmitTransfer ? '#0066cc' : 'var(--surface-3)',
+                        color: canSubmitTransfer ? '#fff' : 'var(--muted)',
+                        border: 'none',
+                        padding: '0.4rem 0.8rem',
+                        borderRadius: '5px',
+                        fontWeight: 600,
+                        cursor: canSubmitTransfer ? 'pointer' : 'not-allowed',
+                        fontSize: '0.8rem',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {transferPending ? 'Đang chuyển...' : 'Chuyển tiền'}
+                    </button>
+                  </div>
+
+                  {isTransferBalanceInsufficient && (
+                    <div
+                      style={{
+                        padding: '0.35rem 0.55rem',
+                        borderRadius: '6px',
+                        background: '#fef2f2',
+                        border: '1px solid #fecaca',
+                        color: '#b91c1c',
+                        fontSize: '0.75rem',
+                        fontWeight: 600,
+                      }}
+                    >
+                      Số dư hiện tại không đủ ({formatMoney(selectedMember.balance)} đ)
+                    </div>
+                  )}
+
+                  {canSubmitTransfer && (
+                    <div
+                      style={{
+                        padding: '0.35rem 0.55rem',
+                        borderRadius: '6px',
+                        background: '#eff6ff',
+                        border: '1px solid #bfdbfe',
+                        color: '#1d4ed8',
+                        fontSize: '0.75rem',
+                        fontWeight: 600,
+                      }}
+                    >
+                      Chuyển {formatMoney(transferNumericAmount)} đ từ {selectedMember.username} →{' '}
+                      {transferTargetUsername} (còn lại:{' '}
+                      {formatMoney(Math.max(0, selectedMember.balance - transferNumericAmount))} đ)
+                    </div>
+                  )}
+
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginTop: '0.15rem' }}>
+                    {TRANSFER_QUICK_AMOUNTS.map((val) => {
+                      const isPresetDisabled = !selectedMember.isActive || selectedMember.balance < val;
+                      const isPresetSelected = transferAmount === String(val);
+                      return (
+                        <button
+                          type="button"
+                          key={val}
+                          onClick={() => setTransferAmount(String(val))}
+                          disabled={isPresetDisabled}
+                          style={{
+                            padding: '0.25rem 0.45rem',
+                            borderRadius: '4px',
+                            border: '1px solid var(--line)',
+                            background: isPresetSelected ? '#0066cc' : 'var(--surface-2)',
+                            color: isPresetDisabled
+                              ? 'var(--muted)'
+                              : isPresetSelected
+                                ? '#fff'
+                                : 'var(--text)',
+                            fontSize: '0.72rem',
+                            fontWeight: 600,
+                            cursor: isPresetDisabled ? 'not-allowed' : 'pointer',
+                          }}
+                        >
+                          {val.toLocaleString('vi-VN')}
+                        </button>
+                      );
+                    })}
+                    {selectedMember.balance >= 1000 && (
+                      <button
+                        type="button"
+                        onClick={() => setTransferAmount(allTransferBalanceValue)}
+                        disabled={!selectedMember.isActive}
+                        style={{
+                          padding: '0.25rem 0.5rem',
+                          borderRadius: '4px',
+                          border: '1px solid var(--line)',
+                          background:
+                            transferAmount === allTransferBalanceValue
+                              ? '#0066cc'
+                              : 'var(--surface-2)',
+                          color: !selectedMember.isActive
+                            ? 'var(--muted)'
+                            : transferAmount === allTransferBalanceValue
+                              ? '#fff'
+                              : '#0066cc',
+                          fontSize: '0.72rem',
+                          fontWeight: 600,
+                          cursor: !selectedMember.isActive ? 'not-allowed' : 'pointer',
+                        }}
+                      >
+                        Tất cả
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>

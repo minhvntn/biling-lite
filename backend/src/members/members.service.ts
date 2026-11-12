@@ -291,23 +291,47 @@ export class MembersService {
       }),
     ]);
 
-    // Batch optimize loyalty & last login events to avoid N+1 queries when loading thousands of members
+    // Batch optimize loyalty, topup frequency & last login events to avoid N+1 queries when loading thousands of members
     const memberIds = members.map((m) => m.id);
+    const [distinctTx, topupStats, presenceEvents] = await Promise.all([
+      memberIds.length > 0
+        ? this.prisma.memberTransaction.findMany({
+            where: { memberId: { in: memberIds } },
+            select: { memberId: true },
+            distinct: ['memberId'],
+          })
+        : Promise.resolve([]),
+      memberIds.length > 0
+        ? this.prisma.memberTransaction.groupBy({
+            by: ['memberId'],
+            where: {
+              memberId: { in: memberIds },
+              type: MemberTransactionType.TOPUP,
+              amountDelta: { gt: 0 },
+            },
+            _count: { _all: true },
+            _max: { createdAt: true },
+          })
+        : Promise.resolve([]),
+      this.prisma.eventLog.findMany({
+        where: { eventType: 'member.pc.presence' },
+        orderBy: { createdAt: 'desc' },
+        take: 5000,
+      }),
+    ]);
+
     const membersWithTx = new Set<string>();
-    if (memberIds.length > 0) {
-      const distinctTx = await this.prisma.memberTransaction.findMany({
-        where: { memberId: { in: memberIds } },
-        select: { memberId: true },
-        distinct: ['memberId'],
-      });
-      distinctTx.forEach((x) => membersWithTx.add(x.memberId));
+    distinctTx.forEach((x) => membersWithTx.add(x.memberId));
+
+    const topupCountByMember = new Map<string, number>();
+    const lastTopupAtByMember = new Map<string, string>();
+    for (const stat of topupStats) {
+      topupCountByMember.set(stat.memberId, stat._count._all);
+      if (stat._max.createdAt) {
+        lastTopupAtByMember.set(stat.memberId, stat._max.createdAt.toISOString());
+      }
     }
 
-    const presenceEvents = await this.prisma.eventLog.findMany({
-      where: { eventType: 'member.pc.presence' },
-      orderBy: { createdAt: 'desc' },
-      take: 5000,
-    });
     const lastLoginByMember = new Map<string, string>();
     for (const ev of presenceEvents) {
       const payload = ev.payload as any;
@@ -336,6 +360,8 @@ export class MembersService {
         return {
           ...this.toMemberItem(member, rank, availablePoints),
           lastLoginAt,
+          topupCount: topupCountByMember.get(member.id) ?? 0,
+          lastTopupAt: lastTopupAtByMember.get(member.id) ?? null,
         };
       }),
     );
@@ -678,57 +704,68 @@ export class MembersService {
     });
 
     if (isActive) {
-      await this.prisma.session.updateMany({
-        where: { pcId: pc.id, status: 'ACTIVE' },
-        data: {
-          endedAt: new Date(),
-          status: 'CLOSED',
-          closedReason: 'SYSTEM',
-        },
-      });
+      const existingActiveSession = payload.isResume
+        ? await this.prisma.session.findFirst({
+            where: { pcId: pc.id, status: 'ACTIVE' },
+            orderBy: { startedAt: 'desc' },
+          })
+        : null;
 
-      if (upfrontLoginCharge > 0) {
-        const playSecondsGranted = Math.floor((upfrontLoginCharge / pricePerMinute) * 60);
-
-        await this.prisma.member.update({
-          where: { id: member.id },
+      if (!existingActiveSession) {
+        await this.prisma.session.updateMany({
+          where: { pcId: pc.id, status: 'ACTIVE' },
           data: {
-            balance: {
-              decrement: upfrontLoginCharge,
-            },
-            playSeconds: {
-              increment: playSecondsGranted,
-            },
+            endedAt: new Date(),
+            status: 'CLOSED',
+            closedReason: 'SYSTEM',
           },
         });
 
-        await this.prisma.memberTransaction.create({
+        if (upfrontLoginCharge > 0 && !payload.isResume) {
+          const playSecondsGranted = Math.floor((upfrontLoginCharge / pricePerMinute) * 60);
+
+          await this.prisma.member.update({
+            where: { id: member.id },
+            data: {
+              balance: {
+                decrement: upfrontLoginCharge,
+              },
+              playSeconds: {
+                increment: playSecondsGranted,
+              },
+            },
+          });
+
+          await this.prisma.memberTransaction.create({
+            data: {
+              memberId: member.id,
+              type: 'ADJUSTMENT',
+              amountDelta: -upfrontLoginCharge,
+              playSecondsDelta: playSecondsGranted,
+              note: 'UPFRONT_LOGIN_CHARGE',
+              createdBy: 'client.session',
+            },
+          });
+        }
+
+        if (!payload.isResume) {
+          // Reset chat session messages for the new member session
+          await this.prisma.supportMessage.deleteMany({
+            where: { pcId: pc.id },
+          });
+          this.realtime.emitToAgent(pc.agentId, 'admin.support_cleared', {});
+          this.realtime.emitToAll('client.support_cleared', { pcId: pc.id });
+        }
+
+        await this.prisma.session.create({
           data: {
-            memberId: member.id,
-            type: 'ADJUSTMENT',
-            amountDelta: -upfrontLoginCharge,
-            playSecondsDelta: playSecondsGranted,
-            note: 'UPFRONT_LOGIN_CHARGE',
-            createdBy: 'client.session',
+            pcId: pc.id,
+            status: 'ACTIVE',
+            startedAt: new Date(),
+            pricePerMinute,
           },
         });
       }
-
-      // Reset chat session messages for the new member session
-      await this.prisma.supportMessage.deleteMany({
-        where: { pcId: pc.id },
-      });
-      this.realtime.emitToAgent(pc.agentId, 'admin.support_cleared', {});
-      this.realtime.emitToAll('client.support_cleared', { pcId: pc.id });
-
-      await this.prisma.session.create({
-        data: {
-          pcId: pc.id,
-          status: 'ACTIVE',
-          startedAt: new Date(),
-          pricePerMinute,
-        },
-      });
 
       // Update PC status to IN_USE
       await this.prisma.pc.update({

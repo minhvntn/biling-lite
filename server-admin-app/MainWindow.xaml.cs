@@ -235,6 +235,7 @@ public partial class MainWindow : Window
             {
                 AutoBackupOnExitCheckBox.IsChecked = _settings.AutoBackupOnExit;
             }
+            UpdateMembersDisplayMenuVisuals();
             _showOfflineMachines = _settings.ShowOfflineMachines;
             if (ShowOfflineMachinesIcon is not null)
             {
