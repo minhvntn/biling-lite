@@ -14,6 +14,7 @@ using System.Windows.Data;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
@@ -61,6 +62,10 @@ public partial class MainWindow : Window
             TrackGuestSessionNotifications(allRows);
             TrackVipSessionNotifications(allRows);
             UpdateMachineRowsInPlace(_allMachineRows, allRows);
+            foreach (var row in _allMachineRows)
+            {
+                ApplyAppUsageToMachineRow(row);
+            }
             await RefreshMachineSummaryMemberCountAsync();
             RefreshWebsiteLogMachineFilterOptions();
             ApplyMachineFiltersToGrid(selectedPcIds);
@@ -98,6 +103,7 @@ public partial class MainWindow : Window
         }
 
         UpdateMachineRowsInPlace(_machineRows, filteredRows);
+        UpdateScreenMachineRowsView();
 
         RestoreMachineSelections(selectedPcIds ?? GetSelectedMachineIdsSnapshot());
         UpdateMachineSummary(summaryRows);
@@ -172,7 +178,7 @@ public partial class MainWindow : Window
             "LOCKED" => Brushes.DarkSlateBlue,
             "ONLINE" => Brushes.DarkSlateBlue,
             "BOOTING" => Brushes.Goldenrod,
-            "OFFLINE" => Brushes.White,
+            "OFFLINE" => Brushes.Crimson,
             _ => Brushes.Gray,
         };
 
@@ -826,10 +832,15 @@ public partial class MainWindow : Window
                 string.Equals(x.Id, _selectedMachineId, StringComparison.OrdinalIgnoreCase));
             var selected = preferred ?? selectedRows[0];
             _selectedMachineId = selected.Id;
+            if (!_isRefreshingMachines)
+            {
+                _dismissedMachineSidebarId = null;
+            }
 
             SelectionTextBlock.Text = selectedRows.Count == 1
                 ? $"{I18n.SelectedPcPrefix}: {selected.Name} ({selected.StatusText})"
                 : $"{I18n.SelectedPcPrefix}: {selectedRows.Count} máy";
+            SyncMachineRowSelectionStates();
             return;
         }
 
@@ -840,7 +851,9 @@ public partial class MainWindow : Window
 
         _selectedMachineIds.Clear();
         _selectedMachineId = null;
+        _dismissedMachineSidebarId = null;
         SelectionTextBlock.Text = I18n.NotSelectedPc;
+        SyncMachineRowSelectionStates();
     }
 
     private List<string> GetSelectedMachineIdsSnapshot()
@@ -902,6 +915,7 @@ public partial class MainWindow : Window
             }
             _selectedMachineId = null;
             SelectionTextBlock.Text = I18n.NotSelectedPc;
+            SyncMachineRowSelectionStates();
             return;
         }
 
@@ -916,6 +930,7 @@ public partial class MainWindow : Window
             SelectionTextBlock.Text = currentSelected.Count == 1
                 ? $"{I18n.SelectedPcPrefix}: {first.Name} ({first.StatusText})"
                 : $"{I18n.SelectedPcPrefix}: {currentSelected.Count} máy";
+            SyncMachineRowSelectionStates();
             return;
         }
 
@@ -939,6 +954,7 @@ public partial class MainWindow : Window
         {
             _selectedMachineId = null;
             SelectionTextBlock.Text = I18n.NotSelectedPc;
+            SyncMachineRowSelectionStates();
             return;
         }
 
@@ -950,6 +966,7 @@ public partial class MainWindow : Window
         SelectionTextBlock.Text = _selectedMachineIds.Count == 1
             ? $"{I18n.SelectedPcPrefix}: {firstSelected.Name} ({firstSelected.StatusText})"
             : $"{I18n.SelectedPcPrefix}: {_selectedMachineIds.Count} máy";
+        SyncMachineRowSelectionStates();
     }
 
     private async void MachinesDataGrid_MouseDoubleClick(object sender, MouseButtonEventArgs? e)
@@ -1405,7 +1422,9 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (FindAncestor<DataGrid>(source) == MachinesDataGrid)
+        if (FindAncestor<DataGrid>(source) == MachinesDataGrid ||
+            HasAncestorMachineRow(source) ||
+            (MachineDetailSidebarBorder != null && IsVisualChildOf(source, MachineDetailSidebarBorder)))
         {
             return;
         }
@@ -1413,6 +1432,30 @@ public partial class MainWindow : Window
         MachinesDataGrid.UnselectAll();
         _selectedMachineIds.Clear();
         _selectedMachineId = null;
+        _dismissedMachineSidebarId = null;
+        SyncMachineRowSelectionStates();
+    }
+
+    private static bool HasAncestorMachineRow(DependencyObject? current)
+    {
+        while (current is not null)
+        {
+            if (current is FrameworkElement fe && fe.DataContext is MachineRow)
+            {
+                return true;
+            }
+            if (current is FrameworkElement or FrameworkContentElement)
+            {
+                current = current is Visual || current is System.Windows.Media.Media3D.Visual3D
+                    ? VisualTreeHelper.GetParent(current)
+                    : LogicalTreeHelper.GetParent(current);
+            }
+            else
+            {
+                break;
+            }
+        }
+        return false;
     }
 
     private static T? FindAncestor<T>(DependencyObject? current) where T : DependencyObject
@@ -2340,11 +2383,18 @@ public partial class MainWindow : Window
         MachineRow machine,
         int timeoutMilliseconds,
         int pollIntervalMilliseconds,
-        bool interactiveErrors)
+        bool interactiveErrors,
+        int? maxWidth = null,
+        int? jpegQuality = null,
+        string requestedBy = "admin.desktop")
     {
+        object requestBody = maxWidth is > 0 && jpegQuality is > 0
+            ? new { requestedBy, maxWidth, jpegQuality }
+            : new { requestedBy };
+
         using var requestResponse = await _httpClient.PostAsJsonAsync(
             BuildApiUrl($"/pcs/{machine.Id}/request-live-frame"),
-            new { requestedBy = "admin.desktop" });
+            requestBody);
 
         if (!requestResponse.IsSuccessStatusCode)
         {
@@ -3334,48 +3384,53 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task TopupActiveMemberFromMachineAsync(MachineRow? targetMachine = null)
+    private async Task<(MemberRow? Member, decimal? Amount)> TopupActiveMemberFromMachineAsync(MachineRow? targetMachine = null)
     {
+        var dialogOwner = GetActiveDialogOwner();
         var selected = targetMachine ?? MachinesDataGrid.SelectedItem as MachineRow;
         if (selected is null)
         {
-            MessageBox.Show(I18n.PleaseSelectPc, "Server Admin", MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
+            MessageBox.Show(dialogOwner, I18n.PleaseSelectPc, "Server Admin", MessageBoxButton.OK, MessageBoxImage.Information);
+            return (null, null);
         }
 
         if (selected.IsVipSession)
         {
             MessageBox.Show(
+                dialogOwner,
                 "Không thể nạp tiền cho hội viên VIP trực tiếp từ máy trạm.",
                 "Server Admin",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
-            return;
+            return (null, null);
         }
 
         var status = selected.StatusCode?.Trim().ToUpperInvariant() ?? string.Empty;
         if (status != "IN_USE")
         {
             MessageBox.Show(
+                dialogOwner,
                 "Máy chưa ở trạng thái Đang sử dụng.",
                 "Server Admin",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
-            return;
+            return (null, null);
         }
 
         var member = await ResolveMemberForMachineAsync(selected);
         if (member is null)
         {
             MessageBox.Show(
+                dialogOwner,
                 "Máy này không có hội viên đang sử dụng để nạp tiền.",
                 "Server Admin",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
-            return;
+            return (null, null);
         }
 
-        await TopupMemberByRowAsync(member, selected.HourlyRate);
+        var amount = await TopupMemberByRowAsync(member, selected.HourlyRate);
+        return (member, amount);
     }
 
     private async Task PopulateMachineServiceAmountsAsync(IReadOnlyList<MachineRow> rows)
@@ -4144,6 +4199,16 @@ public partial class MainWindow : Window
             return;
         }
 
+        await CloseAllRunningAppsForMachineAsync(selected);
+    }
+
+    private async Task CloseAllRunningAppsForMachineAsync(MachineRow selected)
+    {
+        if (selected is null)
+        {
+            return;
+        }
+
         try
         {
             AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Đang yêu cầu danh sách ứng dụng từ {selected.Name} để đóng tất cả...");
@@ -4695,8 +4760,12 @@ public class LatestRunningAppsResponse
 
 public partial class MainWindow
 {
-    private bool _isIconViewMode;
+    private string _machineViewMode = "List";
     private bool _showOfflineMachines = true;
+    private readonly ObservableCollection<MachineRow> _screenMachineRows = new();
+    private readonly Dictionary<string, List<CurrentPcAppUsageItem>> _currentAppsByPcId = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SemaphoreSlim _screenMonitorRefreshLock = new(1, 1);
+    private DateTime _lastAppUsageFetchUtc = DateTime.MinValue;
 
     private void ShowOfflineMachines_Click(object sender, RoutedEventArgs e)
     {
@@ -4782,52 +4851,90 @@ public partial class MainWindow
 
     private void ViewModeList_Click(object sender, RoutedEventArgs e)
     {
-        SetMachineViewMode(isIconView: false);
+        SetMachineViewMode("List");
     }
 
     private void ViewModeIcon_Click(object sender, RoutedEventArgs e)
     {
-        SetMachineViewMode(isIconView: true);
+        SetMachineViewMode("Icon");
     }
 
-    private void SetMachineViewMode(bool isIconView)
+    private void ViewModeScreen_Click(object sender, RoutedEventArgs e)
     {
-        _isIconViewMode = isIconView;
+        SetMachineViewMode("Screen");
+    }
 
-        if (isIconView)
+    private void SetMachineViewMode(string? mode, bool persist = true)
+    {
+        var normalizedMode = mode?.Trim().ToLowerInvariant() switch
         {
-            MachinesDataGrid.Visibility = Visibility.Collapsed;
-            MachinesIconView.Visibility = Visibility.Visible;
-            MachinesIconItemsControl.ItemsSource = _machineRows;
+            "icon" => "Icon",
+            "screen" => "Screen",
+            _ => "List",
+        };
 
-            ViewModeListMenuItem.Header = "Dạng danh sách";
-            ViewModeListMenuItem.FontWeight = FontWeights.Normal;
-            if (ViewModeListIcon is not null) ViewModeListIcon.Text = "";
-            if (ViewModeListMenuItem2 is not null) ViewModeListMenuItem2.FontWeight = FontWeights.Normal;
-            if (ViewModeListIcon2 is not null) ViewModeListIcon2.Text = "";
-
-            ViewModeIconMenuItem.Header = "Dạng biểu tượng";
-            ViewModeIconMenuItem.FontWeight = FontWeights.Bold;
-            if (ViewModeIconIcon is not null) ViewModeIconIcon.Text = "✔";
-            if (ViewModeIconMenuItem2 is not null) ViewModeIconMenuItem2.FontWeight = FontWeights.Bold;
-            if (ViewModeIconIcon2 is not null) ViewModeIconIcon2.Text = "✔";
+        _machineViewMode = normalizedMode;
+        if (persist && !string.Equals(_settings.MachineViewMode, normalizedMode, StringComparison.Ordinal))
+        {
+            _settings.MachineViewMode = normalizedMode;
+            SaveSettings();
         }
-        else
+
+        if (MachinesDataGrid is not null)
         {
-            MachinesDataGrid.Visibility = Visibility.Visible;
-            MachinesIconView.Visibility = Visibility.Collapsed;
+            MachinesDataGrid.Visibility = normalizedMode == "List" ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (MachinesIconView is not null)
+        {
+            MachinesIconView.Visibility = normalizedMode == "Icon" ? Visibility.Visible : Visibility.Collapsed;
+            if (normalizedMode == "Icon")
+            {
+                MachinesIconItemsControl.ItemsSource = _machineRows;
+            }
+        }
+        if (MachinesScreenView is not null)
+        {
+            MachinesScreenView.Visibility = normalizedMode == "Screen" ? Visibility.Visible : Visibility.Collapsed;
+            if (normalizedMode == "Screen")
+            {
+                if (MachinesScreenItemsControl.ItemsSource != _screenMachineRows)
+                {
+                    MachinesScreenItemsControl.ItemsSource = _screenMachineRows;
+                }
+                UpdateScreenMachineRowsView();
+            }
+        }
 
-            ViewModeListMenuItem.Header = "Dạng danh sách";
-            ViewModeListMenuItem.FontWeight = FontWeights.Bold;
-            if (ViewModeListIcon is not null) ViewModeListIcon.Text = "✔";
-            if (ViewModeListMenuItem2 is not null) ViewModeListMenuItem2.FontWeight = FontWeights.Bold;
-            if (ViewModeListIcon2 is not null) ViewModeListIcon2.Text = "✔";
+        ApplyViewModeMenuOptionState(ViewModeListMenuItem, ViewModeListIcon, ViewModeListMenuItem2, ViewModeListIcon2, normalizedMode == "List");
+        ApplyViewModeMenuOptionState(ViewModeIconMenuItem, ViewModeIconIcon, ViewModeIconMenuItem2, ViewModeIconIcon2, normalizedMode == "Icon");
+        ApplyViewModeMenuOptionState(ViewModeScreenMenuItem, ViewModeScreenIcon, ViewModeScreenMenuItem2, ViewModeScreenIcon2, normalizedMode == "Screen");
 
-            ViewModeIconMenuItem.Header = "Dạng biểu tượng";
-            ViewModeIconMenuItem.FontWeight = FontWeights.Normal;
-            if (ViewModeIconIcon is not null) ViewModeIconIcon.Text = "";
-            if (ViewModeIconMenuItem2 is not null) ViewModeIconMenuItem2.FontWeight = FontWeights.Normal;
-            if (ViewModeIconIcon2 is not null) ViewModeIconIcon2.Text = "";
+        UpdateScreenMonitorTimerState(triggerImmediate: normalizedMode == "Screen");
+        SyncMachineDetailSidebar();
+    }
+
+    private static void ApplyViewModeMenuOptionState(
+        MenuItem? primaryItem,
+        TextBlock? primaryIcon,
+        MenuItem? secondaryItem,
+        TextBlock? secondaryIcon,
+        bool isSelected)
+    {
+        if (primaryItem is not null)
+        {
+            primaryItem.FontWeight = isSelected ? FontWeights.Bold : FontWeights.Normal;
+        }
+        if (primaryIcon is not null)
+        {
+            primaryIcon.Text = isSelected ? "✔" : "";
+        }
+        if (secondaryItem is not null)
+        {
+            secondaryItem.FontWeight = isSelected ? FontWeights.Medium : FontWeights.Normal;
+        }
+        if (secondaryIcon is not null)
+        {
+            secondaryIcon.Text = isSelected ? "✔" : "";
         }
     }
 
@@ -4931,16 +5038,293 @@ public partial class MainWindow
         ApplyMachineColumnVisibilities();
     }
 
+    private bool _isMachineDetailSidebarOpen;
+    private int _machineSidebarAnimToken;
+    private string? _dismissedMachineSidebarId;
+
+    private void SyncMachineRowSelectionStates()
+    {
+        foreach (var row in _allMachineRows)
+        {
+            var selected = !string.IsNullOrWhiteSpace(row.Id) && _selectedMachineIds.Contains(row.Id);
+            if (row.IsSelected != selected)
+            {
+                row.IsSelected = selected;
+            }
+        }
+        foreach (var row in _machineRows)
+        {
+            var selected = !string.IsNullOrWhiteSpace(row.Id) && _selectedMachineIds.Contains(row.Id);
+            if (row.IsSelected != selected)
+            {
+                row.IsSelected = selected;
+            }
+        }
+
+        SyncMachineDetailSidebar();
+    }
+
+    private void SyncMachineDetailSidebar()
+    {
+        if (MachineDetailSidebarBorder == null || MachineDetailSidebarContentGrid == null)
+        {
+            return;
+        }
+
+        if (!string.Equals(_machineViewMode, "Icon", StringComparison.OrdinalIgnoreCase))
+        {
+            CloseMachineDetailSidebar(animate: false);
+            return;
+        }
+
+        MachineRow? selected = null;
+        if (_selectedMachineIds.Count == 1)
+        {
+            var targetId = !string.IsNullOrWhiteSpace(_selectedMachineId)
+                ? _selectedMachineId
+                : _selectedMachineIds.FirstOrDefault();
+
+            if (!string.IsNullOrWhiteSpace(targetId))
+            {
+                selected = _machineRows.FirstOrDefault(r => string.Equals(r.Id, targetId, StringComparison.OrdinalIgnoreCase))
+                    ?? _allMachineRows.FirstOrDefault(r => string.Equals(r.Id, targetId, StringComparison.OrdinalIgnoreCase));
+            }
+        }
+
+        var isPlaying = selected != null &&
+            string.Equals(selected.StatusCode?.Trim(), "IN_USE", StringComparison.OrdinalIgnoreCase);
+
+        if (!isPlaying || selected == null)
+        {
+            CloseMachineDetailSidebar(animate: true);
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(_dismissedMachineSidebarId) &&
+            string.Equals(_dismissedMachineSidebarId, selected.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        UpdateMachineDetailSidebar(selected);
+    }
+
+    private void UpdateMachineDetailSidebar(MachineRow row)
+    {
+        if (MachineDetailSidebarBorder == null || MachineDetailSidebarContentGrid == null)
+        {
+            return;
+        }
+
+        var previousRow = MachineDetailSidebarContentGrid.DataContext as MachineRow;
+        var isDifferentMachine = previousRow == null ||
+            !string.Equals(previousRow.Id, row.Id, StringComparison.OrdinalIgnoreCase);
+
+        if (!ReferenceEquals(previousRow, row))
+        {
+            MachineDetailSidebarContentGrid.DataContext = row;
+        }
+
+        var isGuestInUse = IsGuestInUseMachine(row);
+        var isPrepaidGuest = isGuestInUse && row.ActiveGuestPrepaidAmount > 0 && !row.IsAdminSession;
+        var isPostpaidGuest = isGuestInUse && row.ActiveGuestPrepaidAmount <= 0 && !row.IsAdminSession;
+        var hasActiveMember =
+            !string.IsNullOrWhiteSpace(row.ActiveMemberId) ||
+            !string.IsNullOrWhiteSpace(row.ActiveMemberUsername);
+        var canTopup = !row.IsAdminSession && (isPrepaidGuest || (!isGuestInUse && hasActiveMember && !row.IsVipSession));
+
+        if (MachineSidebarSessionTypeTextBlock != null)
+        {
+            MachineSidebarSessionTypeTextBlock.Text = row.IsAdminSession
+                ? "Admin"
+                : isPostpaidGuest
+                    ? "Khách trả sau"
+                    : isPrepaidGuest
+                        ? "Khách trả trước"
+                        : row.IsVipSession
+                            ? "Hội viên VIP"
+                            : "Hội viên";
+        }
+
+        if (MachineSidebarTopupButton != null)
+        {
+            MachineSidebarTopupButton.Visibility = canTopup ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        if (MachineSidebarBillingButton != null)
+        {
+            MachineSidebarBillingButton.Visibility = isPostpaidGuest ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        if (!_isMachineDetailSidebarOpen || MachineDetailSidebarOverlay.Visibility != Visibility.Visible)
+        {
+            OpenMachineDetailSidebar(animate: true);
+        }
+        else if (isDifferentMachine)
+        {
+            var fade = new DoubleAnimation(0.45, 1.0, TimeSpan.FromMilliseconds(160))
+            {
+                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+            };
+            MachineDetailSidebarContentGrid.BeginAnimation(UIElement.OpacityProperty, fade);
+        }
+    }
+
+    private void OpenMachineDetailSidebar(bool animate = true)
+    {
+        if (MachineDetailSidebarOverlay == null || MachineDetailSidebarBorder == null) return;
+
+        _isMachineDetailSidebarOpen = true;
+        int token = ++_machineSidebarAnimToken;
+        var targetBackdropColor = Color.FromArgb(0x52, 0x0F, 0x17, 0x2A);
+        var clearBackdropColor = Color.FromArgb(0x00, 0x0F, 0x17, 0x2A);
+
+        if (animate && MachineSidebarTranslate != null)
+        {
+            MachineSidebarTranslate.X = 140.0;
+            if (MachineSidebarBackdropBrush != null) MachineSidebarBackdropBrush.Color = clearBackdropColor;
+            MachineDetailSidebarOverlay.Visibility = Visibility.Visible;
+
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            var backdropAnim = new ColorAnimation(clearBackdropColor, targetBackdropColor, TimeSpan.FromMilliseconds(160))
+            {
+                EasingFunction = ease
+            };
+            var slideAnim = new DoubleAnimation(140.0, 0.0, TimeSpan.FromMilliseconds(180))
+            {
+                EasingFunction = ease
+            };
+
+            MachineSidebarBackdropBrush?.BeginAnimation(SolidColorBrush.ColorProperty, backdropAnim);
+            MachineSidebarTranslate.BeginAnimation(TranslateTransform.XProperty, slideAnim);
+        }
+        else
+        {
+            MachineDetailSidebarOverlay.Visibility = Visibility.Visible;
+            MachineSidebarBackdropBrush?.BeginAnimation(SolidColorBrush.ColorProperty, null);
+            MachineSidebarTranslate?.BeginAnimation(TranslateTransform.XProperty, null);
+            if (MachineSidebarBackdropBrush != null) MachineSidebarBackdropBrush.Color = targetBackdropColor;
+            if (MachineSidebarTranslate != null) MachineSidebarTranslate.X = 0;
+        }
+    }
+
+    private void CloseMachineDetailSidebar(bool animate = true)
+    {
+        if (MachineDetailSidebarOverlay == null || MachineDetailSidebarBorder == null || !_isMachineDetailSidebarOpen) return;
+
+        int token = ++_machineSidebarAnimToken;
+        var targetBackdropColor = Color.FromArgb(0x52, 0x0F, 0x17, 0x2A);
+        var clearBackdropColor = Color.FromArgb(0x00, 0x0F, 0x17, 0x2A);
+
+        if (animate && MachineSidebarTranslate != null)
+        {
+            var ease = new CubicEase { EasingMode = EasingMode.EaseIn };
+            var backdropAnim = new ColorAnimation(clearBackdropColor, TimeSpan.FromMilliseconds(140))
+            {
+                EasingFunction = ease
+            };
+            var slideAnim = new DoubleAnimation(0.0, 140.0, TimeSpan.FromMilliseconds(150))
+            {
+                EasingFunction = ease
+            };
+
+            slideAnim.Completed += (_, _) =>
+            {
+                if (token != _machineSidebarAnimToken) return;
+                MachineDetailSidebarOverlay.Visibility = Visibility.Collapsed;
+                MachineSidebarTranslate.BeginAnimation(TranslateTransform.XProperty, null);
+                MachineSidebarBackdropBrush?.BeginAnimation(SolidColorBrush.ColorProperty, null);
+                MachineSidebarTranslate.X = 0;
+                if (MachineSidebarBackdropBrush != null) MachineSidebarBackdropBrush.Color = clearBackdropColor;
+                _isMachineDetailSidebarOpen = false;
+                MachineDetailSidebarContentGrid.DataContext = null;
+            };
+
+            MachineSidebarBackdropBrush?.BeginAnimation(SolidColorBrush.ColorProperty, backdropAnim);
+            MachineSidebarTranslate.BeginAnimation(TranslateTransform.XProperty, slideAnim);
+        }
+        else
+        {
+            MachineSidebarBackdropBrush?.BeginAnimation(SolidColorBrush.ColorProperty, null);
+            MachineSidebarTranslate?.BeginAnimation(TranslateTransform.XProperty, null);
+            MachineDetailSidebarOverlay.Visibility = Visibility.Collapsed;
+            if (MachineSidebarTranslate != null) MachineSidebarTranslate.X = 0;
+            if (MachineSidebarBackdropBrush != null) MachineSidebarBackdropBrush.Color = clearBackdropColor;
+            _isMachineDetailSidebarOpen = false;
+            MachineDetailSidebarContentGrid.DataContext = null;
+        }
+    }
+
+    private void CloseMachineSidebarButton_Click(object sender, RoutedEventArgs e)
+    {
+        _dismissedMachineSidebarId = (MachineDetailSidebarContentGrid?.DataContext as MachineRow)?.Id ?? _selectedMachineId;
+        CloseMachineDetailSidebar(animate: true);
+    }
+
+    private void MachineDetailSidebarOverlay_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        CloseMachineSidebarButton_Click(sender, e);
+    }
+
+    private void MachineDetailSidebarBorder_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+    }
+
+    private async void MachineSidebarCloseAppsButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (MachineDetailSidebarContentGrid?.DataContext is MachineRow row)
+        {
+            await ManageRunningAppsForMachineAsync(row);
+        }
+    }
+
+    private async void MachineSidebarBillingButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (MachineDetailSidebarContentGrid?.DataContext is MachineRow row && IsGuestBillingEligibleMachine(row))
+        {
+            await ShowMachineBillingDetailsAsync(row);
+        }
+    }
+
+    private async void MachineSidebarTopupButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (MachineDetailSidebarContentGrid?.DataContext is not MachineRow row)
+        {
+            return;
+        }
+
+        if (IsGuestInUseMachine(row) && row.ActiveGuestPrepaidAmount > 0 && !row.IsAdminSession)
+        {
+            await SwitchGuestToPrepaidAsync(row);
+            return;
+        }
+
+        await TopupActiveMemberFromMachineAsync(row);
+    }
+
+    private void MachineSidebarChatButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (MachineDetailSidebarContentGrid?.DataContext is MachineRow row)
+        {
+            OpenOrActivateAdminChatWindow(row.Id, row.Name, isUserAction: true);
+        }
+    }
+
+    private async void MachineSidebarCloseAllAppsButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (MachineDetailSidebarContentGrid?.DataContext is MachineRow row)
+        {
+            await CloseAllRunningAppsForMachineAsync(row);
+        }
+    }
+
     private void MachineIconCard_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (sender is FrameworkElement fe && fe.DataContext is MachineRow row)
         {
-            // Select the machine in the DataGrid so downstream logic works
-            _selectedMachineId = row.Id;
-            _selectedMachineIds.Clear();
-            _selectedMachineIds.Add(row.Id);
-            MachinesDataGrid.SelectedItem = row;
-            SelectionTextBlock.Text = $"{I18n.SelectedPcPrefix}: {row.Name} ({row.StatusText})";
+            SelectMachineCardRow(row);
 
             if (e.ClickCount == 2)
             {
@@ -4954,13 +5338,7 @@ public partial class MainWindow
     {
         if (sender is FrameworkElement fe && fe.DataContext is MachineRow row)
         {
-            _selectedMachineId = row.Id;
-            _selectedMachineIds.Clear();
-            _selectedMachineIds.Add(row.Id);
-            SelectionTextBlock.Text = $"{I18n.SelectedPcPrefix}: {row.Name} ({row.StatusText})";
-
-            // Select the row in the DataGrid so context-menu actions find the selected item
-            MachinesDataGrid.SelectedItem = row;
+            SelectMachineCardRow(row);
 
             var contextMenu = MachinesDataGrid.ContextMenu;
             if (contextMenu != null)
@@ -4970,6 +5348,507 @@ public partial class MainWindow
                 contextMenu.IsOpen = true;
             }
         }
+    }
+
+    private void SelectMachineCardRow(MachineRow row)
+    {
+        _dismissedMachineSidebarId = null;
+        _selectedMachineId = row.Id;
+        _selectedMachineIds.Clear();
+        _selectedMachineIds.Add(row.Id);
+        SelectionTextBlock.Text = $"{I18n.SelectedPcPrefix}: {row.Name} ({row.StatusText})";
+        if (!ReferenceEquals(MachinesDataGrid.SelectedItem, row) || MachinesDataGrid.SelectedItems.Count != 1)
+        {
+            MachinesDataGrid.SelectedItem = row;
+        }
+        else
+        {
+            SyncMachineRowSelectionStates();
+        }
+    }
+
+    private void MachineScreenCard_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement fe && fe.DataContext is MachineRow row)
+        {
+            SelectMachineCardRow(row);
+            if (e.ClickCount == 2)
+            {
+                MachinesDataGrid_MouseDoubleClick(MachinesDataGrid, null!);
+            }
+        }
+    }
+
+    private async void MachineScreenThumbnail_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement fe && fe.DataContext is MachineRow row)
+        {
+            SelectMachineCardRow(row);
+            if (e.ClickCount == 2 && !string.Equals(row.StatusCode, "OFFLINE", StringComparison.OrdinalIgnoreCase))
+            {
+                e.Handled = true;
+                await OpenLiveControlPanelForMachineAsync(row);
+            }
+        }
+    }
+
+    private async void MachineScreenOpenLiveButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement fe && fe.DataContext is MachineRow row)
+        {
+            e.Handled = true;
+            SelectMachineCardRow(row);
+            if (!string.Equals(row.StatusCode, "OFFLINE", StringComparison.OrdinalIgnoreCase))
+            {
+                await OpenLiveControlPanelForMachineAsync(row);
+            }
+        }
+    }
+
+    private void ScreenViewFilterChanged(object sender, RoutedEventArgs e)
+    {
+        UpdateScreenMachineRowsView();
+        UpdateScreenMonitorTimerState(triggerImmediate: _machineViewMode == "Screen");
+    }
+
+    private void ScreenViewAutoRefreshChanged(object sender, RoutedEventArgs e)
+    {
+        UpdateScreenMonitorTimerState(triggerImmediate: ScreenViewAutoRefreshCheckBox?.IsChecked == true);
+    }
+
+    private async void RefreshScreenWallButton_Click(object sender, RoutedEventArgs e)
+    {
+        await RefreshScreenMonitorCycleAsync(forceAllScreens: true);
+    }
+
+    private bool IsMachinesTabActive()
+    {
+        return IsLoaded && MainTabControl?.SelectedItem == WorkstationsTab;
+    }
+
+    private void UpdateScreenMonitorTimerState(bool triggerImmediate = false)
+    {
+        var shouldRun = IsLoaded &&
+                        WindowState != WindowState.Minimized &&
+                        string.Equals(_machineViewMode, "Screen", StringComparison.Ordinal) &&
+                        IsMachinesTabActive();
+
+        var autoEnabled = ScreenViewAutoRefreshCheckBox?.IsChecked != false;
+        if (shouldRun && autoEnabled)
+        {
+            if (!_screenMonitorTimer.IsEnabled)
+            {
+                _screenMonitorTimer.Start();
+            }
+        }
+        else if (_screenMonitorTimer.IsEnabled)
+        {
+            _screenMonitorTimer.Stop();
+        }
+
+        if (shouldRun && triggerImmediate)
+        {
+            _ = RefreshScreenMonitorCycleAsync(forceAllScreens: false);
+        }
+    }
+
+    private async void ScreenMonitorTimer_Tick(object? sender, EventArgs e)
+    {
+        if (!IsLoaded ||
+            WindowState == WindowState.Minimized ||
+            !string.Equals(_machineViewMode, "Screen", StringComparison.Ordinal) ||
+            !IsMachinesTabActive() ||
+            ScreenViewAutoRefreshCheckBox?.IsChecked == false)
+        {
+            _screenMonitorTimer.Stop();
+            return;
+        }
+
+        await RefreshScreenMonitorCycleAsync(forceAllScreens: false);
+    }
+
+    private void UpdateScreenMachineRowsView()
+    {
+        if (MachinesScreenView is null || MachinesScreenItemsControl is null)
+        {
+            return;
+        }
+
+        var onlyInUse = ScreenViewOnlyInUseCheckBox?.IsChecked == true;
+        var filtered = onlyInUse
+            ? _machineRows.Where(r => string.Equals(r.StatusCode, "IN_USE", StringComparison.OrdinalIgnoreCase)).ToList()
+            : _machineRows.ToList();
+
+        var targetIds = new HashSet<string>(filtered.Select(r => r.Id), StringComparer.OrdinalIgnoreCase);
+        for (int i = _screenMachineRows.Count - 1; i >= 0; i--)
+        {
+            if (!targetIds.Contains(_screenMachineRows[i].Id))
+            {
+                _screenMachineRows.RemoveAt(i);
+            }
+        }
+
+        for (int i = 0; i < filtered.Count; i++)
+        {
+            var desired = filtered[i];
+            if (i < _screenMachineRows.Count && ReferenceEquals(_screenMachineRows[i], desired))
+            {
+                continue;
+            }
+
+            var existingIndex = _screenMachineRows.IndexOf(desired);
+            if (existingIndex >= 0)
+            {
+                _screenMachineRows.Move(existingIndex, i);
+            }
+            else
+            {
+                _screenMachineRows.Insert(i, desired);
+            }
+        }
+
+        if (ScreenMonitorSummaryTextBlock is not null)
+        {
+            var inUseCount = _screenMachineRows.Count(r => string.Equals(r.StatusCode, "IN_USE", StringComparison.OrdinalIgnoreCase));
+            var onlineCount = _screenMachineRows.Count(r => !string.Equals(r.StatusCode, "OFFLINE", StringComparison.OrdinalIgnoreCase));
+            ScreenMonitorSummaryTextBlock.Text = $"Hiển thị {_screenMachineRows.Count} máy ({inUseCount} đang chơi, {onlineCount} bật)";
+        }
+    }
+
+    private async Task RefreshScreenMonitorCycleAsync(bool forceAllScreens)
+    {
+        if (!string.Equals(_machineViewMode, "Screen", StringComparison.Ordinal) || !IsMachinesTabActive())
+        {
+            return;
+        }
+
+        if (!await _screenMonitorRefreshLock.WaitAsync(0))
+        {
+            return;
+        }
+
+        try
+        {
+            if (RefreshScreenWallButton is not null)
+            {
+                RefreshScreenWallButton.IsEnabled = false;
+            }
+
+            if (forceAllScreens || (DateTime.UtcNow - _lastAppUsageFetchUtc) >= TimeSpan.FromSeconds(10))
+            {
+                await RefreshCurrentAppUsageAsync();
+            }
+
+            var nowUtc = DateTime.UtcNow;
+            var targets = _screenMachineRows
+                .Where(r =>
+                    !r.IsVirtual &&
+                    !string.IsNullOrWhiteSpace(r.AgentId) &&
+                    !string.Equals(r.StatusCode, "OFFLINE", StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(r => string.Equals(r.StatusCode, "IN_USE", StringComparison.OrdinalIgnoreCase))
+                .Where(r =>
+                {
+                    if (forceAllScreens || r.ScreenThumbnail is null)
+                    {
+                        return true;
+                    }
+
+                    var interval = string.Equals(r.StatusCode, "IN_USE", StringComparison.OrdinalIgnoreCase)
+                        ? TimeSpan.FromSeconds(4)
+                        : TimeSpan.FromSeconds(15);
+                    return (nowUtc - r.LastScreenCapturedUtc) >= interval;
+                })
+                .ToList();
+
+            if (targets.Count == 0)
+            {
+                return;
+            }
+
+            using var throttle = new SemaphoreSlim(4, 4);
+            var tasks = targets.Select(async machine =>
+            {
+                await throttle.WaitAsync();
+                try
+                {
+                    if (!string.Equals(_machineViewMode, "Screen", StringComparison.Ordinal) || !IsMachinesTabActive())
+                    {
+                        return (machine, frame: (PcLiveFrameItem?)null, image: (BitmapImage?)null);
+                    }
+
+                    var frame = await CaptureLiveFrameForMachineAsync(
+                        machine,
+                        timeoutMilliseconds: 1200,
+                        pollIntervalMilliseconds: 90,
+                        interactiveErrors: false,
+                        maxWidth: 420,
+                        jpegQuality: 38,
+                        requestedBy: "admin.screen_wall");
+
+                    var decoded = frame is not null && !string.IsNullOrWhiteSpace(frame.ImageBase64)
+                        ? await Task.Run(() => DecodeBase64Image(frame.ImageBase64))
+                        : null;
+
+                    return (machine, frame, image: decoded);
+                }
+                catch
+                {
+                    return (machine, frame: (PcLiveFrameItem?)null, image: (BitmapImage?)null);
+                }
+                finally
+                {
+                    throttle.Release();
+                }
+            }).ToList();
+
+            var results = await Task.WhenAll(tasks);
+            foreach (var (machine, frame, image) in results)
+            {
+                if (image is not null)
+                {
+                    machine.ScreenThumbnail = image;
+                    machine.LastScreenCapturedUtc = DateTime.UtcNow;
+                    machine.ScreenUpdatedAtText = DateTime.Now.ToString("HH:mm:ss");
+                }
+
+                if (frame is not null && !string.IsNullOrWhiteSpace(frame.ActiveAppName))
+                {
+                    ApplyLiveForegroundAppToMachineRow(machine, frame.ActiveAppName, frame.ActiveWindowTitle);
+                }
+            }
+        }
+        catch
+        {
+            // Keep screen wall responsive on transient network failures.
+        }
+        finally
+        {
+            if (RefreshScreenWallButton is not null)
+            {
+                RefreshScreenWallButton.IsEnabled = true;
+            }
+            _screenMonitorRefreshLock.Release();
+        }
+    }
+
+    private async Task RefreshCurrentAppUsageAsync()
+    {
+        try
+        {
+            var items = await _httpClient.GetFromJsonAsync<List<CurrentPcAppUsageItem>>(
+                BuildApiUrl("/pcs/app-usage/current"),
+                JsonOptions());
+            if (items is null)
+            {
+                return;
+            }
+
+            _lastAppUsageFetchUtc = DateTime.UtcNow;
+            var grouped = new Dictionary<string, List<CurrentPcAppUsageItem>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in items)
+            {
+                if (string.IsNullOrWhiteSpace(item.PcId) || string.IsNullOrWhiteSpace(item.AppName))
+                {
+                    continue;
+                }
+
+                if (!grouped.TryGetValue(item.PcId, out var list))
+                {
+                    list = new List<CurrentPcAppUsageItem>();
+                    grouped[item.PcId] = list;
+                }
+                list.Add(item);
+            }
+
+            _currentAppsByPcId.Clear();
+            foreach (var pair in grouped)
+            {
+                _currentAppsByPcId[pair.Key] = pair.Value;
+            }
+
+            foreach (var row in _allMachineRows)
+            {
+                ApplyAppUsageToMachineRow(row);
+            }
+        }
+        catch
+        {
+            // Ignore transient app-usage fetch failures.
+        }
+    }
+
+    private void HandleRealtimeAppUsageUpdated(string pcId, List<CurrentPcAppUsageItem> apps)
+    {
+        _currentAppsByPcId[pcId] = apps;
+        var row = _allMachineRows.FirstOrDefault(r => string.Equals(r.Id, pcId, StringComparison.OrdinalIgnoreCase));
+        if (row is not null)
+        {
+            ApplyAppUsageToMachineRow(row);
+        }
+    }
+
+    private void ApplyAppUsageToMachineRow(MachineRow row)
+    {
+        var status = row.StatusCode?.Trim().ToUpperInvariant() ?? string.Empty;
+        if (status == "OFFLINE")
+        {
+            row.CurrentGameDisplay = "⏻ Máy đang tắt";
+            row.CurrentWindowTitleDisplay = string.Empty;
+            row.RunningAppsSummary = string.Empty;
+            return;
+        }
+
+        if (!_currentAppsByPcId.TryGetValue(row.Id, out var apps) || apps.Count == 0)
+        {
+            if (status is "ONLINE" or "LOCKED")
+            {
+                row.CurrentGameDisplay = "🔒 Màn hình khóa (Sẵn sàng)";
+                row.CurrentWindowTitleDisplay = string.Empty;
+            }
+            else if (string.IsNullOrWhiteSpace(row.CurrentGameDisplay))
+            {
+                row.CurrentGameDisplay = "🖥️ Chưa mở ứng dụng / màn hình chờ";
+                row.CurrentWindowTitleDisplay = string.Empty;
+            }
+            row.RunningAppsSummary = string.Empty;
+            return;
+        }
+
+        var foreground = apps.FirstOrDefault(a => a.IsForeground);
+        var bestGame = apps
+            .OrderByDescending(a => GetAppPriorityScore(a.AppName, a.WindowTitle))
+            .FirstOrDefault();
+
+        var primary = foreground ?? bestGame ?? apps[0];
+        var (friendlyLabel, _) = FormatFriendlyAppLabel(primary.AppName, primary.WindowTitle);
+
+        // If foreground is a browser/chat while customer also has a game running in background, show both clearly
+        if (foreground is not null && bestGame is not null &&
+            !string.Equals(foreground.AppName, bestGame.AppName, StringComparison.OrdinalIgnoreCase) &&
+            GetAppPriorityScore(foreground.AppName, foreground.WindowTitle) < 3 &&
+            GetAppPriorityScore(bestGame.AppName, bestGame.WindowTitle) >= 3)
+        {
+            var (gameLabel, _) = FormatFriendlyAppLabel(bestGame.AppName, bestGame.WindowTitle);
+            row.CurrentGameDisplay = $"{friendlyLabel}  •  Nền: {gameLabel}";
+        }
+        else
+        {
+            row.CurrentGameDisplay = friendlyLabel;
+        }
+
+        var title = primary.WindowTitle?.Trim() ?? string.Empty;
+        row.CurrentWindowTitleDisplay = string.Equals(title, primary.AppName, StringComparison.OrdinalIgnoreCase)
+            ? string.Empty
+            : title;
+
+        var summaryItems = apps
+            .Take(6)
+            .Select(a => FormatFriendlyAppLabel(a.AppName, a.WindowTitle).Label);
+        row.RunningAppsSummary = $"Đang mở: {string.Join(", ", summaryItems)}";
+    }
+
+    private void ApplyLiveForegroundAppToMachineRow(MachineRow row, string activeAppName, string? activeWindowTitle)
+    {
+        if (string.Equals(row.StatusCode, "OFFLINE", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var (friendlyLabel, _) = FormatFriendlyAppLabel(activeAppName, activeWindowTitle);
+        if (_currentAppsByPcId.TryGetValue(row.Id, out var apps) && apps.Count > 0)
+        {
+            var bestGame = apps
+                .OrderByDescending(a => GetAppPriorityScore(a.AppName, a.WindowTitle))
+                .FirstOrDefault();
+            if (bestGame is not null &&
+                !string.Equals(activeAppName, bestGame.AppName, StringComparison.OrdinalIgnoreCase) &&
+                GetAppPriorityScore(activeAppName, activeWindowTitle) < 3 &&
+                GetAppPriorityScore(bestGame.AppName, bestGame.WindowTitle) >= 3)
+            {
+                var (gameLabel, _) = FormatFriendlyAppLabel(bestGame.AppName, bestGame.WindowTitle);
+                friendlyLabel = $"{friendlyLabel}  •  Nền: {gameLabel}";
+            }
+        }
+
+        row.CurrentGameDisplay = friendlyLabel;
+        var title = activeWindowTitle?.Trim() ?? string.Empty;
+        row.CurrentWindowTitleDisplay = string.Equals(title, activeAppName, StringComparison.OrdinalIgnoreCase)
+            ? string.Empty
+            : title;
+    }
+
+    private static int GetAppPriorityScore(string? appName, string? windowTitle)
+    {
+        var name = (appName ?? string.Empty).Trim().ToLowerInvariant();
+        if (string.IsNullOrEmpty(name))
+        {
+            return 0;
+        }
+
+        if (name.Contains("riotclient") || name.Contains("steamwebhelper") || name == "steam" ||
+            name.Contains("epicgameslauncher") || name.Contains("garena") || name.Contains("battle.net") ||
+            name.Contains("eadesktop") || name.Contains("ubisoftconnect") || name == "wegame")
+        {
+            return 0;
+        }
+
+        if (name.Contains("unikey") || name.Contains("evkey") || name == "discord" ||
+            name == "zalo" || name == "telegram" || name == "spotify" || name.StartsWith("obs"))
+        {
+            return 1;
+        }
+
+        if (name is "chrome" or "msedge" or "firefox" or "browser" or "opera" or "brave")
+        {
+            return 2;
+        }
+
+        return 3;
+    }
+
+    private static (string Label, int Priority) FormatFriendlyAppLabel(string appName, string? windowTitle)
+    {
+        var rawName = appName.Trim();
+        var lower = rawName.ToLowerInvariant();
+        var titleLower = (windowTitle ?? string.Empty).Trim().ToLowerInvariant();
+
+        if (lower.Contains("valorant")) return ("🎮 VALORANT", 3);
+        if (lower == "league of legends") return ("🎮 Liên Minh Huyền Thoại", 3);
+        if (lower.Contains("leagueclient")) return ("🎮 Liên Minh Huyền Thoại (Sảnh chờ)", 3);
+        if (lower == "cs2" || lower == "csgo") return ("🎮 Counter-Strike 2", 3);
+        if (lower.Contains("fconline") || lower == "fczf" || lower.Contains("fifa")) return ("🎮 FC Online", 3);
+        if (lower == "tslgame" || lower.Contains("pubg")) return ("🎮 PUBG: Battlegrounds", 3);
+        if (lower.Contains("narakabladepoint")) return ("🎮 Naraka: Bladepoint", 3);
+        if (lower == "gta5" || lower.Contains("fivem")) return ("🎮 GTA V / FiveM", 3);
+        if (lower.Contains("genshinimpact")) return ("🎮 Genshin Impact", 3);
+        if (lower.Contains("starrail")) return ("🎮 Honkai: Star Rail", 3);
+        if (lower.Contains("wuthering")) return ("🎮 Wuthering Waves", 3);
+        if (lower == "dota2") return ("🎮 Dota 2", 3);
+        if (lower.Contains("roblox")) return ("🎮 Roblox", 3);
+        if (lower == "javaw" && titleLower.Contains("minecraft")) return ("🎮 Minecraft", 3);
+        if (lower.Contains("crossfire")) return ("🎮 Đột Kích (CF)", 3);
+        if (lower.Contains("audition")) return ("🎮 Audition", 3);
+        if (lower == "r5apex" || lower.Contains("apex")) return ("🎮 Apex Legends", 3);
+        if (lower.Contains("overwatch")) return ("🎮 Overwatch 2", 3);
+
+        if (lower == "chrome") return ("🌐 Google Chrome", 2);
+        if (lower == "msedge") return ("🌐 Microsoft Edge", 2);
+        if (lower == "firefox") return ("🌐 Firefox", 2);
+        if (lower == "browser") return ("🌐 Cốc Cốc / Trình duyệt", 2);
+        if (lower == "brave" || lower == "opera") return ($"🌐 {rawName}", 2);
+
+        if (lower == "discord") return ("💬 Discord", 1);
+        if (lower == "zalo") return ("💬 Zalo", 1);
+        if (lower == "telegram") return ("💬 Telegram", 1);
+        if (lower == "spotify") return ("🎵 Spotify", 1);
+        if (lower.Contains("riotclient")) return ("🚀 Riot Client", 0);
+        if (lower == "steam" || lower.Contains("steamwebhelper")) return ("🚀 Steam", 0);
+        if (lower.Contains("epicgameslauncher")) return ("🚀 Epic Games", 0);
+        if (lower.Contains("garena")) return ("🚀 Garena", 0);
+
+        var priority = GetAppPriorityScore(rawName, windowTitle);
+        var prefix = priority >= 3 ? "🎮" : "🖥️";
+        return ($"{prefix} {rawName}", priority);
     }
 
     private async void UnpaidGuestListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -4988,10 +5867,7 @@ public partial class MainWindow
             }
 
             // Select in datagrid to be consistent
-            _selectedMachineId = selectedMachine.Id;
-            _selectedMachineIds.Clear();
-            _selectedMachineIds.Add(selectedMachine.Id);
-            MachinesDataGrid.SelectedItem = selectedMachine;
+            SelectMachineCardRow(selectedMachine);
 
             // Open the billing popup
             await ShowMachineBillingDetailsAsync(selectedMachine);
@@ -4999,6 +5875,7 @@ public partial class MainWindow
     }
     private static void UpdateMachineRow(MachineRow target, MachineRow source)
     {
+        var previousStatus = target.StatusCode;
         target.AgentId = source.AgentId;
         target.Name = source.Name;
         target.GroupId = source.GroupId;
@@ -5044,6 +5921,27 @@ public partial class MainWindow
         target.IsVipSession = source.IsVipSession;
         target.IsUsingPromoPlayTime = source.IsUsingPromoPlayTime;
         target.IsVirtual = source.IsVirtual;
+
+        var normalizedStatus = source.StatusCode?.Trim().ToUpperInvariant() ?? string.Empty;
+        if (normalizedStatus == "OFFLINE")
+        {
+            target.ScreenThumbnail = null;
+            target.ScreenUpdatedAtText = string.Empty;
+            target.LastScreenCapturedUtc = DateTime.MinValue;
+            target.CurrentGameDisplay = "⏻ Máy đang tắt";
+            target.CurrentWindowTitleDisplay = string.Empty;
+            target.RunningAppsSummary = string.Empty;
+        }
+        else if (!string.Equals(previousStatus, source.StatusCode, StringComparison.OrdinalIgnoreCase) &&
+                 normalizedStatus is "ONLINE" or "LOCKED")
+        {
+            target.ScreenThumbnail = null;
+            target.ScreenUpdatedAtText = string.Empty;
+            target.LastScreenCapturedUtc = DateTime.MinValue;
+            target.CurrentGameDisplay = "🔒 Màn hình khóa (Sẵn sàng)";
+            target.CurrentWindowTitleDisplay = string.Empty;
+            target.RunningAppsSummary = string.Empty;
+        }
     }
 
     private static void UpdateMachineRowsInPlace(IList<MachineRow> targetList, IList<MachineRow> sourceList)

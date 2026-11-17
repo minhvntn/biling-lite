@@ -947,7 +947,12 @@ public sealed class AgentSocketService : IAsyncDisposable
         if (_socket is null || !_socket.Connected) return;
         try
         {
-            var payload = apps.Select(a => new { name = a.Name, title = a.Title }).ToList();
+            var payload = apps.Select(a => new
+            {
+                name = a.Name,
+                title = a.Title,
+                isForeground = a.IsForeground,
+            }).ToList();
             await _socket.EmitAsync("agent.app_usage", new
             {
                 agentId = _settings.AgentId,
@@ -1080,6 +1085,12 @@ public sealed class AdminLiveFrameRequestPayload
 
     [JsonPropertyName("requestedBy")]
     public string? RequestedBy { get; set; }
+
+    [JsonPropertyName("maxWidth")]
+    public int? MaxWidth { get; set; }
+
+    [JsonPropertyName("jpegQuality")]
+    public int? JpegQuality { get; set; }
 }
 
 public sealed class AdminRemoteInputPayload

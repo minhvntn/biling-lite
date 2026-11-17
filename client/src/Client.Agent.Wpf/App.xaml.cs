@@ -4926,6 +4926,7 @@ LIMIT $limit;";
             _ = RefreshAndApplyWebFilterAsync(force: true);
             _ = RefreshServiceCostUiAsync(force: true);
             _ = SyncWebsiteLogsAsync(force: true);
+            AppUsageTimer_Tick(null, EventArgs.Empty);
         }
     }
 
@@ -5692,14 +5693,18 @@ LIMIT $limit;";
                 return;
             }
 
+            var maxWidth = payload.MaxWidth is > 160 and <= 1920 ? payload.MaxWidth.Value : 1024;
+            var jpegQuality = payload.JpegQuality is >= 15 and <= 95 ? (long)payload.JpegQuality.Value : 45L;
             var captured = CapturePrimaryScreenJpeg(
-                maxWidth: 1024,
-                jpegQuality: 45,
+                maxWidth: maxWidth,
+                jpegQuality: jpegQuality,
                 highQualityResize: false);
             if (captured is null)
             {
                 return;
             }
+
+            var foregroundApp = Client.Agent.Wpf.Services.AppUsageTracker.GetForegroundApp();
 
             using var response = await _httpClient.PostAsJsonAsync(
                 BuildApiUrl($"/pcs/{payload.PcId}/live-frame-upload"),
@@ -5712,6 +5717,8 @@ LIMIT $limit;";
                     width = captured.Width,
                     height = captured.Height,
                     capturedAt = DateTime.UtcNow.ToString("o"),
+                    activeAppName = foregroundApp?.Name,
+                    activeWindowTitle = foregroundApp?.Title,
                 });
 
             if (!response.IsSuccessStatusCode && _logger is not null)

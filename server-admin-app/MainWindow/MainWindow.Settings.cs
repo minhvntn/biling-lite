@@ -290,11 +290,22 @@ public partial class MainWindow : Window
     private void ApplyUiFontSize(double value)
     {
         var clamped = ClampFontSize(value);
-        FontSize = clamped;
         _settings.UiFontSize = clamped;
         if (FontSizeValueTextBlock is not null)
         {
             FontSizeValueTextBlock.Text = clamped.ToString("0");
+        }
+
+        if (AppUiScaleTransform is not null)
+        {
+            var scale = clamped / 13.0;
+            AppUiScaleTransform.ScaleX = scale;
+            AppUiScaleTransform.ScaleY = scale;
+            FontSize = 13;
+        }
+        else
+        {
+            FontSize = clamped;
         }
     }
 
@@ -2918,6 +2929,7 @@ public partial class MainWindow : Window
         }
 
         ApplyUiFontSize(e.NewValue);
+        SaveSettings();
     }
 
     private void AppFontFamilyComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -2989,15 +3001,65 @@ public partial class MainWindow : Window
         {
             WakeLanProfilesStatusTextBlock.Text = wakeError;
             WakeLanProfilesStatusTextBlock.Foreground = Brushes.Firebrick;
+            if (SystemSettingsSaveStatusTextBlock is not null)
+            {
+                SystemSettingsSaveStatusTextBlock.Text = $"⚠ {wakeError}";
+                SystemSettingsSaveStatusTextBlock.Foreground = Brushes.Firebrick;
+                SystemSettingsSaveStatusTextBlock.Visibility = Visibility.Visible;
+            }
+            MessageBox.Show(wakeError, "Cài đặt hệ thống", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
-        SaveSettings();
-        await SaveClientRuntimeSettingsAsync();
-        await SaveLoyaltySettingsAsync();
-        await SaveGuestLoginSettingsAsync();
-        await SaveBackupSettingsAsync(appendSuccessLog: false);
-        AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Đã lưu: cỡ chữ app = {_settings.UiFontSize:0}, icon tab menu = {_settings.MainMenuTabIconSize:0}, bảng máy = {_settings.MachineTableFontSize:0}, cỡ icon = {_settings.MachineTableIconSize:0}, khoảng cách item = {_settings.MachineTableItemSpacing:0}, padding menu = {_settings.MachineContextMenuItemPadding:0}, chữ menu = {_settings.MachineContextMenuFontSize:0}, tự tắt = {_readyAutoShutdownMinutes} phút");
+        if (SaveSystemSettingsButton is not null)
+        {
+            SaveSystemSettingsButton.IsEnabled = false;
+        }
+        if (SystemSettingsSaveStatusTextBlock is not null)
+        {
+            SystemSettingsSaveStatusTextBlock.Text = "Đang lưu cài đặt...";
+            SystemSettingsSaveStatusTextBlock.Foreground = Brushes.DimGray;
+            SystemSettingsSaveStatusTextBlock.Visibility = Visibility.Visible;
+        }
+
+        try
+        {
+            SaveSettings();
+            await SaveClientRuntimeSettingsAsync();
+            await SaveLoyaltySettingsAsync();
+            await SaveGuestLoginSettingsAsync();
+            await SaveBackupSettingsAsync(appendSuccessLog: false);
+            AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Đã lưu: cỡ chữ app = {_settings.UiFontSize:0}, icon tab menu = {_settings.MainMenuTabIconSize:0}, bảng máy = {_settings.MachineTableFontSize:0}, cỡ icon = {_settings.MachineTableIconSize:0}, khoảng cách item = {_settings.MachineTableItemSpacing:0}, padding menu = {_settings.MachineContextMenuItemPadding:0}, chữ menu = {_settings.MachineContextMenuFontSize:0}, tự tắt = {_readyAutoShutdownMinutes} phút");
+
+            if (SystemSettingsSaveStatusTextBlock is not null)
+            {
+                SystemSettingsSaveStatusTextBlock.Text = $"✔ Đã lưu cài đặt lúc {DateTime.Now:HH:mm:ss}";
+                SystemSettingsSaveStatusTextBlock.Foreground = Brushes.DarkGreen;
+                SystemSettingsSaveStatusTextBlock.Visibility = Visibility.Visible;
+            }
+        }
+        catch (Exception ex)
+        {
+            if (SystemSettingsSaveStatusTextBlock is not null)
+            {
+                SystemSettingsSaveStatusTextBlock.Text = $"❌ Lưu thất bại: {ex.Message}";
+                SystemSettingsSaveStatusTextBlock.Foreground = Brushes.Firebrick;
+                SystemSettingsSaveStatusTextBlock.Visibility = Visibility.Visible;
+            }
+
+            MessageBox.Show(
+                $"Lỗi khi lưu cài đặt hệ thống: {ex.Message}",
+                "Cài đặt hệ thống",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+        }
+        finally
+        {
+            if (SaveSystemSettingsButton is not null)
+            {
+                SaveSystemSettingsButton.IsEnabled = true;
+            }
+        }
     }
 
     private void ResetFontSizeButton_Click(object sender, RoutedEventArgs e)

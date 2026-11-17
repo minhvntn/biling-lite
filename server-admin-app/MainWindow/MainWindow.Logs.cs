@@ -90,185 +90,250 @@ public partial class MainWindow : Window
 
     private static (string EventName, string Details) TranslateSystemEvent(SystemEventItem item)
     {
-        var eventType = item.EventType ?? string.Empty;
-        var eventName = eventType;
-        var details = "-";
+        var eventType = (item.EventType ?? string.Empty).Trim();
+        var key = eventType.ToLowerInvariant();
 
         if (item.Payload is not JsonElement json || json.ValueKind != JsonValueKind.Object)
         {
+            var fallbackTitle = TranslateKnownEventTitle(key, eventType);
+            var fallbackDetails = "-";
             if (item.Payload is not null)
             {
                 var rawJson = JsonSerializer.Serialize(item.Payload);
-                details = rawJson.Length > 220 ? rawJson[..220] + "..." : rawJson;
+                fallbackDetails = rawJson.Length > 180 ? rawJson[..180] + "..." : rawJson;
             }
-            return (eventName, details);
+            return (fallbackTitle, fallbackDetails);
         }
 
         try
         {
-            switch (eventType.ToLowerInvariant())
+            return key switch
             {
-                case "member.withdraw.requested":
-                    eventName = "Yêu cầu rút tiền";
-                    details = $"Tài khoản: {ReadJsonString(json, "username")} - Số tiền: {ReadJsonDecimal(json, "amount"):N0} VND";
-                    break;
-                case "member.topup.requested":
-                    eventName = "Yêu cầu nạp tiền";
-                    details = $"Tài khoản: {ReadJsonString(json, "username")} - Số tiền: {ReadJsonDecimal(json, "amount"):N0} VND";
-                    break;
-                case "member.topup":
-                    eventName = "Nạp tiền hội viên";
-                    details = $"Tài khoản: {ReadJsonString(json, "username")} - Số tiền: {ReadJsonDecimal(json, "amount"):N0} VND";
-                    break;
-                case "member.balance.adjusted":
-                    eventName = "Điều chỉnh số dư";
-                    details = $"Tài khoản: {ReadJsonString(json, "username")} - Số tiền: {ReadJsonDecimal(json, "amountDelta"):N0} VND";
-                    break;
-                case "member.pc.presence":
-                    var memberIsActive = ReadJsonBool(json, "isActive");
-                    eventName = memberIsActive ? "Hội viên đăng nhập" : "Hội viên đăng xuất";
-                    details = $"Tài khoản: {ReadJsonString(json, "username")}";
-                    break;
-                case "guest.pc.presence":
-                    var guestIsActive = ReadJsonBool(json, "isActive");
-                    eventName = guestIsActive ? "Khách đăng nhập" : "Khách đăng xuất";
-                    details = $"Tên hiển thị: {ReadJsonString(json, "displayName")}";
-                    break;
-                case "admin.pc.presence":
-                    var adminIsActive = ReadJsonBool(json, "isActive");
-                    eventName = adminIsActive ? "Admin đăng nhập" : "Admin đăng xuất";
-                    details = $"Quản trị viên";
-                    break;
-                case "pc.status.changed":
-                    eventName = "Trạng thái máy";
-                    var prevStatus = ReadJsonString(json, "previousStatus");
-                    var newStatus = ReadJsonString(json, "status");
-                    details = $"Chuyển từ {TranslateStatus(prevStatus)} sang {TranslateStatus(newStatus)}";
-                    break;
-                case "session.closed.auto_offline":
-                    eventName = "Đóng phiên (Mất kết nối)";
-                    details = $"Tiền: {ReadJsonDecimal(json, "amount"):N0} VND - Thời gian: {ReadJsonInt(json, "billableMinutes")} phút";
-                    break;
-                case "session.closed":
-                    eventName = "Đóng phiên";
-                    details = $"Tiền: {ReadJsonDecimal(json, "amount"):N0} VND - Thời gian: {ReadJsonInt(json, "billableMinutes")} phút";
-                    break;
-                case "command.ack.received":
-                    eventName = "Phản hồi lệnh";
-                    details = $"Kết quả: {ReadJsonString(json, "result")} - Lệnh: {ReadJsonString(json, "message")}";
-                    break;
-                case "member.balance.transferred":
-                    eventName = "Chuyển tiền hội viên";
-                    details = $"Từ {ReadJsonString(json, "sourceUsername")} sang {ReadJsonString(json, "targetUsername")} - Số tiền: {ReadJsonDecimal(json, "amount"):N0} VND";
-                    break;
-                case "service.order.created":
-                    eventName = "Goi dich vu";
-                    details =
-                        $"Mon: {ReadJsonStringOrDefault(json, "serviceName", "Dich vu")} - " +
-                        $"SL: {ReadJsonInt(json, "quantity")} - " +
-                        $"Thanh tien: {ReadJsonDecimal(json, "lineTotal"):N0} VND";
-                    break;
-                case "service.order.canceled":
-                    eventName = "Huy dich vu";
-                    details =
-                        $"SL huy: {ReadJsonInt(json, "canceledQuantity")} - " +
-                        $"Tien huy: {ReadJsonDecimal(json, "canceledAmount"):N0} VND - " +
-                        $"Dong xoa: {ReadJsonArrayCount(json, "canceledOrderIds")} - " +
-                        $"Dong giam SL: {ReadJsonArrayCount(json, "updatedOrders")}";
-                    break;
-                case "service.order.paid":
-                    eventName = "Thanh toan dich vu";
-                    details =
-                        $"So dong: {ReadJsonInt(json, "paidOrderCount")} - " +
-                        $"Tien thu: {ReadJsonDecimal(json, "paidAmount"):N0} VND - " +
-                        $"Con no: {ReadJsonDecimal(json, "unpaidAmount"):N0} VND";
-                    break;
-                case "command.created":
-                    eventName = "Tao lenh";
-                    details = $"Lenh: {TranslateCommandType(ReadJsonString(json, "type"))} - Ma lenh: {ShortId(ReadJsonString(json, "commandId"))}";
-                    break;
-                case "command.dispatched":
-                    eventName = "Da gui lenh";
-                    details =
-                        $"Lenh: {TranslateCommandType(ReadJsonString(json, "type"))} - " +
-                        $"Socket: {ReadJsonInt(json, "sockets")} - " +
-                        $"Ma lenh: {ShortId(ReadJsonString(json, "commandId"))}";
-                    break;
-                case "command.redispatched.inflight":
-                    eventName = "Gui lai lenh";
-                    details =
-                        $"Lenh: {TranslateCommandType(ReadJsonString(json, "type"))} - " +
-                        $"Socket: {ReadJsonInt(json, "sockets")} - " +
-                        $"Ma lenh: {ShortId(ReadJsonString(json, "commandId"))}";
-                    break;
-                case "command.timeout.ack_missing":
-                    eventName = "Lenh qua han phan hoi";
-                    details = $"Ma lenh: {ShortId(ReadJsonString(json, "commandId"))}";
-                    break;
-                case "command.timeout.agent_offline":
-                case "command.timeout.agent_offline.inflight":
-                    eventName = "Lenh that bai (may offline)";
-                    details =
-                        $"Lenh: {TranslateCommandType(ReadJsonString(json, "type"))} - " +
-                        $"Ma lenh: {ShortId(ReadJsonString(json, "commandId"))}";
-                    break;
-                case "command.noop.open_already_in_use":
-                    eventName = "Bo qua lenh mo may";
-                    details = "May dang su dung, khong gui lenh mo them.";
-                    break;
-                case "command.dispatch.remapped_pc":
-                    eventName = "Chuyen huong lenh";
-                    details = $"Lenh: {TranslateCommandType(ReadJsonString(json, "commandType"))} - Muc tieu moi: {ShortId(ReadJsonString(json, "targetPcId"))}";
-                    break;
-                case "command.ack.not_found":
-                    eventName = "Phan hoi lenh khong ton tai";
-                    details = $"Ma lenh: {ShortId(ReadJsonString(json, "commandId"))}";
-                    break;
-                case "command.ack.agent_mismatch":
-                    eventName = "Phan hoi sai may tram";
-                    details = $"Ma lenh: {ShortId(ReadJsonString(json, "commandId"))}";
-                    break;
-                case "session.transferred":
-                    eventName = "Chuyen phien may";
-                    details = $"Ma phien: {ShortId(ReadJsonString(json, "sessionId"))} - Tu may: {ShortId(ReadJsonString(json, "fromPcId"))}";
-                    break;
-                case "session.preserved.offline_guest":
-                    eventName = "Giu phien khach (offline)";
-                    details = $"Ma phien: {ShortId(ReadJsonString(json, "sessionId"))}";
-                    break;
-                case "pc.registered":
-                    eventName = "Dang ky may tram";
-                    details =
-                        $"Agent: {ReadJsonStringOrDefault(json, "agentId", "-")} - " +
-                        $"Trang thai: {TranslateStatus(ReadJsonString(json, "status"))}";
-                    break;
-                case "pc.screenshot.requested":
-                    eventName = "Yeu cau chup man hinh";
-                    details = $"Request: {ShortId(ReadJsonString(json, "requestId"))}";
-                    break;
-                case "pc.screenshot.captured":
-                    eventName = "Da nhan anh man hinh";
-                    details =
-                        $"Request: {ShortId(ReadJsonString(json, "requestId"))} - " +
-                        $"Kich thuoc: {ReadJsonInt(json, "width")}x{ReadJsonInt(json, "height")}";
-                    break;
-                case "admin.notify.sent":
-                    eventName = "Gui thong bao";
-                    details = $"Noi dung: {ReadJsonStringOrDefault(json, "message", "-")}";
-                    break;
-                default:
-                    eventName = eventType;
-                    details = BuildCompactPayloadSummary(json);
-                    break;
-            }
+                "member.withdraw.requested" => (
+                    "Yêu cầu rút tiền",
+                    AppendStatusSuffix(
+                        $"Tài khoản: {ReadJsonStringOrDefault(json, "username", "-")} - {ReadJsonDecimal(json, "amount"):N0} VND",
+                        ReadJsonString(json, "status"))),
+                "member.topup.requested" => (
+                    "Yêu cầu nạp tiền",
+                    AppendStatusSuffix(
+                        $"Tài khoản: {ReadJsonStringOrDefault(json, "username", "-")} - {ReadJsonDecimal(json, "amount"):N0} VND",
+                        ReadJsonString(json, "status"))),
+                "member.topup" => (
+                    "Nạp tiền hội viên",
+                    $"Tài khoản: {ReadJsonStringOrDefault(json, "username", "-")} - {ReadJsonDecimal(json, "amount"):N0} VND"),
+                "member.balance.adjusted" => (
+                    "Điều chỉnh số dư",
+                    FormatBalanceAdjustDetails(json)),
+                "member.balance.transferred" => (
+                    "Chuyển tiền hội viên",
+                    $"Từ {ReadJsonStringOrDefault(json, "sourceUsername", "-")} sang {ReadJsonStringOrDefault(json, "targetUsername", "-")} - {ReadJsonDecimal(json, "amount"):N0} VND"),
+                "member.gift.playtime" => (
+                    "Tặng giờ chơi",
+                    $"Tài khoản: {ReadJsonStringOrDefault(json, "username", "-")} (+{Math.Max(0, ReadJsonInt(json, "grantSeconds") / 60)} phút)"),
+                "member.loyalty.lucky_envelope" => (
+                    "Mở lì xì",
+                    $"Tài khoản: {ReadJsonStringOrDefault(json, "username", "-")} - Nhận {ReadJsonInt(json, "wonMinutes")} phút"),
+                "member.loyalty.spin" => (
+                    "Vòng quay may mắn",
+                    $"Nhận {ReadJsonInt(json, "wonMinutes")} phút (cược {ReadJsonInt(json, "betPoints")} điểm)"),
+                "member.loyalty.horse_race" => (
+                    "Đua ngựa",
+                    $"{(ReadJsonBool(json, "isWin") ? "Thắng" : "Thua")} {ReadJsonInt(json, "betPoints")} điểm (Hạng {ReadJsonInt(json, "rank")})"),
+                "member.loyalty.pet_points" => (
+                    "Điểm thú cưng",
+                    $"{ReadJsonStringOrDefault(json, "action", "Cập nhật")}: {ReadJsonInt(json, "points")} điểm"),
+                "member.pc.presence" => (
+                    ReadJsonBool(json, "isActive") ? "Hội viên đăng nhập" : "Hội viên đăng xuất",
+                    $"Tài khoản: {ReadJsonStringOrDefault(json, "username", "-")}"),
+                "guest.pc.presence" => (
+                    ReadJsonBool(json, "isActive") ? "Khách đăng nhập" : "Khách đăng xuất",
+                    $"Khách: {ReadJsonStringOrDefault(json, "displayName", "Khách vãng lai")}"),
+                "guest.prepaid.converted" => (
+                    "Nạp trả trước (Khách)",
+                    $"Nạp: {ReadJsonDecimal(json, "amount"):N0} VND - Tổng: {ReadJsonDecimal(json, "totalPrepaid"):N0} VND"),
+                "guest.prepaid.deducted" => (
+                    "Trừ trả trước (Khách)",
+                    $"Trừ: {Math.Abs(ReadJsonDecimal(json, "amount")):N0} VND - Còn: {ReadJsonDecimal(json, "totalPrepaid"):N0} VND"),
+                "admin.pc.presence" => (
+                    ReadJsonBool(json, "isActive") ? "Admin đăng nhập" : "Admin đăng xuất",
+                    ReadJsonBool(json, "isActive") ? "Đăng nhập quyền quản trị tại máy" : "Thoát quyền quản trị"),
+                "pc.status.changed" => (
+                    "Trạng thái máy",
+                    $"{TranslateStatus(ReadJsonString(json, "previousStatus"))} -> {TranslateStatus(ReadJsonString(json, "status"))}"),
+                "pc.registered" => (
+                    "Kết nối máy trạm",
+                    $"Trạng thái: {TranslateStatus(ReadJsonStringOrDefault(json, "status", "-"))}"),
+                "pc.wake.sent" => (
+                    "Bật máy từ xa",
+                    $"Đã gửi tín hiệu đánh thức ({ReadJsonStringOrDefault(json, "macAddress", "-")})"),
+                "session.closed.auto_offline" => (
+                    "Đóng phiên (Mất kết nối)",
+                    $"Tiền: {ReadJsonDecimal(json, "amount"):N0} VND - Thời gian: {ReadJsonInt(json, "billableMinutes")} phút"),
+                "session.closed" => (
+                    "Đóng phiên",
+                    $"Tiền: {ReadJsonDecimal(json, "amount"):N0} VND - Thời gian: {ReadJsonInt(json, "billableMinutes")} phút"),
+                "session.preserved.offline_vip" => (
+                    "Giữ phiên VIP (Mất kết nối)",
+                    "Tạm giữ phiên hội viên để tránh mất giờ"),
+                "session.preserved.offline_guest" => (
+                    "Giữ phiên khách (Mất kết nối)",
+                    "Tạm giữ phiên khách khi mất kết nối"),
+                "session.transferred" => (
+                    "Chuyển máy",
+                    "Đã chuyển phiên chơi sang máy mới"),
+                "billing.transferred" => (
+                    "Chuyển nợ sang máy khác",
+                    $"Từ {ReadJsonStringOrDefault(json, "fromPcName", "-")} sang {ReadJsonStringOrDefault(json, "targetPcName", "-")}"),
+                "billing.transferred.cleared" => (
+                    "Xóa nợ chuyển máy",
+                    $"Đã xóa {ReadJsonArrayCount(json, "clearedBills")} khoản nợ chuyển máy"),
+                "backup.created" => FormatBackupCreatedEvent(json),
+                "backup.restored" => (
+                    "Khôi phục dữ liệu",
+                    $"Từ file: {ReadJsonStringOrDefault(json, "sourceFileName", "Bản sao lưu")}"),
+                "backup.failed" => (
+                    "Sao lưu thất bại",
+                    $"Lỗi: {TrimPayloadText(ReadJsonStringOrDefault(json, "error", "Không rõ nguyên nhân"), 100)}"),
+                "service.order.created" => (
+                    "Gọi dịch vụ",
+                    $"Món: {ReadJsonStringOrDefault(json, "serviceName", "Dịch vụ")} - SL: {ReadJsonInt(json, "quantity")} - {ReadJsonDecimal(json, "lineTotal"):N0} VND"),
+                "service.order.canceled" => (
+                    "Hủy dịch vụ",
+                    $"Đã hủy {ReadJsonInt(json, "canceledQuantity")} món - {ReadJsonDecimal(json, "canceledAmount"):N0} VND"),
+                "service.order.paid" => FormatServicePaidEvent(json),
+                "admin.notify.sent" => (
+                    "Gửi thông báo",
+                    ReadJsonStringOrDefault(json, "message", "-")),
+                "pc.screenshot.requested" => (
+                    "Chụp màn hình",
+                    "Đang gửi yêu cầu chụp màn hình"),
+                "pc.screenshot.captured" => (
+                    "Đã chụp màn hình",
+                    $"Ảnh kích thước {ReadJsonInt(json, "width")}x{ReadJsonInt(json, "height")}"),
+                "web.filter.settings" => (
+                    "Cập nhật chặn website",
+                    "Đã lưu danh sách website bị chặn"),
+                "command.created" => (
+                    "Tạo lệnh điều khiển",
+                    $"Lệnh: {TranslateCommandType(ReadJsonString(json, "type"))}"),
+                "command.dispatched" => (
+                    "Đã gửi lệnh",
+                    $"Lệnh: {TranslateCommandType(ReadJsonString(json, "type"))}"),
+                "command.redispatched.inflight" => (
+                    "Gửi lại lệnh",
+                    $"Lệnh: {TranslateCommandType(ReadJsonString(json, "type"))}"),
+                "command.ack.received" => (
+                    "Máy đã nhận lệnh",
+                    FormatCommandAckDetails(json)),
+                "command.timeout.ack_missing" => (
+                    "Lệnh quá hạn phản hồi",
+                    "Máy trạm không phản hồi đúng hạn"),
+                "command.timeout.agent_offline" or "command.timeout.agent_offline.inflight" => (
+                    "Lệnh thất bại (Máy tắt)",
+                    $"Lệnh \"{TranslateCommandType(ReadJsonString(json, "type"))}\" không gửi được do máy ngoại tuyến"),
+                "command.noop.open_already_in_use" => (
+                    "Bỏ qua lệnh mở máy",
+                    "Máy đang được sử dụng"),
+                "command.noop.lock_without_session" => (
+                    "Bỏ qua lệnh khóa máy",
+                    "Máy đang ở trạng thái sẵn sàng"),
+                "command.noop.lock_offline_checkout" => (
+                    "Chốt phiên (Máy tắt)",
+                    "Đã khóa và chốt tiền cho máy ngoại tuyến"),
+                "command.dispatch.remapped_pc" => (
+                    "Chuyển hướng lệnh",
+                    $"Đã chuyển lệnh \"{TranslateCommandType(ReadJsonString(json, "commandType"))}\" tới máy phù hợp"),
+                "command.ack.not_found" => (
+                    "Phản hồi lệnh không hợp lệ",
+                    "Không tìm thấy lệnh tương ứng"),
+                "command.ack.agent_mismatch" => (
+                    "Phản hồi sai máy trạm",
+                    "Máy phản hồi không khớp với lệnh đã gửi"),
+                _ => (eventType, BuildCompactPayloadSummary(json))
+            };
         }
         catch
         {
             var rawJson = JsonSerializer.Serialize(item.Payload);
-            details = rawJson.Length > 220 ? rawJson[..220] + "..." : rawJson;
+            var fallback = rawJson.Length > 180 ? rawJson[..180] + "..." : rawJson;
+            return (TranslateKnownEventTitle(key, eventType), fallback);
         }
+    }
 
-        return (eventName, details);
+    private static string TranslateKnownEventTitle(string lowerEventType, string originalEventType)
+    {
+        return lowerEventType switch
+        {
+            "backup.created" => "Sao lưu dữ liệu",
+            "backup.restored" => "Khôi phục dữ liệu",
+            "backup.failed" => "Sao lưu thất bại",
+            "session.preserved.offline_vip" => "Giữ phiên VIP (Mất kết nối)",
+            "session.preserved.offline_guest" => "Giữ phiên khách (Mất kết nối)",
+            "session.closed" => "Đóng phiên",
+            "session.closed.auto_offline" => "Đóng phiên (Mất kết nối)",
+            "session.transferred" => "Chuyển máy",
+            "billing.transferred" => "Chuyển nợ sang máy khác",
+            "billing.transferred.cleared" => "Xóa nợ chuyển máy",
+            "pc.wake.sent" => "Bật máy từ xa",
+            "web.filter.settings" => "Cập nhật chặn website",
+            _ => originalEventType
+        };
+    }
+
+    private static string AppendStatusSuffix(string text, string statusRaw)
+    {
+        var label = statusRaw.Trim().ToUpperInvariant() switch
+        {
+            "APPROVED" => "Đã duyệt",
+            "REJECTED" => "Từ chối",
+            "PENDING" => "Chờ duyệt",
+            _ => string.Empty
+        };
+
+        return string.IsNullOrEmpty(label) ? text : $"{text} ({label})";
+    }
+
+    private static string FormatBalanceAdjustDetails(JsonElement json)
+    {
+        var delta = ReadJsonDecimal(json, "amountDelta");
+        var sign = delta >= 0 ? "+" : string.Empty;
+        return $"Tài khoản: {ReadJsonStringOrDefault(json, "username", "-")} - {sign}{delta:N0} VND";
+    }
+
+    private static (string EventName, string Details) FormatBackupCreatedEvent(JsonElement json)
+    {
+        var trigger = ReadJsonString(json, "trigger").Trim().ToLowerInvariant();
+        var title = trigger == "auto" ? "Sao lưu tự động" : "Sao lưu dữ liệu";
+        var fileName = ReadJsonString(json, "fileName").Trim();
+        var details = string.IsNullOrEmpty(fileName)
+            ? "Đã tạo bản sao lưu hệ thống"
+            : $"File: {TrimPayloadText(fileName, 64)}";
+        return (title, details);
+    }
+
+    private static (string EventName, string Details) FormatServicePaidEvent(JsonElement json)
+    {
+        var paidCount = ReadJsonInt(json, "paidOrderCount");
+        var paidAmount = ReadJsonDecimal(json, "paidAmount");
+        var unpaidAmount = ReadJsonDecimal(json, "unpaidAmount");
+        var details = $"Đã thu: {paidAmount:N0} VND ({paidCount} món)";
+        if (unpaidAmount > 0)
+        {
+            details += $" - Còn nợ: {unpaidAmount:N0} VND";
+        }
+        return ("Thanh toán dịch vụ", details);
+    }
+
+    private static string FormatCommandAckDetails(JsonElement json)
+    {
+        var result = ReadJsonString(json, "result").Trim().ToUpperInvariant();
+        var message = ReadJsonString(json, "message").Trim();
+        var resultText = result is "OK" or "SUCCESS" or "ACK_SUCCESS"
+            ? "Thực hiện thành công"
+            : string.IsNullOrEmpty(result) ? "Đã nhận" : result;
+
+        return string.IsNullOrEmpty(message) ? resultText : $"{resultText}: {message}";
     }
 
     private static string TranslateStatus(string status)
@@ -321,28 +386,31 @@ public partial class MainWindow : Window
 
     private static string TranslateCommandType(string commandType)
     {
-        return commandType.ToUpperInvariant() switch
+        return commandType.Trim().ToUpperInvariant() switch
         {
-            "OPEN" => "Mo may",
-            "LOCK" => "Khoa may",
-            "SHUTDOWN" => "Tat may",
-            "RESTART" => "Khoi dong lai",
-            "PAUSE" => "Tam dung",
-            "RESUME" => "Tiep tuc",
-            "CLOSE_APPS" => "Dong ung dung",
+            "OPEN" => "Mở máy",
+            "LOCK" => "Khóa máy",
+            "SHUTDOWN" => "Tắt máy",
+            "RESTART" => "Khởi động lại",
+            "PAUSE" => "Tạm dừng",
+            "RESUME" => "Tiếp tục",
+            "CLOSE_APPS" => "Đóng ứng dụng",
             _ => string.IsNullOrWhiteSpace(commandType) ? "-" : commandType
         };
     }
 
-    private static string ShortId(string value)
+    private static bool IsInternalPayloadKey(string key)
     {
-        var trimmed = value.Trim();
-        if (string.IsNullOrWhiteSpace(trimmed))
-        {
-            return "-";
-        }
-
-        return trimmed.Length <= 8 ? trimmed : trimmed[..8];
+        return key.Equals("id", StringComparison.OrdinalIgnoreCase) ||
+               key.EndsWith("Id", StringComparison.Ordinal) ||
+               key.Equals("createdAt", StringComparison.OrdinalIgnoreCase) ||
+               key.Equals("updatedAt", StringComparison.OrdinalIgnoreCase) ||
+               key.Equals("at", StringComparison.OrdinalIgnoreCase) ||
+               key.Equals("filePath", StringComparison.OrdinalIgnoreCase) ||
+               key.Equals("counts", StringComparison.OrdinalIgnoreCase) ||
+               key.Equals("sourceEvent", StringComparison.OrdinalIgnoreCase) ||
+               key.Equals("requestedBy", StringComparison.OrdinalIgnoreCase) ||
+               key.Equals("createdBy", StringComparison.OrdinalIgnoreCase);
     }
 
     private static string BuildCompactPayloadSummary(JsonElement json)
@@ -352,25 +420,32 @@ public partial class MainWindow : Window
 
         foreach (var prop in json.EnumerateObject())
         {
+            if (IsInternalPayloadKey(prop.Name) ||
+                prop.Value.ValueKind is JsonValueKind.Object or JsonValueKind.Null)
+            {
+                continue;
+            }
+
             propertyCount++;
-            if (parts.Count >= 5)
+            if (parts.Count >= 4)
             {
                 continue;
             }
 
             var valueText = prop.Value.ValueKind switch
             {
-                JsonValueKind.String => TrimPayloadText(prop.Value.GetString() ?? string.Empty, 40),
+                JsonValueKind.String => TrimPayloadText(prop.Value.GetString() ?? string.Empty, 48),
                 JsonValueKind.Number => prop.Value.GetRawText(),
-                JsonValueKind.True => "true",
-                JsonValueKind.False => "false",
-                JsonValueKind.Null => "null",
-                JsonValueKind.Array => $"{prop.Value.GetArrayLength()} muc",
-                JsonValueKind.Object => "{...}",
+                JsonValueKind.True => "Có",
+                JsonValueKind.False => "Không",
+                JsonValueKind.Array => $"{prop.Value.GetArrayLength()} mục",
                 _ => prop.Value.GetRawText(),
             };
 
-            parts.Add($"{prop.Name}: {valueText}");
+            if (!string.IsNullOrWhiteSpace(valueText))
+            {
+                parts.Add($"{prop.Name}: {valueText}");
+            }
         }
 
         if (parts.Count == 0)
@@ -378,13 +453,13 @@ public partial class MainWindow : Window
             return "-";
         }
 
-        var summary = string.Join(" | ", parts);
-        if (propertyCount > 5)
+        var summary = string.Join(" - ", parts);
+        if (propertyCount > 4)
         {
-            summary += " | ...";
+            summary += " ...";
         }
 
-        return summary.Length > 260 ? summary[..260] + "..." : summary;
+        return summary.Length > 180 ? summary[..180] + "..." : summary;
     }
 
     private static string TrimPayloadText(string value, int maxLength)

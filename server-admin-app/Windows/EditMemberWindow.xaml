@@ -50,7 +50,7 @@
 
         <!-- Buttons -->
         <ControlTemplate x:Key="RoundedButtonTemplate" TargetType="Button">
-            <Border x:Name="border" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8">
+            <Border x:Name="border" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" Padding="{TemplateBinding Padding}">
                 <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
             </Border>
             <ControlTemplate.Triggers>
@@ -363,8 +363,8 @@
                 <Grid>
                     <TextBlock x:Name="ErrorTextBlock" Foreground="Firebrick" VerticalAlignment="Center" Margin="20,0,0,0" TextWrapping="Wrap" />
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,20,0">
-                        <Button Content="✕ Hủy" Width="100" Height="40" Background="White" BorderBrush="{StaticResource BorderColor}" BorderThickness="1" Foreground="{StaticResource TextMain}" FontWeight="SemiBold" Margin="0,0,10,0" Template="{StaticResource RoundedButtonTemplate}" Click="CancelButton_Click" IsCancel="True" Cursor="Hand"/>
-                        <Button Content="💾 Lưu" Width="110" Height="40" Background="{StaticResource PrimaryColor}" Foreground="White" FontWeight="Bold" BorderThickness="0" Template="{StaticResource RoundedButtonTemplate}" Click="SaveButton_Click" IsDefault="True" Cursor="Hand"/>
+                        <Button Content="✕ Hủy" Width="100" Height="40" Padding="10,0" Background="White" BorderBrush="{StaticResource BorderColor}" BorderThickness="1" Foreground="{StaticResource TextMain}" FontWeight="SemiBold" Margin="0,0,10,0" Template="{StaticResource RoundedButtonTemplate}" Click="CancelButton_Click" IsCancel="True" Cursor="Hand"/>
+                        <Button Content="💾 Lưu" Width="110" Height="40" Padding="10,0" Background="{StaticResource PrimaryColor}" Foreground="White" FontWeight="Bold" BorderThickness="0" Template="{StaticResource RoundedButtonTemplate}" Click="SaveButton_Click" IsDefault="True" Cursor="Hand"/>
                     </StackPanel>
                 </Grid>
             </Border>

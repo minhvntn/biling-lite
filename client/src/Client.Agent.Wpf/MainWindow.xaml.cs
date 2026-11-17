@@ -204,17 +204,20 @@ public static decimal PricingStep { get; set; } = 1000m;
     private string? _currentAvatarId;
     private string? _currentComboExpiresAt;
 
+    private bool IsComboMemberSession =>
+        _isMemberSession && string.Equals(_currentMemberType, "COMBO", StringComparison.OrdinalIgnoreCase);
 
     private void CollapseButton_Click(object sender, RoutedEventArgs e)
     {
         _isCollapsed = !_isCollapsed;
         var visibility = _isCollapsed ? Visibility.Collapsed : Visibility.Visible;
+        var hideMemberExtras = _isAdminSession || IsComboMemberSession;
         
         ActionButtonsGrid.Visibility = visibility;
-        PromotionsContainer.Visibility = _isAdminSession ? Visibility.Collapsed : visibility;
-        FooterContainer.Visibility = _isAdminSession ? Visibility.Collapsed : visibility;
+        PromotionsContainer.Visibility = hideMemberExtras ? Visibility.Collapsed : visibility;
+        FooterContainer.Visibility = hideMemberExtras ? Visibility.Collapsed : visibility;
         
-        if (_hasTopupPromotion && !_isAdminSession)
+        if (_hasTopupPromotion && !hideMemberExtras)
         {
             TopupPromotionBannerBorder.Visibility = visibility;
         }
@@ -411,7 +414,7 @@ public static decimal PricingStep { get; set; } = 1000m;
         _playSeconds = Math.Max(0, playSeconds);
         _usePromoPlayTime = usePromoPlayTime;
 
-        if (_isMemberSession)
+        if (_isMemberSession && !IsComboMemberSession)
         {
             PromoPlayTimeCard.Visibility = Visibility.Visible;
             var hours = _playSeconds / 3600;
@@ -705,7 +708,7 @@ public static decimal PricingStep { get; set; } = 1000m;
 
             UpdateActionButtonsLayout();
         }
-        else if (string.Equals(_currentMemberType, "COMBO", StringComparison.OrdinalIgnoreCase))
+        else if (IsComboMemberSession)
         {
             MessagesActionButton.Visibility = Visibility.Collapsed;
             ServicesActionButton.Visibility = Visibility.Collapsed;
@@ -716,8 +719,11 @@ public static decimal PricingStep { get; set; } = 1000m;
             PasswordActionButton.Visibility = Visibility.Collapsed;
             if (MoreActionButton is not null) MoreActionButton.Visibility = Visibility.Collapsed;
             if (MoreActionsOverlay is not null) MoreActionsOverlay.Visibility = Visibility.Collapsed;
+            PromoPlayTimeCard.Visibility = Visibility.Collapsed;
             FooterContainer.Visibility = Visibility.Collapsed;
             PromotionsContainer.Visibility = Visibility.Collapsed;
+            TopupPromotionBannerBorder.Visibility = Visibility.Collapsed;
+            LoyaltyPromotionBannerBorder.Visibility = Visibility.Collapsed;
             MemberRankContainer.Visibility = Visibility.Collapsed;
 
             GameLauncherActionButton.Visibility = Visibility.Visible;
@@ -1730,7 +1736,7 @@ public static decimal PricingStep { get; set; } = 1000m;
 
     public void UpdatePromotions(List<(string Name, decimal Discount)> promotions)
     {
-        if (_isAdminSession)
+        if (_isAdminSession || IsComboMemberSession)
         {
             PromotionsContainer.Visibility = Visibility.Collapsed;
             return;
@@ -1902,7 +1908,7 @@ public static decimal PricingStep { get; set; } = 1000m;
 
     public void UpdateLoyaltyMultiplier(double multiplier)
     {
-        if (multiplier > 1.0 && _isMemberSession)
+        if (multiplier > 1.0 && _isMemberSession && !IsComboMemberSession)
         {
             LoyaltyPromotionDiscountTextBlock.Text = $"Hệ số nhân điểm: x{multiplier:0.##}";
             LoyaltyPromotionBannerBorder.Visibility = Visibility.Visible;
@@ -1922,9 +1928,11 @@ public static decimal PricingStep { get; set; } = 1000m;
         
         if (_hasTopupPromotion)
         {
-            if (_isAdminSession)
+            if (_isAdminSession || IsComboMemberSession)
             {
                 TopupPromotionBannerBorder.Visibility = Visibility.Collapsed;
+                PromotionsContainer.Visibility = Visibility.Collapsed;
+                UpdatePromotionsLayout();
                 return;
             }
             var sb = new StringBuilder();

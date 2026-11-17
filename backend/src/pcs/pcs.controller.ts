@@ -62,6 +62,11 @@ export class PcsController {
     return { count };
   }
 
+  @Get('support-messages/threads')
+  async getSupportMessageThreads() {
+    return this.pcsService.getSupportMessageThreads();
+  }
+
   @Get('agent/:agentId/support-messages')
   async getAgentSupportMessages(@Param('agentId') agentId: string) {
     const pc = await this.pcsService.getPcByAgentId(agentId);

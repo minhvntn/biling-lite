@@ -695,49 +695,10 @@ public partial class MainWindow : Window
                 }
             }
 
-            // Fallback 1: Windows system messaging sounds
-            var winMediaRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Media");
-            var defaultWinSounds = new[] { "Windows Notify Messaging.wav", "Windows Notify.wav", "notify.wav" };
-            foreach (var soundFile in defaultWinSounds)
-            {
-                var fullPath = Path.Combine(winMediaRoot, soundFile);
-                if (File.Exists(fullPath))
-                {
-                    try
-                    {
-                        await Task.Run(() =>
-                        {
-                            using var sp = new System.Media.SoundPlayer(fullPath);
-                            sp.PlaySync();
-                        });
-                        AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Phát chuông tin nhắn Windows từ {pcName ?? "máy trạm"}: {fullPath}");
-                        return;
-                    }
-                    catch
-                    {
-                        if (TryPlayAudioFile(fullPath))
-                        {
-                            AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Phát chuông tin nhắn Windows từ {pcName ?? "máy trạm"}: {fullPath}");
-                            return;
-                        }
-                    }
-                }
-            }
-
-            // Fallback 2: SystemSound Asterisk
-            System.Media.SystemSounds.Asterisk.Play();
-            AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Phát chuông hệ thống cho tin nhắn từ {pcName ?? "máy trạm"}.");
+            // Không phát âm thanh mặc định của Windows khi không có file âm thanh riêng
         }
         catch (Exception ex)
         {
-            try
-            {
-                System.Media.SystemSounds.Asterisk.Play();
-            }
-            catch
-            {
-                // Resilient fallback
-            }
             AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Lỗi phát âm thanh tin nhắn: {ex.Message}");
         }
         finally

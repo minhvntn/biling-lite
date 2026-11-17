@@ -414,7 +414,11 @@ export class BillingGateway implements OnGatewayInit, OnGatewayDisconnect {
   @SubscribeMessage('agent.app_usage')
   async handleAgentAppUsage(
     @ConnectedSocket() client: Socket,
-    @MessageBody() payload: { agentId: string; apps: { name: string; title?: string }[] },
+    @MessageBody()
+    payload: {
+      agentId: string;
+      apps: { name: string; title?: string; isForeground?: boolean }[];
+    },
   ) {
     if (!payload?.agentId || !Array.isArray(payload?.apps)) {
       return;

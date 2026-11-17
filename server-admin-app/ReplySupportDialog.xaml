@@ -20,8 +20,8 @@
         <TextBox x:Name="ReplyTextBox" Grid.Row="3" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" Padding="8" FontSize="14" />
         
         <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
-            <Button Content="Gửi phản hồi" Width="100" Height="32" Margin="0,0,8,0" Background="#10B981" Foreground="White" FontWeight="SemiBold" BorderThickness="0" Click="SendButton_Click" IsDefault="True"/>
-            <Button Content="Hủy" Width="80" Height="32" Background="#E2E8F0" Foreground="#334155" FontWeight="SemiBold" BorderThickness="0" Click="CancelButton_Click" IsCancel="True"/>
+            <Button Content="Gửi phản hồi" Width="100" Height="32" Padding="6,0" Margin="0,0,8,0" Background="#10B981" Foreground="White" FontWeight="SemiBold" BorderThickness="0" Click="SendButton_Click" IsDefault="True"/>
+            <Button Content="Hủy" Width="80" Height="32" Padding="6,0" Background="#E2E8F0" Foreground="#334155" FontWeight="SemiBold" BorderThickness="0" Click="CancelButton_Click" IsCancel="True"/>
         </StackPanel>
     </Grid>
 </Window>

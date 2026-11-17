@@ -120,7 +120,10 @@ export class CommandsController {
     @Param('pcId') pcId: string,
     @Body() body: RequestCommandDto,
   ) {
-    return this.commandsService.requestPcLiveFrame(pcId, body.requestedBy);
+    return this.commandsService.requestPcLiveFrame(pcId, body.requestedBy, {
+      maxWidth: body.maxWidth,
+      jpegQuality: body.jpegQuality,
+    });
   }
 
   @Post('pcs/:pcId/live-frame-upload')

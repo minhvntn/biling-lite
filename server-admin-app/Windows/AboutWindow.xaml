@@ -123,7 +123,7 @@
                     <Button Click="CopyInfoButton_Click" HorizontalAlignment="Left" Background="Transparent" BorderBrush="#CBD5E1" BorderThickness="1" Height="34" Padding="12,0" Cursor="Hand">
                         <Button.Template>
                             <ControlTemplate TargetType="Button">
-                                <Border x:Name="brd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6">
+                                <Border x:Name="brd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6" Padding="{TemplateBinding Padding}">
                                     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 </Border>
                                 <ControlTemplate.Triggers>
@@ -142,7 +142,7 @@
                     <Button Click="CloseButton_Click" HorizontalAlignment="Right" Background="#2563EB" Foreground="White" BorderThickness="0" Height="34" Padding="22,0" Cursor="Hand" IsDefault="True">
                         <Button.Template>
                             <ControlTemplate TargetType="Button">
-                                <Border x:Name="brd" Background="{TemplateBinding Background}" CornerRadius="6">
+                                <Border x:Name="brd" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
                                     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 </Border>
                                 <ControlTemplate.Triggers>

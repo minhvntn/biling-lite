@@ -35,6 +35,8 @@ type LiveFrameStoreItem = {
   height: number | null;
   capturedAt: string;
   uploadedAt: string;
+  activeAppName?: string | null;
+  activeWindowTitle?: string | null;
 };
 
 @Injectable()
@@ -43,7 +45,7 @@ export class CommandsService {
     private readonly prisma: PrismaService,
     private readonly realtime: RealtimeService,
     private readonly configService: ConfigService,
-  ) {}
+  ) { }
 
   private readonly runningAppsStore = new Map<string, Array<{ pid: number; name: string; title: string }>>();
   private readonly liveFrameStore = new Map<string, LiveFrameStoreItem>();
@@ -493,7 +495,11 @@ export class CommandsService {
     };
   }
 
-  async requestPcLiveFrame(pcId: string, requestedBy?: CommandRequestedBy) {
+  async requestPcLiveFrame(
+    pcId: string,
+    requestedBy?: CommandRequestedBy,
+    options?: { maxWidth?: number; jpegQuality?: number },
+  ) {
     const pc = await this.findPcById(pcId);
     if (!pc) {
       throw new NotFoundException('PC not found');
@@ -505,13 +511,28 @@ export class CommandsService {
     }
 
     const requestId = randomUUID();
-    const payload = {
+    const payload: {
+      pcId: string;
+      agentId: string;
+      requestId: string;
+      requestedBy: string;
+      requestedAt: string;
+      maxWidth?: number;
+      jpegQuality?: number;
+    } = {
       pcId: pc.id,
       agentId: pc.agentId,
       requestId,
       requestedBy: requestedBy?.trim() || 'admin.desktop',
       requestedAt: new Date().toISOString(),
     };
+
+    if (typeof options?.maxWidth === 'number' && Number.isFinite(options.maxWidth)) {
+      payload.maxWidth = Math.min(1920, Math.max(160, Math.round(options.maxWidth)));
+    }
+    if (typeof options?.jpegQuality === 'number' && Number.isFinite(options.jpegQuality)) {
+      payload.jpegQuality = Math.min(95, Math.max(15, Math.round(options.jpegQuality)));
+    }
 
     this.realtime.emitToAgent(pc.agentId, 'admin.live_frame.request', payload);
     return {
@@ -561,6 +582,8 @@ export class CommandsService {
       height: body.height ?? null,
       capturedAt: body.capturedAt ?? new Date().toISOString(),
       uploadedAt: new Date().toISOString(),
+      activeAppName: body.activeAppName?.trim() || null,
+      activeWindowTitle: body.activeWindowTitle?.trim() || null,
     };
 
     if (payload.requestId) {
@@ -620,6 +643,8 @@ export class CommandsService {
         height: frame.height,
         capturedAt: frame.capturedAt,
         uploadedAt: frame.uploadedAt,
+        activeAppName: frame.activeAppName ?? null,
+        activeWindowTitle: frame.activeWindowTitle ?? null,
       },
       serverTime: new Date().toISOString(),
     };
@@ -736,12 +761,12 @@ export class CommandsService {
         | null = null;
       let sessionEvent:
         | {
-            type: 'session.opened' | 'session.closed';
-            sessionId: string;
-            amount?: number;
-            billableMinutes?: number;
-            hourlyRate?: number;
-          }
+          type: 'session.opened' | 'session.closed';
+          sessionId: string;
+          amount?: number;
+          billableMinutes?: number;
+          hourlyRate?: number;
+        }
         | null = null;
       let adminLoginActivated = false;
       let preserveSessionForRestart = false;
@@ -757,13 +782,13 @@ export class CommandsService {
             : command.type === CommandType.LOCK
               ? PcStatus.ONLINE
               : command.type === CommandType.SHUTDOWN ||
-                  command.type === CommandType.RESTART
+                command.type === CommandType.RESTART
                 ? PcStatus.OFFLINE
-              : command.type === CommandType.PAUSE
-                ? PcStatus.PAUSED
-                : command.type === CommandType.RESUME
-                  ? PcStatus.IN_USE
-                  : existingPc?.status ?? PcStatus.ONLINE;
+                : command.type === CommandType.PAUSE
+                  ? PcStatus.PAUSED
+                  : command.type === CommandType.RESUME
+                    ? PcStatus.IN_USE
+                    : existingPc?.status ?? PcStatus.ONLINE;
 
         if (existingPc && existingPc.status !== targetStatus) {
           const updatedPc = await tx.pc.update({
@@ -1164,13 +1189,13 @@ export class CommandsService {
         const inflightToDispatch =
           inflightCommand.status === CommandStatus.PENDING
             ? await this.prisma.command.update({
-                where: { id: inflightCommand.id },
-                data: {
-                  status: CommandStatus.SENT,
-                  sentAt: new Date(),
-                },
-                include: { pc: true },
-              })
+              where: { id: inflightCommand.id },
+              data: {
+                status: CommandStatus.SENT,
+                sentAt: new Date(),
+              },
+              include: { pc: true },
+            })
             : inflightCommand;
 
         await this.emitCommandExecute(targetPcId, pc.agentId, inflightToDispatch);
@@ -1480,11 +1505,11 @@ export class CommandsService {
           (type === CommandType.RESTART && !preserveSessionForRestart);
         const sessionClosed = shouldCloseSession
           ? await this.closeActiveSessionTx(
-              tx,
-              targetPcId,
-              'SYSTEM',
-              type === CommandType.SHUTDOWN,
-            )
+            tx,
+            targetPcId,
+            'SYSTEM',
+            type === CommandType.SHUTDOWN,
+          )
           : null;
 
         if (existingPc.status === PcStatus.OFFLINE) {
@@ -1721,7 +1746,7 @@ export class CommandsService {
       issuedAt: new Date().toISOString(),
       hourlyRate:
         command.type === CommandType.OPEN ||
-        command.type === CommandType.RESUME
+          command.type === CommandType.RESUME
           ? await this.resolveHourlyRateForPc(pcId)
           : undefined,
     });
@@ -1783,13 +1808,13 @@ export class CommandsService {
     payload: Prisma.JsonValue | null,
   ):
     | {
-        requestId: string | null;
-        imageBase64: string;
-        mimeType: string | null;
-        width: number | null;
-        height: number | null;
-        capturedAt: string | null;
-      }
+      requestId: string | null;
+      imageBase64: string;
+      mimeType: string | null;
+      width: number | null;
+      height: number | null;
+      capturedAt: string | null;
+    }
     | null {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
       return null;
@@ -1914,11 +1939,11 @@ export class CommandsService {
     const endedAt =
       activeSession.pc.status === PcStatus.OFFLINE && activeSession.pc.lastSeenAt
         ? new Date(
-            Math.max(
-              effectiveStartedAt.getTime(),
-              Math.min(now.getTime(), activeSession.pc.lastSeenAt.getTime()),
-            ),
-          )
+          Math.max(
+            effectiveStartedAt.getTime(),
+            Math.min(now.getTime(), activeSession.pc.lastSeenAt.getTime()),
+          ),
+        )
         : now;
     const durationSeconds = Math.max(
       0,
@@ -1941,12 +1966,12 @@ export class CommandsService {
     let amount = isUsingPromoPlayTime
       ? 0
       : calculateSessionAmountByPromotions({
-          startedAt: effectiveStartedAt,
-          endedAt,
-          baseHourlyRate,
-          promotions: activePromotions,
-          mode: applySettlementRules ? 'PER_MINUTE_STARTED' : 'PER_SECOND',
-        });
+        startedAt: effectiveStartedAt,
+        endedAt,
+        baseHourlyRate,
+        promotions: activePromotions,
+        mode: applySettlementRules ? 'PER_MINUTE_STARTED' : 'PER_SECOND',
+      });
 
     if (applySettlementRules && !isUsingPromoPlayTime) {
       if (pricingStep > 0) {

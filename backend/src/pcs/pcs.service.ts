@@ -1313,6 +1313,45 @@ export class PcsService {
     });
   }
 
+  async getSupportMessageThreads() {
+    const [pcsWithLastMsg, unreadGroups] = await Promise.all([
+      this.prisma.pc.findMany({
+        select: {
+          id: true,
+          name: true,
+          supportMessages: {
+            orderBy: { createdAt: 'desc' },
+            take: 1,
+            select: {
+              id: true,
+              direction: true,
+              message: true,
+              sentBy: true,
+              createdAt: true,
+            },
+          },
+        },
+      }),
+      this.prisma.supportMessage.groupBy({
+        by: ['pcId'],
+        where: { direction: 'CLIENT', isRead: false },
+        _count: { _all: true },
+      }),
+    ]);
+
+    const unreadByPc = new Map<string, number>();
+    for (const row of unreadGroups) {
+      unreadByPc.set(row.pcId, row._count._all);
+    }
+
+    return pcsWithLastMsg.map((pc) => ({
+      pcId: pc.id,
+      pcName: pc.name,
+      unreadCount: unreadByPc.get(pc.id) ?? 0,
+      lastMessage: pc.supportMessages[0] ?? null,
+    }));
+  }
+
   // ── App Usage Tracking ──
 
   async upsertAppUsage(pcId: string, apps: { name: string; title?: string }[]) {

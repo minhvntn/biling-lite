@@ -42,3 +42,4 @@ dist-packages/
 .temp_packaging/
 **/payload.zip
 
+backend/backups/

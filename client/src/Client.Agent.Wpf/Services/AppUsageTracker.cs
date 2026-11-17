@@ -27,6 +27,48 @@ public sealed class AppUsageTracker
     internal static bool IsProtectedSystemProcess(string processName) =>
         !string.IsNullOrWhiteSpace(processName) && SystemProcesses.Contains(processName);
 
+    internal static AppInfo? GetForegroundApp()
+    {
+        try
+        {
+            var foregroundHwnd = GetForegroundWindow();
+            if (foregroundHwnd == IntPtr.Zero)
+            {
+                return null;
+            }
+
+            GetWindowThreadProcessId(foregroundHwnd, out var foregroundPid);
+            if (foregroundPid == 0)
+            {
+                return null;
+            }
+
+            using var proc = Process.GetProcessById((int)foregroundPid);
+            var name = proc.ProcessName;
+            if (string.IsNullOrWhiteSpace(name) || SystemProcesses.Contains(name))
+            {
+                return null;
+            }
+
+            var rawTitle = proc.MainWindowTitle;
+            var title = string.IsNullOrWhiteSpace(rawTitle)
+                ? name
+                : (rawTitle.Length > 200 ? rawTitle[..200] : rawTitle);
+
+            return new AppInfo
+            {
+                ProcessId = proc.Id,
+                Name = name,
+                Title = title,
+                IsForeground = true
+            };
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public static List<AppInfo> GetRunningApps()
     {
         var apps = new List<AppInfo>();
@@ -76,7 +118,7 @@ public sealed class AppUsageTracker
             // Swallow
         }
 
-        return apps;
+        return apps.OrderByDescending(a => a.IsForeground).ToList();
     }
 
     public class AppInfo

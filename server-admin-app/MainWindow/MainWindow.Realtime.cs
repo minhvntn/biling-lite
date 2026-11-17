@@ -260,54 +260,51 @@ public partial class MainWindow : Window
                     var createdAtStr = json.TryGetProperty("createdAt", out var c) ? c.GetString() : null;
                     var messageId = json.TryGetProperty("id", out var i) ? i.GetString() : null;
 
-                    // Phát âm thanh thông báo tin nhắn từ máy trạm cho Admin
-                    _ = PlayChatMessageNotificationAudioAsync(pcName, messageText);
-
                     QueueRealtimeUi(() => 
                     {
                         if (string.IsNullOrEmpty(pcId) || string.IsNullOrEmpty(pcName)) return;
 
-                        // Kiểm tra xem đã có cửa sổ AdminChatWindow nào đang mở cho máy này không
+                        // Kiểm tra xem cửa sổ AdminChatWindow có đang mở không
                         AdminChatWindow? activeChatWindow = null;
                         foreach (Window w in Application.Current.Windows)
                         {
-                            if (w is AdminChatWindow chatWindow && string.Equals(chatWindow.PcId, pcId, StringComparison.OrdinalIgnoreCase))
+                            if (w is AdminChatWindow chatWindow)
                             {
                                 activeChatWindow = chatWindow;
                                 break;
                             }
                         }
 
+                        var isActivelyViewingSender = activeChatWindow != null
+                            && activeChatWindow.IsActive
+                            && string.Equals(activeChatWindow.SelectedPcId, pcId, StringComparison.OrdinalIgnoreCase);
+
+                        if (!isActivelyViewingSender)
+                        {
+                            _ = PlayChatMessageNotificationAudioAsync(pcName, messageText);
+                        }
+
                         if (activeChatWindow != null)
                         {
-                            // Cửa sổ chat cho máy này ĐÃ ĐƯỢC MỞ:
-                            // Cập nhật ngay tin nhắn vào cửa sổ đang mở, KHÔNG mở thêm cửa sổ mới và KHÔNG hiện popup đè!
-                            if (!string.IsNullOrEmpty(messageText))
-                            {
-                                activeChatWindow.ReceiveIncomingMessage(messageId, messageText, createdAtStr);
-                            }
-                            else
-                            {
-                                _ = activeChatWindow.ReloadMessagesAsync();
-                            }
+                            activeChatWindow.NotifyIncomingMessage(pcId, pcName, messageId, messageText, createdAtStr);
 
                             if (activeChatWindow.WindowState == WindowState.Minimized)
                             {
                                 activeChatWindow.WindowState = WindowState.Normal;
                             }
-                            activeChatWindow.Activate();
                         }
                         else
                         {
-                            // Chưa có cửa sổ chat mở -> Hiện popup thông báo ở góc
+                            // Chưa có cửa sổ chat mở -> Ghi nhận máy vừa gửi để bấm Chat mở đúng cuộc hội thoại
                             _lastChatNotificationPcId = pcId;
                             _lastChatNotificationPcName = pcName;
-                            var preview = string.IsNullOrWhiteSpace(messageText)
-                                ? $"Tin nhắn - {pcName}"
-                                : $"Tin nhắn [{pcName}]: {(messageText.Length > 28 ? messageText[..25] + "..." : messageText)}";
-                            ChatNotificationTextBlock.Text = preview;
-                            ChatNotificationPopupBorder.Visibility = Visibility.Visible;
+                            if (ChatLauncherButton != null)
+                            {
+                                ChatLauncherButton.Tag = "HasUnread";
+                            }
                         }
+
+                        _ = RefreshTotalChatUnreadBadgeAsync();
                     });
                 }
                 catch (Exception ex)
@@ -327,21 +324,62 @@ public partial class MainWindow : Window
                     {
                         if (string.IsNullOrEmpty(pcId) || string.Equals(_lastChatNotificationPcId, pcId, StringComparison.OrdinalIgnoreCase))
                         {
-                            ChatNotificationPopupBorder.Visibility = Visibility.Collapsed;
+                            _lastChatNotificationPcId = null;
+                            _lastChatNotificationPcName = null;
                         }
 
                         foreach (Window w in Application.Current.Windows)
                         {
-                            if (w is AdminChatWindow chatWindow && (string.IsNullOrEmpty(pcId) || string.Equals(chatWindow.PcId, pcId, StringComparison.OrdinalIgnoreCase)))
+                            if (w is AdminChatWindow chatWindow)
                             {
-                                chatWindow.ClearMessages();
+                                chatWindow.NotifyMessagesCleared(pcId);
                             }
                         }
+                        _ = RefreshTotalChatUnreadBadgeAsync();
                     });
                 }
                 catch (Exception ex)
                 {
                     QueueRealtimeUi(() => AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Lỗi client.support_cleared: {ex.Message}"));
+                }
+            });
+
+            socket.On("pc.app_usage_updated", response =>
+            {
+                try
+                {
+                    var json = response.GetValue<JsonElement>();
+                    var pcId = json.TryGetProperty("pcId", out var pcIdProp) ? pcIdProp.GetString() : null;
+                    if (string.IsNullOrWhiteSpace(pcId) || !json.TryGetProperty("apps", out var appsProp) || appsProp.ValueKind != JsonValueKind.Array)
+                    {
+                        return;
+                    }
+
+                    var parsedApps = new List<CurrentPcAppUsageItem>();
+                    foreach (var appEl in appsProp.EnumerateArray())
+                    {
+                        var appName = appEl.TryGetProperty("name", out var n) ? n.GetString() : null;
+                        if (string.IsNullOrWhiteSpace(appName))
+                        {
+                            continue;
+                        }
+
+                        var windowTitle = appEl.TryGetProperty("title", out var t) ? t.GetString() : null;
+                        var isForeground = appEl.TryGetProperty("isForeground", out var fg) && fg.ValueKind == JsonValueKind.True;
+                        parsedApps.Add(new CurrentPcAppUsageItem
+                        {
+                            PcId = pcId,
+                            AppName = appName,
+                            WindowTitle = windowTitle,
+                            IsForeground = isForeground,
+                        });
+                    }
+
+                    QueueRealtimeUi(() => HandleRealtimeAppUsageUpdated(pcId, parsedApps));
+                }
+                catch
+                {
+                    // Ignore malformed app usage events.
                 }
             });
 

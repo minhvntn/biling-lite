@@ -266,6 +266,7 @@
 
                 <Button Grid.Column="0" 
                         Height="44" 
+                        Padding="12,0"
                         Content="Hủy bỏ" 
                         FontSize="14"
                         Background="#F1F5F9" 
@@ -285,6 +286,7 @@
                 <Button Grid.Column="2" 
                         x:Name="ConfirmTransferButton"
                         Height="44" 
+                        Padding="12,0"
                         Content="Xác nhận chuyển &amp; Khóa máy" 
                         FontSize="14"
                         Background="#7C3AED" 

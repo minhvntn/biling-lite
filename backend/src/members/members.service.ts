@@ -23,6 +23,7 @@ import * as bcrypt from 'bcrypt';
 import { createHash, randomBytes } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeService } from '../realtime/realtime.service';
+import { assertComboWindowAllowed } from '../combos/combo-window.util';
 import { BuyPlaytimeDto } from './dto/buy-playtime.dto';
 import { CreateMemberDto } from './dto/create-member.dto';
 import { TopupMemberDto } from './dto/topup-member.dto';
@@ -571,6 +572,10 @@ export class MembersService {
     const isVip = member.memberType === 'VIP';
     const isCombo = member.memberType === 'COMBO';
 
+    if (isCombo) {
+      await assertComboWindowAllowed(this.prisma, member);
+    }
+
     let hasSufficientBalance = currentBalance > 0;
 
     if (isCombo && member.comboExpiresAt && new Date() <= member.comboExpiresAt) {
@@ -666,6 +671,10 @@ export class MembersService {
       const currentBalance = Number(member.balance);
       const isVip = member.memberType === 'VIP';
       const isCombo = member.memberType === 'COMBO';
+
+      if (isCombo) {
+        await assertComboWindowAllowed(this.prisma, member);
+      }
 
       let hasSufficientBalance = currentBalance > 0;
 
@@ -3562,6 +3571,7 @@ export class MembersService {
       id: member.id,
       username: (member.username || '').toUpperCase(),
       fullName: member.fullName,
+      plainPassword: member.memberType === 'COMBO' ? (member.plainPassword ?? null) : null,
       phone: member.phone,
       identityNumber: member.identityNumber,
       hasPassword: Boolean(member.passwordHash),

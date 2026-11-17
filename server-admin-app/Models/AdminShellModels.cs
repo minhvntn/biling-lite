@@ -35,6 +35,8 @@ public sealed class AdminShellSettings
 
     public bool ShowOfflineMachines { get; set; } = true;
 
+    public string MachineViewMode { get; set; } = "List";
+
     public Dictionary<string, WakeLanProfile> WakeLanProfiles { get; set; } =
         new(StringComparer.OrdinalIgnoreCase);
 
@@ -294,6 +296,38 @@ public sealed class MachineRow : ObservableObject
 
     private bool _isVirtual;
     public bool IsVirtual { get => _isVirtual; set => SetProperty(ref _isVirtual, value); }
+
+    private bool _isSelected;
+    public bool IsSelected { get => _isSelected; set => SetProperty(ref _isSelected, value); }
+
+    private ImageSource? _screenThumbnail;
+    public ImageSource? ScreenThumbnail
+    {
+        get => _screenThumbnail;
+        set
+        {
+            if (SetProperty(ref _screenThumbnail, value))
+            {
+                OnPropertyChanged(nameof(HasScreenThumbnail));
+            }
+        }
+    }
+
+    public bool HasScreenThumbnail => _screenThumbnail is not null;
+
+    private string _currentGameDisplay = string.Empty;
+    public string CurrentGameDisplay { get => _currentGameDisplay; set => SetProperty(ref _currentGameDisplay, value); }
+
+    private string _currentWindowTitleDisplay = string.Empty;
+    public string CurrentWindowTitleDisplay { get => _currentWindowTitleDisplay; set => SetProperty(ref _currentWindowTitleDisplay, value); }
+
+    private string _runningAppsSummary = string.Empty;
+    public string RunningAppsSummary { get => _runningAppsSummary; set => SetProperty(ref _runningAppsSummary, value); }
+
+    private string _screenUpdatedAtText = string.Empty;
+    public string ScreenUpdatedAtText { get => _screenUpdatedAtText; set => SetProperty(ref _screenUpdatedAtText, value); }
+
+    internal DateTime LastScreenCapturedUtc { get; set; } = DateTime.MinValue;
 }
 
 public sealed class MemberListResponse
@@ -713,25 +747,56 @@ public sealed class SystemLogRow
     };
 
     public bool IsAlertEvent => (EventType?.Contains("Mất kết nối", StringComparison.OrdinalIgnoreCase) ?? false) ||
+                                (EventType?.Contains("thất bại", StringComparison.OrdinalIgnoreCase) ?? false) ||
+                                (EventType?.Contains("quá hạn", StringComparison.OrdinalIgnoreCase) ?? false) ||
+                                (EventType?.Contains("không hợp lệ", StringComparison.OrdinalIgnoreCase) ?? false) ||
+                                (EventType?.Contains("sai máy", StringComparison.OrdinalIgnoreCase) ?? false) ||
                                 (EventType?.Contains("Lỗi", StringComparison.OrdinalIgnoreCase) ?? false) ||
                                 (EventType?.Contains("Warning", StringComparison.OrdinalIgnoreCase) ?? false) ||
                                 (EventType?.Contains("Khóa máy", StringComparison.OrdinalIgnoreCase) ?? false);
 
     public string EventFg => IsAlertEvent ? "#DC2626" : "#0F172A";
 
-    public string EventIcon => EventType switch
+    public string EventIcon => ResolveEventIcon(EventType, "📝");
+
+    internal static string ResolveEventIcon(string? eventText, string fallbackIcon)
     {
-        var e when string.IsNullOrEmpty(e) => "📝",
-        var e when e.Contains("Mất kết nối", StringComparison.OrdinalIgnoreCase) => "⚠️",
-        var e when e.Contains("nạp tiền", StringComparison.OrdinalIgnoreCase) => "💳",
-        var e when e.Contains("Chuyển tiền", StringComparison.OrdinalIgnoreCase) => "💸",
-        var e when e.Contains("đăng nhập", StringComparison.OrdinalIgnoreCase) => "🔑",
-        var e when e.Contains("đăng xuất", StringComparison.OrdinalIgnoreCase) => "🚪",
-        var e when e.Contains("Trạng thái", StringComparison.OrdinalIgnoreCase) => "🖥️",
-        var e when e.Contains("web", StringComparison.OrdinalIgnoreCase) => "🌐",
-        var e when e.Contains("số dư", StringComparison.OrdinalIgnoreCase) => "💰",
-        _ => "📝"
-    };
+        if (string.IsNullOrWhiteSpace(eventText)) return fallbackIcon;
+        if (eventText.Contains("thất bại", StringComparison.OrdinalIgnoreCase) ||
+            eventText.Contains("quá hạn", StringComparison.OrdinalIgnoreCase) ||
+            eventText.Contains("không hợp lệ", StringComparison.OrdinalIgnoreCase) ||
+            eventText.Contains("sai máy", StringComparison.OrdinalIgnoreCase) ||
+            eventText.Contains("Mất kết nối", StringComparison.OrdinalIgnoreCase))
+            return "⚠️";
+        if (eventText.Contains("Sao lưu", StringComparison.OrdinalIgnoreCase)) return "💾";
+        if (eventText.Contains("Khôi phục", StringComparison.OrdinalIgnoreCase)) return "♻️";
+        if (eventText.Contains("Giữ phiên", StringComparison.OrdinalIgnoreCase)) return "⏸️";
+        if (eventText.Contains("Đóng phiên", StringComparison.OrdinalIgnoreCase)) return "⏹️";
+        if (eventText.Contains("Chốt phiên", StringComparison.OrdinalIgnoreCase)) return "✅";
+        if (eventText.Contains("Chuyển máy", StringComparison.OrdinalIgnoreCase)) return "🔄";
+        if (eventText.Contains("dịch vụ", StringComparison.OrdinalIgnoreCase)) return "🍜";
+        if (eventText.Contains("nạp tiền", StringComparison.OrdinalIgnoreCase) ||
+            eventText.Contains("trả trước", StringComparison.OrdinalIgnoreCase))
+            return "💳";
+        if (eventText.Contains("Chuyển tiền", StringComparison.OrdinalIgnoreCase) ||
+            eventText.Contains("Chuyển nợ", StringComparison.OrdinalIgnoreCase) ||
+            eventText.Contains("rút tiền", StringComparison.OrdinalIgnoreCase))
+            return "💸";
+        if (eventText.Contains("đăng nhập", StringComparison.OrdinalIgnoreCase)) return "🔑";
+        if (eventText.Contains("đăng xuất", StringComparison.OrdinalIgnoreCase)) return "🚪";
+        if (eventText.Contains("Trạng thái", StringComparison.OrdinalIgnoreCase) ||
+            eventText.Contains("Kết nối máy", StringComparison.OrdinalIgnoreCase))
+            return "🖥️";
+        if (eventText.Contains("Bật máy", StringComparison.OrdinalIgnoreCase)) return "🔌";
+        if (eventText.Contains("màn hình", StringComparison.OrdinalIgnoreCase)) return "📸";
+        if (eventText.Contains("lệnh", StringComparison.OrdinalIgnoreCase)) return "⚡";
+        if (eventText.Contains("web", StringComparison.OrdinalIgnoreCase)) return "🌐";
+        if (eventText.Contains("số dư", StringComparison.OrdinalIgnoreCase)) return "💰";
+        if (eventText.Contains("Tặng giờ", StringComparison.OrdinalIgnoreCase) ||
+            eventText.Contains("lì xì", StringComparison.OrdinalIgnoreCase))
+            return "🎁";
+        return fallbackIcon;
+    }
 }
 
 public sealed class MachineTimelineRow
@@ -743,18 +808,7 @@ public sealed class MachineTimelineRow
     public string DatePart => TimeText.Contains(' ') ? TimeText.Split(' ')[0] : TimeText;
     public string TimePart => TimeText.Contains(' ') ? TimeText.Split(' ')[1] : "";
 
-    public string EventIcon => EventText switch
-    {
-        var e when string.IsNullOrEmpty(e) => "📝",
-        var e when e.Contains("Mất kết nối", StringComparison.OrdinalIgnoreCase) => "⚠️",
-        var e when e.Contains("nạp tiền", StringComparison.OrdinalIgnoreCase) => "💳",
-        var e when e.Contains("Chuyển tiền", StringComparison.OrdinalIgnoreCase) => "💸",
-        var e when e.Contains("đăng nhập", StringComparison.OrdinalIgnoreCase) => "🔑",
-        var e when e.Contains("đăng xuất", StringComparison.OrdinalIgnoreCase) => "🚪",
-        var e when e.Contains("Trạng thái", StringComparison.OrdinalIgnoreCase) => "🖥️",
-        var e when e.Contains("số dư", StringComparison.OrdinalIgnoreCase) => "💰",
-        _ => "🔹"
-    };
+    public string EventIcon => SystemLogRow.ResolveEventIcon(EventText, "🔹");
 }
 
 public sealed class SessionsListResponse
@@ -1085,6 +1139,19 @@ public sealed class PcLiveFrameItem
     public int? Height { get; set; }
     public string? CapturedAt { get; set; }
     public string UploadedAt { get; set; } = string.Empty;
+    public string? ActiveAppName { get; set; }
+    public string? ActiveWindowTitle { get; set; }
+}
+
+public sealed class CurrentPcAppUsageItem
+{
+    public string Id { get; set; } = string.Empty;
+    public string PcId { get; set; } = string.Empty;
+    public string AppName { get; set; } = string.Empty;
+    public string? WindowTitle { get; set; }
+    public string StartedAt { get; set; } = string.Empty;
+    public string? EndedAt { get; set; }
+    public bool IsForeground { get; set; }
 }
 
 public sealed class LoyaltyRankItem

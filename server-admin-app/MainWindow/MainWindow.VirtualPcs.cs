@@ -379,7 +379,7 @@ public partial class MainWindow : Window
             row.StatusSubText = string.Empty;
             row.StatusIconPath = "/Assets/pc-offline.svg";
             row.StatusIconBrush = Brushes.Crimson;
-            row.StatusBrush = Brushes.White;
+            row.StatusBrush = Brushes.Crimson;
             row.StatusIconToolTip = row.StatusText;
             row.UserName = "-";
             row.StartedAtText = "-";
@@ -605,7 +605,7 @@ public partial class MainWindow : Window
                 selected.StatusSubText = string.Empty;
                 selected.StatusIconPath = "/Assets/pc-offline.svg";
                 selected.StatusIconBrush = Brushes.Crimson;
-                selected.StatusBrush = Brushes.White;
+                selected.StatusBrush = Brushes.Crimson;
                 selected.StatusIconToolTip = "Đang tắt";
                 selected.UserName = "-";
                 selected.StartedAtText = "-";
@@ -852,7 +852,7 @@ public partial class MainWindow : Window
         else if (dto.StatusCode == "OFFLINE")
         {
             row.StatusIconBrush = Brushes.Crimson;
-            row.StatusBrush = Brushes.White;
+            row.StatusBrush = Brushes.Crimson;
         }
         else
         {

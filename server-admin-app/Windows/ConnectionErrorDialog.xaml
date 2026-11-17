@@ -12,7 +12,7 @@
         <SolidColorBrush x:Key="TextMuted" Color="#64748B" />
 
         <ControlTemplate x:Key="RoundedButtonTemplate" TargetType="Button">
-            <Border x:Name="border" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8">
+            <Border x:Name="border" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" Padding="{TemplateBinding Padding}">
                 <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
             </Border>
             <ControlTemplate.Triggers>
@@ -93,7 +93,7 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <Button Grid.Column="0" Content="Đóng" Click="CloseButton_Click" Width="80" Height="36" HorizontalAlignment="Left"
+                    <Button Grid.Column="0" Content="Đóng" Click="CloseButton_Click" Width="80" Height="36" Padding="10,0" HorizontalAlignment="Left"
                             Background="White" BorderBrush="{StaticResource BorderColor}" BorderThickness="1" Foreground="{StaticResource TextMain}"
                             Cursor="Hand" Template="{StaticResource RoundedButtonTemplate}" />
 

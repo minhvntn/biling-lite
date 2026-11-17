@@ -2,6 +2,7 @@ import { Injectable, NotFoundException, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateComboDto } from './dto/create-combo.dto';
 import { GenerateComboDto } from './dto/generate-combo.dto';
+import { findComboPackageForMember, isWithinComboTimeWindow } from './combo-window.util';
 import { CommandsService } from '../commands/commands.service';
 import { PcsService } from '../pcs/pcs.service';
 import { Cron, CronExpression } from '@nestjs/schedule';
@@ -131,8 +132,18 @@ export class CombosService {
       const activeMember = await this.pcsService.getActiveMemberForPc(pc.id);
       if (activeMember && activeMember.memberType === 'COMBO') {
         const memberEntity = await this.prisma.member.findUnique({ where: { id: activeMember.memberId } });
-        if (memberEntity && memberEntity.comboExpiresAt && memberEntity.comboExpiresAt < now) {
-          this.logger.log(`Combo expired for member ${activeMember.username} on PC ${pc.name}. Locking PC...`);
+        if (!memberEntity) continue;
+
+        const isExpired = Boolean(memberEntity.comboExpiresAt && memberEntity.comboExpiresAt < now);
+        const comboPkg = await findComboPackageForMember(this.prisma, memberEntity.fullName);
+        const isOutsideWindow = Boolean(
+          comboPkg && !isWithinComboTimeWindow(comboPkg.startTime, comboPkg.endTime, now),
+        );
+
+        if (isExpired || isOutsideWindow) {
+          this.logger.log(
+            `Combo ${isExpired ? 'expired' : `outside window (${comboPkg?.startTime}-${comboPkg?.endTime})`} for member ${activeMember.username} on PC ${pc.name}. Locking PC...`,
+          );
           await this.commandsService.createLockCommand(pc.id, 'SYSTEM');
         }
       }

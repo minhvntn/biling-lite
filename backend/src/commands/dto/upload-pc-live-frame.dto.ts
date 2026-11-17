@@ -45,4 +45,16 @@ export class UploadPcLiveFrameDto {
   @IsOptional()
   @IsDateString()
   capturedAt?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  @Transform(({ value }: { value?: string }) => value?.trim() || undefined)
+  activeAppName?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  @Transform(({ value }: { value?: string }) => value?.trim() || undefined)
+  activeWindowTitle?: string;
 }

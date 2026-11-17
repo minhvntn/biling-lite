@@ -24,6 +24,7 @@ public partial class MainWindow : Window
     private int _membersCurrentPage = 1;
     private int _membersPageSize = 50;
     private bool _hideInactiveMembers = true;
+    private int _topFrequentPinnedCount;
 
     private async Task RefreshMembersAsync(bool forceRefresh = false)
     {
@@ -85,16 +86,32 @@ public partial class MainWindow : Window
             }
 
             var isTopFrequentMode = IsTopFrequentTopupFilterActive();
-            var displayMembers = isTopFrequentMode
-                ? mapped
+            List<MemberRow> displayMembers;
+            if (isTopFrequentMode)
+            {
+                var topFrequentMembers = mapped
                     .Where(x => x.IsActive && (x.TopupCount > 0 || x.TotalTopupRaw > 0))
                     .OrderByDescending(x => x.TopupCount)
                     .ThenByDescending(x => x.LastTopupAtUtc ?? DateTime.MinValue)
                     .ThenByDescending(x => x.TotalTopupRaw)
                     .ThenBy(x => x.Username, StringComparer.OrdinalIgnoreCase)
                     .Take(15)
-                    .ToList()
-                : mapped;
+                    .ToList();
+
+                _topFrequentPinnedCount = topFrequentMembers.Count;
+                var topIds = topFrequentMembers
+                    .Select(x => x.Id)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+                displayMembers = topFrequentMembers
+                    .Concat(mapped.Where(x => !topIds.Contains(x.Id)))
+                    .ToList();
+            }
+            else
+            {
+                _topFrequentPinnedCount = 0;
+                displayMembers = mapped;
+            }
 
             _allMappedMembers = displayMembers;
             if (forceRefresh || string.IsNullOrWhiteSpace(search) || isTopFrequentMode)
@@ -220,23 +237,24 @@ public partial class MainWindow : Window
 
             if (PaginationInfoTextBlock != null)
             {
-                if (IsTopFrequentTopupFilterActive())
+                var isHiding = _hideInactiveMembers && string.IsNullOrWhiteSpace(_memberSearchKeyword);
+                var hiddenCount = (isHiding && _membersCacheResponse?.TotalAll != null && _membersCacheResponse.TotalAll > totalItems)
+                    ? _membersCacheResponse.TotalAll.Value - totalItems
+                    : 0;
+
+                if (IsTopFrequentTopupFilterActive() && _topFrequentPinnedCount > 0)
                 {
-                    var totalActive = _membersCacheResponse?.Total ?? totalItems;
-                    PaginationInfoTextBlock.Text = $"Hiển thị Top {totalItems:N0} hội viên thường xuyên nạp (trên {totalActive:N0} hội viên)";
+                    PaginationInfoTextBlock.Text = hiddenCount > 0
+                        ? $"Hiển thị {totalItems:N0} hội viên (Top {_topFrequentPinnedCount} thường nạp ở đầu • Ẩn {hiddenCount:N0} >30 ngày)"
+                        : $"Hiển thị toàn bộ {totalItems:N0} hội viên (Top {_topFrequentPinnedCount} thường nạp ở đầu)";
+                }
+                else if (hiddenCount > 0)
+                {
+                    PaginationInfoTextBlock.Text = $"Hiển thị {totalItems:N0} hội viên hoạt động (Đang ẩn {hiddenCount:N0} hội viên >30 ngày)";
                 }
                 else
                 {
-                    var isHiding = _hideInactiveMembers && string.IsNullOrWhiteSpace(_memberSearchKeyword);
-                    if (isHiding && _membersCacheResponse?.TotalAll != null && _membersCacheResponse.TotalAll > totalItems)
-                    {
-                        int hiddenCount = _membersCacheResponse.TotalAll.Value - totalItems;
-                        PaginationInfoTextBlock.Text = $"Hiển thị {totalItems:N0} hội viên hoạt động (Đang ẩn {hiddenCount:N0} hội viên >30 ngày)";
-                    }
-                    else
-                    {
-                        PaginationInfoTextBlock.Text = $"Hiển thị toàn bộ {totalItems:N0} hội viên (Không phân trang)";
-                    }
+                    PaginationInfoTextBlock.Text = $"Hiển thị toàn bộ {totalItems:N0} hội viên (Không phân trang)";
                 }
             }
             return;
@@ -259,23 +277,24 @@ public partial class MainWindow : Window
         int endIndex = Math.Min(_membersCurrentPage * _membersPageSize, totalItems);
         if (PaginationInfoTextBlock != null)
         {
-            if (IsTopFrequentTopupFilterActive())
+            var isHiding = _hideInactiveMembers && string.IsNullOrWhiteSpace(_memberSearchKeyword);
+            var hiddenCount = (isHiding && _membersCacheResponse?.TotalAll != null && _membersCacheResponse.TotalAll > totalItems)
+                ? _membersCacheResponse.TotalAll.Value - totalItems
+                : 0;
+
+            if (IsTopFrequentTopupFilterActive() && _topFrequentPinnedCount > 0)
             {
-                var totalActive = _membersCacheResponse?.Total ?? totalItems;
-                PaginationInfoTextBlock.Text = $"Hiển thị {startIndex} - {endIndex} (Top {totalItems:N0} thường xuyên nạp / {totalActive:N0} hội viên)";
+                PaginationInfoTextBlock.Text = hiddenCount > 0
+                    ? $"Hiển thị {startIndex} - {endIndex} của {totalItems:N0} hội viên (Top {_topFrequentPinnedCount} thường nạp ở đầu • Ẩn {hiddenCount:N0} >30 ngày)"
+                    : $"Hiển thị {startIndex} - {endIndex} của {totalItems:N0} hội viên (Top {_topFrequentPinnedCount} thường nạp ở đầu)";
+            }
+            else if (hiddenCount > 0)
+            {
+                PaginationInfoTextBlock.Text = $"Hiển thị {startIndex} - {endIndex} của {totalItems:N0} hội viên hoạt động (Ẩn {hiddenCount:N0} >30 ngày)";
             }
             else
             {
-                var isHiding = _hideInactiveMembers && string.IsNullOrWhiteSpace(_memberSearchKeyword);
-                if (isHiding && _membersCacheResponse?.TotalAll != null && _membersCacheResponse.TotalAll > totalItems)
-                {
-                    int hiddenCount = _membersCacheResponse.TotalAll.Value - totalItems;
-                    PaginationInfoTextBlock.Text = $"Hiển thị {startIndex} - {endIndex} của {totalItems:N0} hội viên hoạt động (Ẩn {hiddenCount:N0} >30 ngày)";
-                }
-                else
-                {
-                    PaginationInfoTextBlock.Text = $"Hiển thị {startIndex} - {endIndex} của {totalItems:N0} hội viên";
-                }
+                PaginationInfoTextBlock.Text = $"Hiển thị {startIndex} - {endIndex} của {totalItems:N0} hội viên";
             }
         }
         
@@ -898,27 +917,27 @@ public partial class MainWindow : Window
         await TopupMemberByRowAsync(selectedMember);
     }
 
-    private async Task TopupMemberByRowAsync(MemberRow? selectedMember, decimal? ratePerHour = null)
+    private async Task<decimal?> TopupMemberByRowAsync(MemberRow? selectedMember, decimal? ratePerHour = null)
     {
         if (selectedMember is null)
         {
-            MessageBox.Show(I18n.PleaseSelectMember, "Server Admin", MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
+            MessageBox.Show(GetActiveDialogOwner(), I18n.PleaseSelectMember, "Server Admin", MessageBoxButton.OK, MessageBoxImage.Information);
+            return null;
         }
 
         _selectedMemberId = selectedMember.Id;
         var amount = await ShowTopupModalAsync(selectedMember, ratePerHour: ratePerHour);
         if (!amount.HasValue)
         {
-            return;
+            return null;
         }
 
         // TopupAmountTextBox.Text = amount.Value.ToString("0", CultureInfo.InvariantCulture);
 
         if (Math.Abs(amount.Value) <= 0)
         {
-            MessageBox.Show("Số tiền thao tác phải lớn hơn 0 VND.", "Server Admin", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
+            MessageBox.Show(GetActiveDialogOwner(), "Số tiền thao tác phải lớn hơn 0 VND.", "Server Admin", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return null;
         }
 
         HttpResponseMessage response;
@@ -948,8 +967,8 @@ public partial class MainWindow : Window
         if (!response.IsSuccessStatusCode)
         {
             var actionLabel = amount.Value >= 0 ? "Nạp tiền" : "Trừ tiền";
-            MessageBox.Show($"{actionLabel} thất bại ({(int)response.StatusCode})", "Server Admin", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
+            MessageBox.Show(GetActiveDialogOwner(), $"{actionLabel} thất bại ({(int)response.StatusCode})", "Server Admin", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return null;
         }
 
         if (amount.Value >= 0)
@@ -964,6 +983,7 @@ public partial class MainWindow : Window
         InvalidateMembersCache();
         await RefreshMembersAsync(forceRefresh: true);
         _ = RefreshTransactionLogsAsync();
+        return amount.Value;
     }
 
     private void ResetMemberModalTimer()
@@ -1022,7 +1042,21 @@ public partial class MainWindow : Window
         UpdateTopupMinutesRateHint();
         
         ResetMemberModalTimer();
+
+        // AdminChatWindow có Owner = MainWindow nên sẽ luôn đè lên overlay nằm trong MainWindow;
+        // tạm ẩn cửa sổ chat trong lúc mở popup nạp tiền rồi khôi phục lại ngay khi đóng.
+        foreach (Window w in Application.Current.Windows)
+        {
+            if (w is AdminChatWindow chatWindow && chatWindow.IsVisible)
+            {
+                _chatWindowHiddenForTopup = chatWindow;
+                chatWindow.Hide();
+                break;
+            }
+        }
+
         TopupModalOverlay.Visibility = Visibility.Visible;
+        Activate();
 
         _topupModalTcs = new TaskCompletionSource<decimal?>();
         UpdateTopupModalUi();
@@ -1145,6 +1179,15 @@ public partial class MainWindow : Window
         StopMemberModalTimer();
         TopupModalOverlay.Visibility = Visibility.Collapsed;
         TopupModalErrorTextBlock.Text = string.Empty;
+
+        var chatWindowToRestore = _chatWindowHiddenForTopup;
+        _chatWindowHiddenForTopup = null;
+        if (chatWindowToRestore != null && chatWindowToRestore.IsLoaded)
+        {
+            chatWindowToRestore.Show();
+            chatWindowToRestore.Activate();
+        }
+
         tcs.TrySetResult(amount);
     }
 

@@ -270,7 +270,7 @@
                 </StackPanel>
 
                 <!-- Close Button -->
-                <Button Grid.Column="1" Content="✕ Đóng" FontSize="14" FontWeight="SemiBold" Width="105" Height="42" Background="White" BorderBrush="#CBD5E1" BorderThickness="1.5" Foreground="#475569" Cursor="Hand" Margin="0,0,12,0" Click="CloseButton_Click">
+                <Button Grid.Column="1" Content="✕ Đóng" FontSize="14" FontWeight="SemiBold" Width="105" Height="42" Padding="10,0" Background="White" BorderBrush="#CBD5E1" BorderThickness="1.5" Foreground="#475569" Cursor="Hand" Margin="0,0,12,0" Click="CloseButton_Click">
                     <Button.Resources>
                         <Style TargetType="Border">
                             <Setter Property="CornerRadius" Value="8"/>

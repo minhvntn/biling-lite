@@ -33,6 +33,7 @@ public partial class MainWindow : Window
     internal readonly HttpClient _httpClient = new();
     internal readonly DispatcherTimer _healthTimer = new();
     private readonly DispatcherTimer _machinesTimer = new();
+    private readonly DispatcherTimer _screenMonitorTimer = new();
     private readonly DispatcherTimer _systemLogsTimer = new();
     private readonly DispatcherTimer _membersAutoRefreshTimer = new();
     private readonly DispatcherTimer _machineSearchDebounceTimer = new();
@@ -112,6 +113,7 @@ public partial class MainWindow : Window
     private bool _isLoadingBackupSettings;
     private bool _transactionReportInitialized;
     private TaskCompletionSource<decimal?>? _topupModalTcs;
+    private AdminChatWindow? _chatWindowHiddenForTopup;
     private readonly Stack<decimal> _topupModalHistory = new();
     private decimal _topupModalAmount;
     private bool _topupModalIsDeduct;
@@ -146,11 +148,53 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        ApplyResponsiveStartupWindowBounds();
         _httpClient.DefaultRequestHeaders.Add("X-API-KEY", "SmbSecureLANKey2026");
         Loaded += MainWindow_Loaded;
         Closing += MainWindow_Closing;
         Closed += MainWindow_Closed;
         PreviewMouseLeftButtonDown += MainWindow_PreviewMouseLeftButtonDown;
+    }
+
+    private void ApplyResponsiveStartupWindowBounds()
+    {
+        var workArea = SystemParameters.WorkArea;
+        if (workArea.Width <= 0 || workArea.Height <= 0)
+        {
+            return;
+        }
+
+        var safeMinWidth = Math.Min(MinWidth > 0 ? MinWidth : 1024.0, workArea.Width * 0.95);
+        var safeMinHeight = Math.Min(MinHeight > 0 ? MinHeight : 600.0, workArea.Height * 0.95);
+        MinWidth = Math.Max(640.0, Math.Round(safeMinWidth));
+        MinHeight = Math.Max(480.0, Math.Round(safeMinHeight));
+
+        var widthRatio = workArea.Width <= 1366.0 ? 0.96 : 0.94;
+        var heightRatio = workArea.Height <= 768.0 ? 0.96 : 0.94;
+
+        Width = Math.Clamp(Math.Round(workArea.Width * widthRatio), MinWidth, Math.Min(1550.0, workArea.Width));
+        Height = Math.Clamp(Math.Round(workArea.Height * heightRatio), MinHeight, Math.Min(900.0, workArea.Height));
+
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Left = workArea.Left + Math.Max(0.0, (workArea.Width - Width) / 2.0);
+        Top = workArea.Top + Math.Max(0.0, (workArea.Height - Height) / 2.0);
+    }
+
+    internal static void ClampWindowToWorkArea(Window window, double maxWidthRatio = 0.92, double maxHeightRatio = 0.90)
+    {
+        var workArea = SystemParameters.WorkArea;
+        if (workArea.Width <= 0 || workArea.Height <= 0)
+        {
+            return;
+        }
+
+        var maxWidth = Math.Max(320.0, Math.Round(workArea.Width * maxWidthRatio));
+        var maxHeight = Math.Max(240.0, Math.Round(workArea.Height * maxHeightRatio));
+
+        if (window.MinWidth > maxWidth) window.MinWidth = maxWidth;
+        if (window.MinHeight > maxHeight) window.MinHeight = maxHeight;
+        if (!double.IsNaN(window.Width) && window.Width > maxWidth) window.Width = maxWidth;
+        if (!double.IsNaN(window.Height) && window.Height > maxHeight) window.Height = maxHeight;
     }
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -254,12 +298,14 @@ public partial class MainWindow : Window
                 ShowOfflineMachinesMenuItem2.FontWeight = _showOfflineMachines ? FontWeights.Bold : FontWeights.Normal;
             }
             ApplyMachineColumnVisibilities();
+            SetMachineViewMode(_settings.MachineViewMode, persist: false);
             RevenueAnchorDatePicker.SelectedDate = DateTime.Today;
             WebsiteLogFromDatePicker.SelectedDate = DateTime.Today.AddDays(-1);
             WebsiteLogToDatePicker.SelectedDate = DateTime.Today;
             RefreshWebsiteLogMachineFilterOptions();
             InitializeSystemLogMachineFilter();
             _fontSizeInitialized = true;
+            ApplyUiFontSize(_settings.UiFontSize);
             if (AppFontFamilyComboBox is not null)
             {
                 foreach (ComboBoxItem item in AppFontFamilyComboBox.Items)
@@ -318,6 +364,10 @@ public partial class MainWindow : Window
             _machinesTimer.Interval = TimeSpan.FromSeconds(Math.Max(2, _settings.MachineRefreshSeconds));
             _machinesTimer.Tick += MachinesTimer_Tick;
             _machinesTimer.Start();
+
+            _screenMonitorTimer.Interval = TimeSpan.FromSeconds(5);
+            _screenMonitorTimer.Tick += ScreenMonitorTimer_Tick;
+            UpdateScreenMonitorTimerState();
 
             _systemLogsTimer.Interval = TimeSpan.FromSeconds(Math.Max(3, _settings.MachineRefreshSeconds));
             _systemLogsTimer.Tick += SystemLogsTimer_Tick;
@@ -432,8 +482,15 @@ public partial class MainWindow : Window
             VipTab.Visibility = Visibility.Collapsed;
             StatisticsTabItem.Visibility = Visibility.Collapsed;
             MiniGameTabItem.Visibility = Visibility.Collapsed;
-            SettingsTab.Visibility = Visibility.Collapsed;
-            AdminTab.Visibility = Visibility.Collapsed;
+            if (SettingsTab != null) SettingsTab.Visibility = Visibility.Collapsed;
+            if (AdminTab != null) AdminTab.Visibility = Visibility.Collapsed;
+
+            // Nhân viên: Ẩn menu Hệ thống
+            if (SystemTopMenuItem != null) SystemTopMenuItem.Visibility = Visibility.Collapsed;
+            if (SystemVipMenuItem != null) SystemVipMenuItem.Visibility = Visibility.Collapsed;
+            if (SystemGamesMenuItem != null) SystemGamesMenuItem.Visibility = Visibility.Collapsed;
+            if (SystemBlockMenuItem != null) SystemBlockMenuItem.Visibility = Visibility.Collapsed;
+            if (SystemComboMenuItem != null) SystemComboMenuItem.Visibility = Visibility.Collapsed;
             
             // Hide sensitive financial info
             StatTotalTopupCardBorder.Visibility = Visibility.Collapsed;
@@ -554,6 +611,9 @@ public partial class MainWindow : Window
             if (SettingsTab != null) SettingsTab.Visibility = Visibility.Collapsed;
             if (AdminTab != null) AdminTab.Visibility = Visibility.Collapsed;
 
+            // Bản Lite (hoặc chưa đăng nhập): Ẩn hoàn toàn menu Hệ thống trên thanh bar
+            if (SystemTopMenuItem != null) SystemTopMenuItem.Visibility = Visibility.Collapsed;
+
             // Bản Lite: Ẩn 3 cột Ngày, IP, Nhóm bên tab Máy trạm
             ApplyMachineColumnVisibilities();
 
@@ -610,11 +670,11 @@ public partial class MainWindow : Window
             if (LogsTabItem != null) LogsTabItem.Visibility = Visibility.Visible;
             if (GroupsTab != null) GroupsTab.Visibility = Visibility.Visible;
             if (ServicesTab != null) ServicesTab.Visibility = Visibility.Visible;
-            if (BlockTab != null) BlockTab.Visibility = Visibility.Visible;
-            if (VipTab != null) VipTab.Visibility = Visibility.Visible;
-            if (ComboTab != null) ComboTab.Visibility = Visibility.Visible;
+            if (BlockTab != null) BlockTab.Visibility = Visibility.Collapsed;
+            if (VipTab != null) VipTab.Visibility = Visibility.Collapsed;
+            if (ComboTab != null) ComboTab.Visibility = Visibility.Collapsed;
             if (StatisticsTabItem != null) StatisticsTabItem.Visibility = Visibility.Visible;
-            if (MiniGameTabItem != null) MiniGameTabItem.Visibility = Visibility.Visible;
+            if (MiniGameTabItem != null) MiniGameTabItem.Visibility = Visibility.Collapsed;
             if (SettingsTab != null) SettingsTab.Visibility = Visibility.Visible;
             if (AdminTab != null) AdminTab.Visibility = Visibility.Visible;
 
@@ -634,6 +694,12 @@ public partial class MainWindow : Window
 
             // Bản Pro: Khôi phục hiển thị widget Chatbot AI nếu đang được bật
             UpdateChatbotWidgetVisibility();
+
+            if (SystemTopMenuItem != null) SystemTopMenuItem.Visibility = AdminSession.IsLoggedIn ? Visibility.Visible : Visibility.Collapsed;
+            if (SystemVipMenuItem != null) SystemVipMenuItem.Visibility = Visibility.Visible;
+            if (SystemGamesMenuItem != null) SystemGamesMenuItem.Visibility = Visibility.Visible;
+            if (SystemBlockMenuItem != null) SystemBlockMenuItem.Visibility = Visibility.Visible;
+            if (SystemComboMenuItem != null) SystemComboMenuItem.Visibility = Visibility.Visible;
 
             // Áp dụng giới hạn vai trò nhân viên nếu có
             ApplyUserRoleRestrictions();
@@ -744,6 +810,7 @@ public partial class MainWindow : Window
     {
         _healthTimer.Stop();
         _machinesTimer.Stop();
+        _screenMonitorTimer.Stop();
         _systemLogsTimer.Stop();
         _membersAutoRefreshTimer.Stop();
         _machineSearchDebounceTimer.Stop();
@@ -761,6 +828,52 @@ public partial class MainWindow : Window
         }
 
         await RefreshMachinesAsync();
+    }
+
+    private void SystemVipMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        OpenSystemFeatureTab(VipTab, requiresAdmin: true);
+    }
+
+    private void SystemGamesMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        OpenSystemFeatureTab(MiniGameTabItem, requiresAdmin: true);
+    }
+
+    private void SystemBlockMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        OpenSystemFeatureTab(BlockTab, requiresAdmin: false);
+    }
+
+    private void SystemComboMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        OpenSystemFeatureTab(ComboTab, requiresAdmin: false);
+    }
+
+    private void OpenSystemFeatureTab(TabItem? targetTab, bool requiresAdmin)
+    {
+        if (!AdminSession.IsLoggedIn)
+        {
+            MessageBox.Show(this, "Vui lòng đăng nhập tài khoản quản trị để sử dụng tính năng này.", "Server Admin", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (_settings.IsLiteMode)
+        {
+            MessageBox.Show(this, "Tính năng này chỉ khả dụng ở Bản Pro. Vui lòng chuyển sang Bản Pro để sử dụng.", "Server Admin", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (requiresAdmin && AdminSession.CurrentUserRole == "STAFF")
+        {
+            MessageBox.Show(this, "Tài khoản nhân viên không có quyền truy cập mục này.", "Server Admin", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (targetTab == null || MainTabControl == null) return;
+
+        EnsureProTabsInitialized();
+        MainTabControl.SelectedItem = targetTab;
     }
 
     private async void MainTabControl_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -820,6 +933,8 @@ public partial class MainWindow : Window
                     }
                 }
             }
+
+            UpdateScreenMonitorTimerState(triggerImmediate: IsMachinesTabActive());
         }
         else if (e.Source == LogsTabControl)
         {
@@ -984,6 +1099,7 @@ public partial class MainWindow : Window
             _ = LoadDatabaseStorageStatsAsync();
             _ = LoadPendingMemberWithdrawRequestsAsync();
             _ = LoadPendingMemberTopupRequestsAsync();
+            _ = RefreshTotalChatUnreadBadgeAsync();
 
             AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] ✅ Tải lại toàn bộ dữ liệu từ server thành công.");
 
@@ -1147,8 +1263,16 @@ public partial class MainWindow : Window
         var hit = e.OriginalSource as DependencyObject;
         if (hit == null) return;
 
-        // If clicking inside the member detail sidebar, do NOT clear selection or auto close
+        // If clicking inside the member detail sidebar or machine detail sidebar, do NOT clear selection or auto close
         if (MemberDetailSidebarBorder != null && IsVisualChildOf(hit, MemberDetailSidebarBorder))
+        {
+            return;
+        }
+        if (MachineDetailSidebarBorder != null && IsVisualChildOf(hit, MachineDetailSidebarBorder))
+        {
+            return;
+        }
+        if (HasAncestorMachineRow(hit))
         {
             return;
         }
@@ -1244,31 +1368,98 @@ public partial class MainWindow : Window
         }
     }
 
-    public AdminChatWindow OpenOrActivateAdminChatWindow(string pcId, string pcName, bool isUserAction = true)
-    {
-        if (string.IsNullOrWhiteSpace(pcId)) return null!;
+    internal IReadOnlyList<MachineRow> GetAllMachinesSnapshot() => _allMachineRows.ToList();
 
-        // 1. Kiểm tra xem đã có cửa sổ AdminChatWindow nào đang mở cho máy này chưa
+    private Window GetActiveDialogOwner()
+    {
         foreach (Window w in Application.Current.Windows)
         {
-            if (w is AdminChatWindow existing && string.Equals(existing.PcId, pcId, StringComparison.OrdinalIgnoreCase))
+            if (w is AdminChatWindow chatWindow && chatWindow.IsVisible)
             {
-                if (existing.WindowState == WindowState.Minimized)
-                {
-                    existing.WindowState = WindowState.Normal;
-                }
-                if (isUserAction)
-                {
-                    existing.Activate();
-                    existing.Focus();
-                }
-                _ = existing.ReloadMessagesAsync();
-                return existing;
+                return chatWindow;
+            }
+        }
+        return this;
+    }
+
+    internal async Task<(string? MemberName, decimal? Amount)> TopupFromChatModalAsync(string pcId)
+    {
+        var machine = _allMachineRows.FirstOrDefault(m => string.Equals(m.Id, pcId, StringComparison.OrdinalIgnoreCase));
+        if (machine == null) return (null, null);
+        var (member, amount) = await TopupActiveMemberFromMachineAsync(machine);
+        return (member?.Username, amount);
+    }
+
+    internal async Task RefreshTotalChatUnreadBadgeAsync()
+    {
+        try
+        {
+            var res = await _httpClient.GetFromJsonAsync<Models.SupportUnreadCountDto>(BuildApiUrl("/pcs/support-messages/unread-count"));
+            var count = res?.Count ?? 0;
+            Dispatcher.Invoke(() => ApplyChatUnreadBadgeCount(count));
+        }
+        catch
+        {
+            // Ignore transient unread polling errors
+        }
+    }
+
+    private void ApplyChatUnreadBadgeCount(int count)
+    {
+        if (ChatLauncherUnreadBadge == null || ChatLauncherUnreadText == null) return;
+
+        if (count > 0)
+        {
+            ChatLauncherUnreadText.Text = count > 99 ? "99+" : count.ToString();
+            ChatLauncherUnreadBadge.Visibility = Visibility.Visible;
+            if (ChatLauncherButton != null)
+            {
+                ChatLauncherButton.Tag = "HasUnread";
+            }
+        }
+        else
+        {
+            ChatLauncherUnreadBadge.Visibility = Visibility.Collapsed;
+            if (ChatLauncherButton != null)
+            {
+                ChatLauncherButton.Tag = null;
+            }
+            _lastChatNotificationPcId = null;
+            _lastChatNotificationPcName = null;
+        }
+    }
+
+    public AdminChatWindow OpenOrActivateAdminChatWindow(string? pcId = null, string? pcName = null, bool isUserAction = true)
+    {
+        AdminChatWindow? existingWindow = null;
+        foreach (Window w in Application.Current.Windows)
+        {
+            if (w is AdminChatWindow existing)
+            {
+                existingWindow = existing;
+                break;
             }
         }
 
-        // 2. Chưa có thì mới tạo 1 cửa sổ mới duy nhất
-        var window = new AdminChatWindow(this, pcId, pcName)
+        if (existingWindow != null)
+        {
+            if (existingWindow.WindowState == WindowState.Minimized)
+            {
+                existingWindow.WindowState = WindowState.Normal;
+            }
+            if (!string.IsNullOrWhiteSpace(pcId))
+            {
+                _ = existingWindow.SelectPcAsync(pcId);
+            }
+            if (isUserAction)
+            {
+                existingWindow.Activate();
+                existingWindow.Focus();
+            }
+            return existingWindow;
+        }
+
+        var window = new AdminChatWindow(this, pcId)
         {
             Owner = this
         };
@@ -1279,6 +1470,15 @@ public partial class MainWindow : Window
             window.Focus();
         }
         return window;
+    }
+
+    private void ChatLauncherButton_Click(object sender, RoutedEventArgs e)
+    {
+        var targetPcId = _lastChatNotificationPcId;
+        var targetPcName = _lastChatNotificationPcName;
+        _lastChatNotificationPcId = null;
+        _lastChatNotificationPcName = null;
+        OpenOrActivateAdminChatWindow(targetPcId, targetPcName, isUserAction: true);
     }
 
     private void ContextChatMenuItem_Click(object sender, RoutedEventArgs e)
@@ -1296,16 +1496,5 @@ public partial class MainWindow : Window
 
     internal string? _lastChatNotificationPcId;
     internal string? _lastChatNotificationPcName;
-
-    private void ChatNotificationPopupBorder_MouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
-    {
-        e.Handled = true;
-        ChatNotificationPopupBorder.Visibility = Visibility.Collapsed;
-        
-        if (!string.IsNullOrEmpty(_lastChatNotificationPcId))
-        {
-            OpenOrActivateAdminChatWindow(_lastChatNotificationPcId, _lastChatNotificationPcName ?? "PC", isUserAction: true);
-        }
-    }
 }
 

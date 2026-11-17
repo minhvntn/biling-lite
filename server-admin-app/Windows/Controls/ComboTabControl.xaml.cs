@@ -46,7 +46,7 @@ namespace Server.Admin.App.Windows.Controls
             public int validityDays { get; set; }
 
             public string PriceFormatted => $"{price:N0} đ";
-            public string ExpiresFormatted => expiresAt.ToString("dd/MM/yyyy HH:mm");
+            public string ExpiresFormatted => expiresAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm");
             public string TimeRangeText => !string.IsNullOrEmpty(startTime) && !string.IsNullOrEmpty(endTime) ? $"{startTime} - {endTime}" : "Khung giờ linh hoạt";
         }
 
@@ -62,9 +62,16 @@ namespace Server.Admin.App.Windows.Controls
             public DateTime createdAt { get; set; }
             public DateTime? comboExpiresAt { get; set; }
 
-            public string comboName => !string.IsNullOrWhiteSpace(fullName) ? fullName.Replace("Combo ", "") : "Combo";
+            public string comboName =>
+                string.IsNullOrWhiteSpace(fullName)
+                    ? "Combo"
+                    : fullName.StartsWith("Combo ", StringComparison.OrdinalIgnoreCase)
+                        ? fullName.Substring(6).Trim()
+                        : fullName;
             public string displayPassword => !string.IsNullOrWhiteSpace(plainPassword) ? plainPassword : "****";
-            public bool isAvailable => comboExpiresAt.HasValue && comboExpiresAt.Value > DateTime.Now;
+            public string createdAtFormatted => createdAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm");
+            public string expiresAtFormatted => comboExpiresAt.HasValue ? comboExpiresAt.Value.ToLocalTime().ToString("dd/MM/yyyy HH:mm") : string.Empty;
+            public bool isAvailable => comboExpiresAt.HasValue && comboExpiresAt.Value.ToLocalTime() > DateTime.Now;
             public string status => isAvailable ? "Khả dụng" : "Đã hết hạn";
             public string statusBg => isAvailable ? "#ECFDF5" : "#F1F5F9";
             public string statusFg => isAvailable ? "#047857" : "#64748B";
@@ -113,10 +120,7 @@ namespace Server.Admin.App.Windows.Controls
             }
             else if (idx == 2)
             {
-                if (_preGeneratedCombos.Count == 0)
-                {
-                    _ = LoadOrGeneratePreCombosAsync();
-                }
+                _ = LoadOrGeneratePreCombosAsync();
             }
         }
 
@@ -295,7 +299,7 @@ namespace Server.Admin.App.Windows.Controls
                             StringBuilder sb = new StringBuilder();
                             sb.AppendLine("=== THẺ COMBO ĐÃ BÁN ===");
                             sb.AppendLine($"Gói: {generated[0].comboName}");
-                            sb.AppendLine($"Hạn dùng đến: {generated[0].expiresAt:dd/MM/yyyy HH:mm}");
+                            sb.AppendLine($"Hạn dùng đến: {generated[0].expiresAt.ToLocalTime():dd/MM/yyyy HH:mm}");
                             sb.AppendLine("--------------------------------");
 
                             foreach (var acc in generated)
@@ -523,20 +527,27 @@ namespace Server.Admin.App.Windows.Controls
                     var result = await response.Content.ReadFromJsonAsync<ComboCardResponse>();
                     if (result?.items != null)
                     {
-                        var validCombos = result.items.Where(c => c.comboExpiresAt != null && c.comboExpiresAt > DateTime.Now).ToList();
+                        var validCombos = result.items.Where(c => c.comboExpiresAt != null && c.comboExpiresAt.Value.ToLocalTime() > DateTime.Now).ToList();
                         if (validCombos.Count > 0)
                         {
+                            if (_combosList.Count == 0)
+                            {
+                                await LoadCombosAsync();
+                            }
+
                             needsGeneration = false;
                             foreach (var vc in validCombos)
                             {
+                                var pkg = _combosList.FirstOrDefault(p => string.Equals(p.name, vc.comboName, StringComparison.OrdinalIgnoreCase));
                                 _preGeneratedCombos.Add(new GeneratedCombo
                                 {
                                     comboName = vc.comboName,
                                     username = vc.username,
                                     password = string.IsNullOrWhiteSpace(vc.plainPassword) ? "***" : vc.plainPassword,
-                                    expiresAt = vc.comboExpiresAt ?? DateTime.Now,
-                                    price = 0,
-                                    startTime = "N/A"
+                                    expiresAt = (vc.comboExpiresAt ?? DateTime.Now).ToLocalTime(),
+                                    price = pkg?.price ?? 0,
+                                    startTime = pkg?.startTime ?? string.Empty,
+                                    endTime = pkg?.endTime ?? string.Empty
                                 });
                             }
                         }
@@ -590,6 +601,17 @@ namespace Server.Admin.App.Windows.Controls
             if (GridPreGeneratedCombos.SelectedItem is GeneratedCombo selected)
             {
                 var popup = new ComboCardInfoPopup(selected.comboName, selected.username, selected.password, selected.expiresAt);
+                popup.Owner = Window.GetWindow(this);
+                popup.ShowModal();
+            }
+        }
+
+        private void GridComboCards_MouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        {
+            if (GridComboCards.SelectedItem is ComboCardItem selected)
+            {
+                var exp = (selected.comboExpiresAt ?? DateTime.Now).ToLocalTime();
+                var popup = new ComboCardInfoPopup(selected.comboName, selected.username, selected.displayPassword, exp);
                 popup.Owner = Window.GetWindow(this);
                 popup.ShowModal();
             }
