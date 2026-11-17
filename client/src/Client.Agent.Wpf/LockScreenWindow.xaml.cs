@@ -17,7 +17,22 @@ public partial class LockScreenWindow : Window
 
     private const int WH_KEYBOARD_LL = 13;
     private const int WM_KEYDOWN = 0x0100;
+    private const int WM_KEYUP = 0x0101;
     private const int WM_SYSKEYDOWN = 0x0104;
+    private const int WM_SYSKEYUP = 0x0105;
+
+    private const int VK_TAB = 0x09;
+    private const int VK_ESCAPE = 0x1B;
+    private const int VK_SPACE = 0x20;
+    private const int VK_LWIN = 0x5B;
+    private const int VK_RWIN = 0x5C;
+    private const int VK_APPS = 0x5D;
+    private const int VK_F4 = 0x73;
+    private const int VK_CONTROL = 0x11;
+    private const int VK_MENU = 0x12;
+
+    [DllImport("user32.dll")]
+    private static extern short GetKeyState(int nVirtKey);
 
     private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
     private LowLevelKeyboardProc? _keyboardProc;
@@ -39,6 +54,7 @@ public partial class LockScreenWindow : Window
     private bool _allowClose;
     private bool _isAuthenticating;
     private bool _manualUnlockMode;
+    private volatile bool _isLocked;
     private string _backgroundMode = "none";
     private string _backgroundSource = string.Empty;
     private int _slideshowIntervalSeconds = 5;
@@ -129,20 +145,55 @@ public partial class LockScreenWindow : Window
 
     private IntPtr KeyboardHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0 && (wParam == (IntPtr)WM_KEYDOWN || wParam == (IntPtr)WM_SYSKEYDOWN))
+        if (nCode >= 0 && _isLocked)
         {
-            try
+            var msg = wParam.ToInt32();
+            if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYUP)
             {
-                Dispatcher.BeginInvoke(() =>
+                var vkCode = (uint)Marshal.ReadInt32(lParam);
+                var flags = (uint)Marshal.ReadInt32(lParam, 8);
+                var isAltDown = (flags & 0x20) != 0 || (GetKeyState(VK_MENU) & 0x8000) != 0;
+                var isCtrlDown = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+
+                var isBlocked = false;
+
+                // 1. Chặn phím Windows (Start Menu, Win+D, Win+R, Win+X, Win+Tab, v.v.) & phím Context Menu (Apps)
+                if (vkCode == VK_LWIN || vkCode == VK_RWIN || vkCode == VK_APPS)
                 {
-                    if (this.IsVisible)
+                    isBlocked = true;
+                }
+                // 2. Chặn các tổ hợp Alt nguy hiểm (Alt+Tab chuyển app, Alt+Esc, Alt+F4 đóng màn hình, Alt+Space menu hệ thống)
+                else if (isAltDown && (vkCode == VK_TAB || vkCode == VK_ESCAPE || vkCode == VK_F4 || vkCode == VK_SPACE))
+                {
+                    isBlocked = true;
+                }
+                // 3. Chặn các tổ hợp Ctrl nguy hiểm (Ctrl+Esc mở Start menu, Ctrl+Shift+Esc mở Task Manager)
+                else if (isCtrlDown && vkCode == VK_ESCAPE)
+                {
+                    isBlocked = true;
+                }
+
+                if (isBlocked)
+                {
+                    return (IntPtr)1; // Nuốt phím hoàn toàn, ngăn chặn Windows và các app khác nhận sự kiện
+                }
+
+                if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN)
+                {
+                    try
                     {
-                        ResetIdleTimer();
+                        Dispatcher.BeginInvoke(() =>
+                        {
+                            if (this.IsVisible)
+                            {
+                                ResetIdleTimer();
+                            }
+                        });
                     }
-                });
-            }
-            catch
-            {
+                    catch
+                    {
+                    }
+                }
             }
         }
 
@@ -384,11 +435,13 @@ public partial class LockScreenWindow : Window
         
         _idleTimer.Stop();
         MainContentCard.Visibility = Visibility.Collapsed;
+        _isLocked = true;
         StartKeyboardHook();
     }
 
     public new void Hide()
     {
+        _isLocked = false;
         StopKeyboardHook();
         base.Hide();
         
@@ -419,7 +472,6 @@ public partial class LockScreenWindow : Window
 
         // Prevent users from closing the lock overlay directly.
         e.Cancel = true;
-        Hide();
     }
 
     protected override void OnClosed(System.EventArgs e)

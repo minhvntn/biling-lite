@@ -282,6 +282,7 @@ public static decimal PricingStep { get; set; } = 1000m;
         
         // Reapply member info to trigger animation suspension or resumption
         SetMemberInfo(_currentUsername, _currentRank, _currentMemberType, _currentAvatarId, _currentComboExpiresAt);
+        UpdateCollapsedActionsVisibility();
     }
 
     private void MainWindow_StateChanged(object? sender, EventArgs e)
@@ -525,7 +526,7 @@ public static decimal PricingStep { get; set; } = 1000m;
 
         var trimmed = groupName.Trim();
         MachineGroupBadgeBorder.Visibility = Visibility.Visible;
-        MachineGroupNameTextBlock.Text = trimmed;
+        MachineGroupBadgeBorder.ToolTip = $"Nhóm máy trạm: {trimmed}";
 
         var lower = trimmed.ToLowerInvariant();
         if (lower.Contains("vip") || lower.Contains("pro"))
@@ -535,6 +536,7 @@ public static decimal PricingStep { get; set; } = 1000m;
             MachineGroupBadgeBorder.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#FBBF24"));
             MachineGroupBadgeBorder.BorderThickness = new Thickness(1);
             MachineGroupIconTextBlock.Text = "👑";
+            MachineGroupNameTextBlock.Text = lower == "vip" ? "Máy VIP" : trimmed;
             MachineGroupNameTextBlock.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#B45309"));
         }
         else if (lower.Contains("thi đấu") || lower.Contains("arena") || lower.Contains("esport"))
@@ -1240,6 +1242,7 @@ public static decimal PricingStep { get; set; } = 1000m;
         if (_isAdminSession)
         {
             ActionButtonsGrid.Columns = 1;
+            UpdateCollapsedActionsVisibility();
             return;
         }
         int visibleCount = 0;
@@ -1251,6 +1254,33 @@ public static decimal PricingStep { get; set; } = 1000m;
             }
         }
         ActionButtonsGrid.Columns = visibleCount < 4 ? 1 : 3;
+        UpdateCollapsedActionsVisibility();
+    }
+
+    private void UpdateCollapsedActionsVisibility()
+    {
+        if (CollapsedActionsGrid == null) return;
+        if (!_isCollapsed || _isAdminSession)
+        {
+            CollapsedActionsGrid.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        bool showGame = GameLauncherActionButton == null || GameLauncherActionButton.Visibility == Visibility.Visible;
+        bool showServices = ServicesActionButton == null || ServicesActionButton.Visibility == Visibility.Visible;
+
+        if (CollapsedGameLauncherButton != null)
+        {
+            CollapsedGameLauncherButton.Visibility = showGame ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (CollapsedServicesButton != null)
+        {
+            CollapsedServicesButton.Visibility = showServices ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        int visibleCount = (showGame ? 1 : 0) + (showServices ? 1 : 0);
+        CollapsedActionsGrid.Columns = Math.Max(1, visibleCount);
+        CollapsedActionsGrid.Visibility = visibleCount > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     public void AllowShutdown()
@@ -2048,21 +2078,35 @@ public static decimal PricingStep { get; set; } = 1000m;
 
     private void UpdateServiceBadgeUi()
     {
-        if (ServicesBadgeBorder is null || ServicesBadgeTextBlock is null)
+        if (ServicesBadgeBorder is not null && ServicesBadgeTextBlock is not null)
         {
-            return;
+            if (_serviceOrderCount <= 0)
+            {
+                ServicesBadgeBorder.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                ServicesBadgeBorder.Visibility = Visibility.Visible;
+                ServicesBadgeTextBlock.Text = _serviceOrderCount > 99
+                    ? "99+"
+                    : _serviceOrderCount.ToString(CultureInfo.InvariantCulture);
+            }
         }
 
-        if (_serviceOrderCount <= 0)
+        if (CollapsedServicesBadgeBorder is not null && CollapsedServicesBadgeTextBlock is not null)
         {
-            ServicesBadgeBorder.Visibility = Visibility.Collapsed;
-            return;
+            if (_serviceOrderCount <= 0)
+            {
+                CollapsedServicesBadgeBorder.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                CollapsedServicesBadgeBorder.Visibility = Visibility.Visible;
+                CollapsedServicesBadgeTextBlock.Text = _serviceOrderCount > 99
+                    ? "99+"
+                    : _serviceOrderCount.ToString(CultureInfo.InvariantCulture);
+            }
         }
-
-        ServicesBadgeBorder.Visibility = Visibility.Visible;
-        ServicesBadgeTextBlock.Text = _serviceOrderCount > 99
-            ? "99+"
-            : _serviceOrderCount.ToString(CultureInfo.InvariantCulture);
     }
 
 
@@ -2213,6 +2257,8 @@ public static decimal PricingStep { get; set; } = 1000m;
     {
         Dispatcher.Invoke(() => UpdateVpnUi(status));
     }
+
+    private LinearGradientBrush? VpnIconBrush => VpnIconPath?.Stroke as LinearGradientBrush;
 
     private void UpdateVpnUi(VpnStatus status)
     {

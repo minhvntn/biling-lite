@@ -4,7 +4,9 @@ using System.Drawing;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Net.Sockets;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -33,7 +35,15 @@ static class Program
         {
             try
             {
-                InstallCore(targetPath, createDesktop: true, addFirewall: true, null);
+                InstallCore(
+                    targetPath: targetPath,
+                    autoInstallPrereqs: true,
+                    initDatabase: true,
+                    autoStartup: true,
+                    createDesktop: true,
+                    addFirewall: true,
+                    reportProgress: null
+                );
             }
             catch (Exception ex)
             {
@@ -48,6 +58,9 @@ static class Program
 
     public static void InstallCore(
         string targetPath,
+        bool autoInstallPrereqs,
+        bool initDatabase,
+        bool autoStartup,
         bool createDesktop,
         bool addFirewall,
         Action<int, string>? reportProgress)
@@ -71,6 +84,9 @@ static class Program
             throw new FileNotFoundException("Không tìm thấy tệp gói cài đặt (payload.zip)!");
         }
 
+        // =====================================================================
+        // 1. GIẢI NÉN TẬP TIN MÁY CHỦ
+        // =====================================================================
         using (zipStream)
         using (var archive = new ZipArchive(zipStream, ZipArchiveMode.Read))
         {
@@ -85,7 +101,7 @@ static class Program
             foreach (var entry in archive.Entries)
             {
                 count++;
-                int percent = 10 + (int)((float)count / total * 75);
+                int percent = 5 + (int)((float)count / total * 25);
                 reportProgress?.Invoke(percent, $"Đang giải nén: {entry.Name}");
 
                 var destPath = Path.Combine(targetPath, entry.FullName);
@@ -105,25 +121,82 @@ static class Program
             }
         }
 
+        var backendDir = Path.Combine(targetPath, "Backend");
         var adminExe = Path.Combine(targetPath, "Server-Admin-App", "Server.Admin.App.exe");
         if (!File.Exists(adminExe))
         {
             adminExe = Path.Combine(targetPath, "Server.Admin.App.exe");
         }
 
-        // Tạo shortcut Desktop
-        if (createDesktop && File.Exists(adminExe))
+        // =====================================================================
+        // 2. TỰ ĐỘNG KIỂM TRA & CÀI ĐẶT NODE.JS (NẾU THIẾU)
+        // =====================================================================
+        if (autoInstallPrereqs)
         {
-            reportProgress?.Invoke(90, "Đang tạo biểu tượng ngoài Desktop...");
-            var desktopFolder = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
-            var shortcutPath = Path.Combine(desktopFolder, "Quản Lý Phòng Net (Server Admin).lnk");
-            CreateShortcut(shortcutPath, adminExe, Path.GetDirectoryName(adminExe)!, "ServerManager Billing - Quản trị máy chủ phòng net");
+            reportProgress?.Invoke(35, "Đang kiểm tra môi trường Node.js...");
+            if (!IsCommandAvailable("node"))
+            {
+                reportProgress?.Invoke(38, "Đang tự động cài đặt Node.js LTS (qua Microsoft winget)...");
+                RunCommandWait("winget", "install OpenJS.NodeJS.LTS --silent --accept-source-agreements --accept-package-agreements", 180000);
+            }
         }
 
-        // Tường lửa Windows
+        // =====================================================================
+        // 3. TỰ ĐỘNG KIỂM TRA & CÀI ĐẶT POSTGRESQL 16 (NẾU THIẾU)
+        // =====================================================================
+        if (autoInstallPrereqs)
+        {
+            reportProgress?.Invoke(48, "Đang kiểm tra Cơ sở dữ liệu PostgreSQL (cổng 5432)...");
+            bool isPgReady = IsPortOpen("127.0.0.1", 5432);
+            if (!isPgReady)
+            {
+                RunPowerShell("Get-Service *postgres* -ErrorAction SilentlyContinue | Start-Service");
+                Thread.Sleep(2000);
+                isPgReady = IsPortOpen("127.0.0.1", 5432);
+            }
+
+            if (!isPgReady)
+            {
+                reportProgress?.Invoke(52, "Đang tự động tải & cài đặt PostgreSQL 16 (vui lòng đợi 1-2 phút)...");
+                RunCommandWait("winget", "install PostgreSQL.PostgreSQL.16 --silent --accept-source-agreements --accept-package-agreements", 300000);
+
+                // Thử kích hoạt dịch vụ và đợi cổng 5432 mở
+                for (int i = 0; i < 15; i++)
+                {
+                    Thread.Sleep(2000);
+                    if (IsPortOpen("127.0.0.1", 5432))
+                    {
+                        isPgReady = true;
+                        break;
+                    }
+                    RunPowerShell("Get-Service *postgres* -ErrorAction SilentlyContinue | Start-Service");
+                }
+            }
+        }
+
+        // =====================================================================
+        // 4. TỰ ĐỘNG KHỞI TẠO CƠ SỞ DỮ LIỆU & BẢNG HỆ THỐNG (PRISMA)
+        // =====================================================================
+        if (initDatabase && Directory.Exists(backendDir))
+        {
+            reportProgress?.Invoke(70, "Đang kiểm tra thư viện Backend...");
+            var nodeModules = Path.Combine(backendDir, "node_modules");
+            if (!Directory.Exists(nodeModules))
+            {
+                reportProgress?.Invoke(74, "Đang cài đặt thư viện cần thiết (npm install)...");
+                RunCommandWait("cmd.exe", "/c npm install --omit=dev", 180000, backendDir);
+            }
+
+            reportProgress?.Invoke(82, "Đang khởi tạo các bảng dữ liệu máy chủ (Prisma db push)...");
+            RunCommandWait("cmd.exe", "/c npx prisma generate && npx prisma db push", 120000, backendDir);
+        }
+
+        // =====================================================================
+        // 5. TƯỜNG LỬA WINDOWS
+        // =====================================================================
         if (addFirewall)
         {
-            reportProgress?.Invoke(95, "Đang mở cổng Tường lửa Windows (39090, 5400, 5432)...");
+            reportProgress?.Invoke(88, "Đang mở cổng Tường lửa Windows (39090, 5400, 5432)...");
             try
             {
                 RunCommand("netsh", "advfirewall firewall add rule name=\"ServerManager Backend API (39090)\" dir=in action=allow protocol=TCP localport=39090");
@@ -137,7 +210,75 @@ static class Program
             catch { }
         }
 
-        reportProgress?.Invoke(100, "Cài đặt máy chủ hoàn tất!");
+        // =====================================================================
+        // 6. TỰ ĐỘNG KHỞI ĐỘNG CÙNG WINDOWS (BACKEND SERVICE)
+        // =====================================================================
+        if (autoStartup && Directory.Exists(backendDir))
+        {
+            reportProgress?.Invoke(92, "Đang thiết lập tự động khởi động cùng Windows...");
+            var startBat = Path.Combine(backendDir, "start_backend.bat");
+            if (!File.Exists(startBat))
+            {
+                var content = "@echo off\r\nchcp 65001 >nul\r\ncd /d \"%~dp0\"\r\nnode dist/src/main.js\r\n";
+                File.WriteAllText(startBat, content);
+            }
+
+            var startupFolder = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
+            var startupShortcut = Path.Combine(startupFolder, "ServerManager_Backend.lnk");
+            CreateShortcut(startupShortcut, startBat, backendDir, "ServerManager Billing Backend Service");
+        }
+
+        // =====================================================================
+        // 7. TẠO BIỂU TƯỢNG DESKTOP
+        // =====================================================================
+        if (createDesktop && File.Exists(adminExe))
+        {
+            reportProgress?.Invoke(96, "Đang tạo biểu tượng ngoài Desktop...");
+            var desktopFolder = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+            var shortcutPath = Path.Combine(desktopFolder, "Quản Lý Phòng Net (Server Admin).lnk");
+            CreateShortcut(shortcutPath, adminExe, Path.GetDirectoryName(adminExe)!, "ServerManager Billing - Quản trị máy chủ phòng net");
+        }
+
+        reportProgress?.Invoke(100, "🎉 Cài đặt máy chủ hoàn tất từ A - Z!");
+    }
+
+    public static bool IsPortOpen(string host, int port, int timeoutMs = 1500)
+    {
+        try
+        {
+            using var client = new TcpClient();
+            var result = client.BeginConnect(host, port, null, null);
+            bool success = result.AsyncWaitHandle.WaitOne(timeoutMs);
+            if (success)
+            {
+                client.EndConnect(result);
+                return true;
+            }
+            return false;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static bool IsCommandAvailable(string command)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo("cmd.exe", $"/c where {command}")
+            {
+                CreateNoWindow = true,
+                UseShellExecute = false
+            };
+            using var p = Process.Start(psi);
+            p?.WaitForExit(3000);
+            return p?.ExitCode == 0;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static void RunCommand(string fileName, string args)
@@ -150,7 +291,42 @@ static class Program
                 UseShellExecute = false,
                 WindowStyle = ProcessWindowStyle.Hidden
             };
-            Process.Start(psi)?.WaitForExit(3000);
+            Process.Start(psi)?.WaitForExit(5000);
+        }
+        catch { }
+    }
+
+    private static void RunCommandWait(string fileName, string args, int timeoutMs, string? workingDir = null)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo(fileName, args)
+            {
+                CreateNoWindow = true,
+                UseShellExecute = false,
+                WindowStyle = ProcessWindowStyle.Hidden
+            };
+            if (!string.IsNullOrEmpty(workingDir) && Directory.Exists(workingDir))
+            {
+                psi.WorkingDirectory = workingDir;
+            }
+            using var p = Process.Start(psi);
+            p?.WaitForExit(timeoutMs);
+        }
+        catch { }
+    }
+
+    private static void RunPowerShell(string command)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo("powershell", $"-NoProfile -ExecutionPolicy Bypass -Command \"{command}\"")
+            {
+                CreateNoWindow = true,
+                UseShellExecute = false,
+                WindowStyle = ProcessWindowStyle.Hidden
+            };
+            Process.Start(psi)?.WaitForExit(10000);
         }
         catch { }
     }
@@ -166,7 +342,7 @@ static class Program
                 UseShellExecute = false,
                 WindowStyle = ProcessWindowStyle.Hidden
             };
-            Process.Start(psi)?.WaitForExit(3000);
+            Process.Start(psi)?.WaitForExit(4000);
         }
         catch { }
     }
@@ -175,6 +351,9 @@ static class Program
 public class MainForm : Form
 {
     private TextBox txtPath = null!;
+    private CheckBox chkPrereqs = null!;
+    private CheckBox chkInitDb = null!;
+    private CheckBox chkAutoStart = null!;
     private CheckBox chkDesktop = null!;
     private CheckBox chkFirewall = null!;
     private ProgressBar progressBar = null!;
@@ -191,7 +370,7 @@ public class MainForm : Form
     private void InitializeComponents()
     {
         Text = "Cài Đặt Máy Chủ - ServerManager Billing";
-        Size = new Size(540, 430);
+        Size = new Size(560, 480);
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -202,13 +381,13 @@ public class MainForm : Form
         var header = new Panel
         {
             Dock = DockStyle.Top,
-            Height = 75,
+            Height = 78,
             BackColor = Color.FromArgb(15, 23, 42)
         };
 
         var lblTitle = new Label
         {
-            Text = "CÀI ĐẶT MÁY CHỦ (SERVER MANAGER)",
+            Text = "CÀI ĐẶT MÁY CHỦ TRỌN GÓI (ALL-IN-ONE)",
             ForeColor = Color.White,
             Font = new Font("Segoe UI", 12f, FontStyle.Bold),
             Location = new Point(20, 14),
@@ -217,7 +396,7 @@ public class MainForm : Form
 
         var lblSub = new Label
         {
-            Text = "Trọn gói: App Thu Ngân, Web Admin, Backend Service & Cấu hình CSDL",
+            Text = "Tự động cài đặt: PostgreSQL 16, Node.js, CSDL, App Thu Ngân & Cấu hình mạng",
             ForeColor = Color.FromArgb(148, 163, 184),
             Font = new Font("Segoe UI", 8.5f),
             Location = new Point(21, 42),
@@ -229,14 +408,14 @@ public class MainForm : Form
         Controls.Add(header);
 
         // Content
-        int y = 95;
+        int y = 92;
 
         var lblPath = new Label { Text = "Thư mục cài đặt hệ thống máy chủ:", Location = new Point(20, y), AutoSize = true, ForeColor = Color.FromArgb(51, 65, 85) };
         Controls.Add(lblPath);
         y += 24;
 
-        txtPath = new TextBox { Text = @"C:\ServerManagerBilling\Server", Location = new Point(20, y), Width = 385, Height = 28 };
-        btnBrowse = new Button { Text = "Chọn...", Location = new Point(415, y - 1), Width = 90, Height = 30, BackColor = Color.White };
+        txtPath = new TextBox { Text = @"C:\ServerManagerBilling\Server", Location = new Point(20, y), Width = 405, Height = 28 };
+        btnBrowse = new Button { Text = "Chọn...", Location = new Point(435, y - 1), Width = 90, Height = 30, BackColor = Color.White };
         btnBrowse.Click += (s, e) =>
         {
             using var dlg = new FolderBrowserDialog();
@@ -248,29 +427,41 @@ public class MainForm : Form
         };
         Controls.Add(txtPath);
         Controls.Add(btnBrowse);
-        y += 42;
+        y += 40;
+
+        chkPrereqs = new CheckBox { Text = "Tự động cài đặt Node.js & PostgreSQL 16 nếu máy chưa có", Location = new Point(20, y), AutoSize = true, Checked = true, ForeColor = Color.FromArgb(30, 41, 59) };
+        Controls.Add(chkPrereqs);
+        y += 26;
+
+        chkInitDb = new CheckBox { Text = "Tự động khởi tạo Cơ sở dữ liệu và các bảng hệ thống (Prisma)", Location = new Point(20, y), AutoSize = true, Checked = true, ForeColor = Color.FromArgb(30, 41, 59) };
+        Controls.Add(chkInitDb);
+        y += 26;
+
+        chkAutoStart = new CheckBox { Text = "Tự động khởi động máy chủ ngầm cùng Windows khi bật máy", Location = new Point(20, y), AutoSize = true, Checked = true, ForeColor = Color.FromArgb(30, 41, 59) };
+        Controls.Add(chkAutoStart);
+        y += 26;
 
         chkDesktop = new CheckBox { Text = "Tạo biểu tượng Quản trị máy chủ ngoài Desktop", Location = new Point(20, y), AutoSize = true, Checked = true, ForeColor = Color.FromArgb(30, 41, 59) };
         Controls.Add(chkDesktop);
-        y += 28;
+        y += 26;
 
         chkFirewall = new CheckBox { Text = "Mở các cổng Tường lửa Windows (Port 39090, 5400, 5432 cho mạng LAN)", Location = new Point(20, y), AutoSize = true, Checked = true, ForeColor = Color.FromArgb(30, 41, 59) };
         Controls.Add(chkFirewall);
-        y += 35;
+        y += 32;
 
-        progressBar = new ProgressBar { Location = new Point(20, y), Width = 485, Height = 18, Visible = false };
+        progressBar = new ProgressBar { Location = new Point(20, y), Width = 505, Height = 18, Visible = false };
         Controls.Add(progressBar);
         y += 22;
 
-        lblStatus = new Label { Text = "Sẵn sàng cài đặt hệ thống.", Location = new Point(20, y), Width = 485, Height = 20, ForeColor = Color.FromArgb(100, 116, 139), Font = new Font("Segoe UI", 8.5f) };
+        lblStatus = new Label { Text = "Sẵn sàng cài đặt hệ thống.", Location = new Point(20, y), Width = 505, Height = 20, ForeColor = Color.FromArgb(100, 116, 139), Font = new Font("Segoe UI", 8.5f) };
         Controls.Add(lblStatus);
         y += 26;
 
         btnInstall = new Button
         {
-            Text = "CÀI ĐẶT MÁY CHỦ",
+            Text = "CÀI ĐẶT MÁY CHỦ TRỌN GÓI (1-CLICK)",
             Location = new Point(20, y),
-            Width = 485,
+            Width = 505,
             Height = 44,
             BackColor = Color.FromArgb(22, 163, 74),
             ForeColor = Color.White,
@@ -287,12 +478,34 @@ public class MainForm : Form
     {
         if (isFinished)
         {
-            var adminExe = Path.Combine(txtPath.Text.Trim(), "Server-Admin-App", "Server.Admin.App.exe");
+            var path = txtPath.Text.Trim();
+            var backendDir = Path.Combine(path, "Backend");
+            var startBat = Path.Combine(backendDir, "start_backend.bat");
+            var adminExe = Path.Combine(path, "Server-Admin-App", "Server.Admin.App.exe");
             if (!File.Exists(adminExe))
             {
-                adminExe = Path.Combine(txtPath.Text.Trim(), "Server.Admin.App.exe");
+                adminExe = Path.Combine(path, "Server.Admin.App.exe");
             }
 
+            // Khởi chạy Backend ngầm nếu chưa chạy
+            if (File.Exists(startBat) && !Program.IsPortOpen("127.0.0.1", 39090))
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = "cmd.exe",
+                        Arguments = $"/c start \"SERVER MANAGER BACKEND\" /min \"{startBat}\"",
+                        WorkingDirectory = backendDir,
+                        CreateNoWindow = true,
+                        UseShellExecute = true
+                    });
+                    await Task.Delay(1500);
+                }
+                catch { }
+            }
+
+            // Mở Server Admin App
             if (File.Exists(adminExe))
             {
                 Process.Start(new ProcessStartInfo(adminExe) { WorkingDirectory = Path.GetDirectoryName(adminExe)! });
@@ -301,8 +514,8 @@ public class MainForm : Form
             return;
         }
 
-        var path = txtPath.Text.Trim();
-        if (string.IsNullOrWhiteSpace(path))
+        var targetPath = txtPath.Text.Trim();
+        if (string.IsNullOrWhiteSpace(targetPath))
         {
             MessageBox.Show("Vui lòng chọn thư mục cài đặt!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
@@ -311,6 +524,9 @@ public class MainForm : Form
         btnInstall.Enabled = false;
         btnBrowse.Enabled = false;
         txtPath.Enabled = false;
+        chkPrereqs.Enabled = false;
+        chkInitDb.Enabled = false;
+        chkAutoStart.Enabled = false;
         chkDesktop.Enabled = false;
         chkFirewall.Enabled = false;
         progressBar.Visible = true;
@@ -321,10 +537,13 @@ public class MainForm : Form
             await Task.Run(() =>
             {
                 Program.InstallCore(
-                    path,
-                    chkDesktop.Checked,
-                    chkFirewall.Checked,
-                    (percent, status) =>
+                    targetPath: targetPath,
+                    autoInstallPrereqs: chkPrereqs.Checked,
+                    initDatabase: chkInitDb.Checked,
+                    autoStartup: chkAutoStart.Checked,
+                    createDesktop: chkDesktop.Checked,
+                    addFirewall: chkFirewall.Checked,
+                    reportProgress: (percent, status) =>
                     {
                         Invoke(() =>
                         {
@@ -336,9 +555,9 @@ public class MainForm : Form
 
             isFinished = true;
             btnInstall.Enabled = true;
-            btnInstall.Text = "HOÀN TẤT & KHỞI CHẠY MÁY CHỦ";
+            btnInstall.Text = "HOÀN TẤT & KHỞI CHẠY HỆ THỐNG MÁY CHỦ";
             btnInstall.BackColor = Color.FromArgb(37, 99, 235);
-            lblStatus.Text = "🎉 Cài đặt máy chủ thành công! Hệ thống đã sẵn sàng vận hành.";
+            lblStatus.Text = "🎉 Cài đặt máy chủ hoàn tất trọn gói từ A - Z!";
             lblStatus.ForeColor = Color.FromArgb(22, 163, 74);
         }
         catch (Exception ex)
@@ -346,6 +565,9 @@ public class MainForm : Form
             btnInstall.Enabled = true;
             btnBrowse.Enabled = true;
             txtPath.Enabled = true;
+            chkPrereqs.Enabled = true;
+            chkInitDb.Enabled = true;
+            chkAutoStart.Enabled = true;
             chkDesktop.Enabled = true;
             chkFirewall.Enabled = true;
             lblStatus.Text = $"Lỗi: {ex.Message}";
@@ -354,4 +576,3 @@ public class MainForm : Form
         }
     }
 }
-

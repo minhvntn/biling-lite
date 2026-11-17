@@ -129,9 +129,60 @@
             </Style.Triggers>
         </Style>
 
-        <!-- Base style for all neon icons -->
+        <!-- Collapsed Action Button Style (Pill card) -->
+        <Style x:Key="CollapsedActionButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="#E6FFFFFF" />
+            <Setter Property="BorderBrush" Value="#CBD5E1" />
+            <Setter Property="BorderThickness" Value="1.5" />
+            <Setter Property="Foreground" Value="#0F172A" />
+            <Setter Property="Height" Value="46" />
+            <Setter Property="Margin" Value="4" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Setter Property="UseLayoutRounding" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="ButtonRoot"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="14"
+                                SnapsToDevicePixels="True"
+                                UseLayoutRounding="True">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ButtonRoot" Property="Background" Value="#E0F2FE" />
+                                <Setter TargetName="ButtonRoot" Property="BorderBrush" Value="#0284C7" />
+                                <Setter TargetName="ButtonRoot" Property="BorderThickness" Value="2" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="ButtonRoot" Property="Background" Value="#BAE6FD" />
+                                <Setter TargetName="ButtonRoot" Property="BorderBrush" Value="#0284C7" />
+                                <Setter Property="RenderTransform">
+                                    <Setter.Value>
+                                        <ScaleTransform ScaleX="0.96" ScaleY="0.96" CenterX="67" CenterY="23" />
+                                    </Setter.Value>
+                                </Setter>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Unified Action Icon Gradient (Brand Cyan / Sky Blue) -->
+        <LinearGradientBrush x:Key="UnifiedActionIconGradient" StartPoint="0,0" EndPoint="1,1">
+            <GradientStop Color="#0284C7" Offset="0"/>
+            <GradientStop Color="#0EA5E9" Offset="1"/>
+        </LinearGradientBrush>
+
+        <!-- Base style for all action icons -->
         <Style x:Key="NeonIconStyle" TargetType="Path">
             <Setter Property="Fill" Value="{x:Null}" />
+            <Setter Property="Stroke" Value="{StaticResource UnifiedActionIconGradient}" />
             <Setter Property="StrokeThickness" Value="2" />
             <Setter Property="StrokeStartLineCap" Value="Round" />
             <Setter Property="StrokeEndLineCap" Value="Round" />
@@ -363,6 +414,34 @@
                                      </Button>
                                  </Grid>
                              </Border>
+
+                             <!-- Collapsed Mode Quick Action Buttons (Menu Game & Dịch vụ) -->
+                             <UniformGrid x:Name="CollapsedActionsGrid" Visibility="Collapsed" Columns="2" Width="280" Margin="10,10,10,2" HorizontalAlignment="Center">
+                                 <!-- 1. Menu Game -->
+                                 <Button x:Name="CollapsedGameLauncherButton" Style="{StaticResource CollapsedActionButtonStyle}" Click="GameLauncherButton_Click" ToolTip="Mở danh sách trò chơi (Menu Game)">
+                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                         <Viewbox Width="22" Height="22" Margin="0,0,8,0">
+                                             <Path Style="{StaticResource NeonIconStyle}" Data="M21,10 C21,6 17,4 12,4 C7,4 3,6 3,10 C3,14 5,17 7,17 C8,17 9,16 9,15 L10,14 L14,14 L15,15 C15,16 16,17 17,17 C19,17 21,14 21,10 Z M6,10 L8,10 M7,9 L7,11 M16,11 L16,11 M18,9 L18,9" />
+                                         </Viewbox>
+                                         <TextBlock Text="Menu Game" FontSize="14" FontWeight="Bold" Foreground="#0F172A" VerticalAlignment="Center" />
+                                     </StackPanel>
+                                 </Button>
+
+                                 <!-- 2. Dịch vụ -->
+                                 <Button x:Name="CollapsedServicesButton" Style="{StaticResource CollapsedActionButtonStyle}" Click="ServicesButton_Click" ToolTip="Gọi đồ ăn, nước uống và dịch vụ">
+                                     <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
+                                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                             <Viewbox Width="22" Height="22" Margin="0,0,8,0">
+                                                 <Path Style="{StaticResource NeonIconStyle}" Data="M2,3 L5,3 L7.5,15 A2,2 0 0,0 9.5,17 L18,17 A2,2 0 0,0 20,15 L21,7 L6,7 M9,21 A1.5,1.5 0 1,1 9,20.9 M18,21 A1.5,1.5 0 1,1 18,20.9" />
+                                             </Viewbox>
+                                             <TextBlock Text="Dịch vụ" FontSize="14" FontWeight="Bold" Foreground="#0F172A" VerticalAlignment="Center" />
+                                         </StackPanel>
+                                         <Border x:Name="CollapsedServicesBadgeBorder" Visibility="Collapsed" Background="#FF0044" BorderBrush="#FFFFFF" BorderThickness="1.5" CornerRadius="8" MinWidth="18" Height="18" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-6,-12,0" Padding="3,0">
+                                             <TextBlock x:Name="CollapsedServicesBadgeTextBlock" Text="0" Foreground="White" FontSize="10" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                         </Border>
+                                     </Grid>
+                                 </Button>
+                             </UniformGrid>
                          </StackPanel>
 
                         <!-- Hidden elements to preserve bindings -->
@@ -477,9 +556,7 @@
                             <Button x:Name="MessagesActionButton" Style="{StaticResource ActionButtonStyle}" Click="MessagesButton_Click">
                                 <StackPanel>
                                     <Viewbox Width="26" Height="26" Margin="0,0,0,5">
-                                        <Path Style="{StaticResource NeonIconStyle}" Data="M3,7 C3,5 5,3 8,3 L16,3 C19,3 21,5 21,7 L21,15 C21,17 19,19 16,19 L10,19 L5,22 L5,19 C4,18 3,16 3,15 Z">
-                                            <Path.Stroke><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#3B82F6" Offset="0"/><GradientStop Color="#06B6D4" Offset="1"/></LinearGradientBrush></Path.Stroke>
-                                        </Path>
+                                        <Path Style="{StaticResource NeonIconStyle}" Data="M3,7 C3,5 5,3 8,3 L16,3 C19,3 21,5 21,7 L21,15 C21,17 19,19 16,19 L10,19 L5,22 L5,19 C4,18 3,16 3,15 Z" />
                                     </Viewbox>
                                     <!-- Keep hidden textblock to preserve x:Name binding -->
                                     <TextBlock x:Name="MessagesIconTextBlock" Visibility="Collapsed" />
@@ -492,9 +569,7 @@
                                 <StackPanel>
                                     <Grid Width="40" Height="34" HorizontalAlignment="Center" Margin="0,0,0,4">
                                         <Viewbox Width="26" Height="26" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                            <Path Style="{StaticResource NeonIconStyle}" Data="M2,3 L5,3 L7.5,15 A2,2 0 0,0 9.5,17 L18,17 A2,2 0 0,0 20,15 L21,7 L6,7 M9,21 A1.5,1.5 0 1,1 9,20.9 M18,21 A1.5,1.5 0 1,1 18,20.9">
-                                                <Path.Stroke><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#F59E0B" Offset="0"/><GradientStop Color="#FBBF24" Offset="1"/></LinearGradientBrush></Path.Stroke>
-                                            </Path>
+                                            <Path Style="{StaticResource NeonIconStyle}" Data="M2,3 L5,3 L7.5,15 A2,2 0 0,0 9.5,17 L18,17 A2,2 0 0,0 20,15 L21,7 L6,7 M9,21 A1.5,1.5 0 1,1 9,20.9 M18,21 A1.5,1.5 0 1,1 18,20.9" />
                                         </Viewbox>
                                         <!-- Keep hidden textblock to preserve x:Name binding -->
                                         <TextBlock x:Name="ServicesIconTextBlock" Visibility="Collapsed" />
@@ -510,9 +585,7 @@
                             <Button x:Name="TopupRequestActionButton" Style="{StaticResource ActionButtonStyle}" Click="TopupRequestButton_Click">
                                 <StackPanel>
                                     <Viewbox Width="26" Height="26" Margin="0,0,0,5">
-                                        <Path Style="{StaticResource NeonIconStyle}" Data="M3,7 C3,6 4,5 5,5 L19,5 C20,5 21,6 21,7 L21,17 C21,18 20,19 19,19 L5,19 C4,19 3,18 3,17 Z M3,10 L21,10">
-                                            <Path.Stroke><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#0891B2" Offset="0"/><GradientStop Color="#2DD4BF" Offset="1"/></LinearGradientBrush></Path.Stroke>
-                                        </Path>
+                                        <Path Style="{StaticResource NeonIconStyle}" Data="M3,7 C3,6 4,5 5,5 L19,5 C20,5 21,6 21,7 L21,17 C21,18 20,19 19,19 L5,19 C4,19 3,18 3,17 Z M3,10 L21,10" />
                                     </Viewbox>
                                     <!-- Keep hidden textblock to preserve x:Name binding -->
                                     <TextBlock x:Name="TopupRequestIconTextBlock" Visibility="Collapsed" />
@@ -524,9 +597,7 @@
                             <Button x:Name="GameLauncherActionButton" Style="{StaticResource ActionButtonStyle}" Click="GameLauncherButton_Click" Visibility="Visible">
                                 <StackPanel>
                                     <Viewbox Width="26" Height="26" Margin="0,0,0,5">
-                                        <Path Style="{StaticResource NeonIconStyle}" Data="M21,10 C21,6 17,4 12,4 C7,4 3,6 3,10 C3,14 5,17 7,17 C8,17 9,16 9,15 L10,14 L14,14 L15,15 C15,16 16,17 17,17 C19,17 21,14 21,10 Z M6,10 L8,10 M7,9 L7,11 M16,11 L16,11 M18,9 L18,9">
-                                            <Path.Stroke><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#A855F7" Offset="0"/><GradientStop Color="#D946EF" Offset="1"/></LinearGradientBrush></Path.Stroke>
-                                        </Path>
+                                        <Path Style="{StaticResource NeonIconStyle}" Data="M21,10 C21,6 17,4 12,4 C7,4 3,6 3,10 C3,14 5,17 7,17 C8,17 9,16 9,15 L10,14 L14,14 L15,15 C15,16 16,17 17,17 C19,17 21,14 21,10 Z M6,10 L8,10 M7,9 L7,11 M16,11 L16,11 M18,9 L18,9" />
                                     </Viewbox>
                                     <TextBlock x:Name="GameLauncherIconTextBlock" Visibility="Collapsed" />
                                     <TextBlock x:Name="GameLauncherLabelTextBlock" Text="Menu Game" FontSize="16" FontWeight="Bold" HorizontalAlignment="Center" />
@@ -537,9 +608,7 @@
                             <Button x:Name="ComboPackagesActionButton" Style="{StaticResource ActionButtonStyle}" Click="ComboPackagesButton_Click">
                                 <StackPanel>
                                     <Viewbox Width="26" Height="26" Margin="0,0,0,5">
-                                        <Path Style="{StaticResource NeonIconStyle}" Data="M20,6 L12,2 L4,6 L4,18 L12,22 L20,18 L20,6 Z M12,2 L12,12 M4,6 L12,12 M20,6 L12,12">
-                                            <Path.Stroke><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#10B981" Offset="0"/><GradientStop Color="#059669" Offset="1"/></LinearGradientBrush></Path.Stroke>
-                                        </Path>
+                                        <Path Style="{StaticResource NeonIconStyle}" Data="M20,6 L12,2 L4,6 L4,18 L12,22 L20,18 L20,6 Z M12,2 L12,12 M4,6 L12,12 M20,6 L12,12" />
                                     </Viewbox>
                                     <TextBlock x:Name="ComboPackagesLabelTextBlock" Text="Gói combo" FontSize="16" FontWeight="Bold" HorizontalAlignment="Center" />
                                 </StackPanel>
@@ -549,9 +618,7 @@
                             <Button x:Name="LoyaltyActionButton" Style="{StaticResource ActionButtonStyle}" Click="LoyaltyButton_Click">
                                 <StackPanel>
                                     <Viewbox Width="26" Height="26" Margin="0,0,0,5">
-                                        <Path Style="{StaticResource NeonIconStyle}" Data="M12,2 L15,9 L22,9 L16,14 L18,21 L12,17 L6,21 L8,14 L2,9 L9,9 Z">
-                                            <Path.Stroke><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#10B981" Offset="0"/><GradientStop Color="#34D399" Offset="1"/></LinearGradientBrush></Path.Stroke>
-                                        </Path>
+                                        <Path Style="{StaticResource NeonIconStyle}" Data="M12,2 L15,9 L22,9 L16,14 L18,21 L12,17 L6,21 L8,14 L2,9 L9,9 Z" />
                                     </Viewbox>
                                     <!-- Keep hidden textblock to preserve x:Name binding -->
                                     <TextBlock x:Name="LoyaltyIconTextBlock" Visibility="Collapsed" />
@@ -563,9 +630,7 @@
                             <Button x:Name="LockActionButton" Style="{StaticResource LockButtonStyle}" Click="LockButton_Click">
                                 <StackPanel>
                                     <Viewbox Width="26" Height="26" Margin="0,0,0,5">
-                                        <Path Style="{StaticResource NeonIconStyle}" Data="M7,11 L17,11 C18,11 19,12 19,13 L19,20 C19,21 18,22 17,22 L7,22 C6,22 5,21 5,20 L5,13 C5,12 6,11 7,11 Z M9,11 L9,7 C9,4.5 15,4.5 15,7 L15,11 M12,15 L12,18">
-                                            <Path.Stroke><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#DC2626" Offset="0"/><GradientStop Color="#F87171" Offset="1"/></LinearGradientBrush></Path.Stroke>
-                                        </Path>
+                                        <Path Style="{StaticResource NeonIconStyle}" Data="M7,11 L17,11 C18,11 19,12 19,13 L19,20 C19,21 18,22 17,22 L7,22 C6,22 5,21 5,20 L5,13 C5,12 6,11 7,11 Z M9,11 L9,7 C9,4.5 15,4.5 15,7 L15,11 M12,15 L12,18" />
                                     </Viewbox>
                                     <!-- Keep hidden textblock to preserve x:Name binding -->
                                     <TextBlock x:Name="LockIconTextBlock" Visibility="Collapsed" />
@@ -577,9 +642,7 @@
                             <Button x:Name="LogoutActionButton" Style="{StaticResource ActionButtonStyle}" Click="LogoutButton_Click">
                                 <StackPanel>
                                     <Viewbox Width="26" Height="26" Margin="0,0,0,5">
-                                        <Path Style="{StaticResource NeonIconStyle}" Data="M10,4 L6,4 C5,4 4,5 4,6 L4,18 C4,19 5,20 6,20 L10,20 M14,8 L18,12 L14,16 M18,12 L8,12">
-                                            <Path.Stroke><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#E11D48" Offset="0"/><GradientStop Color="#FB7185" Offset="1"/></LinearGradientBrush></Path.Stroke>
-                                        </Path>
+                                        <Path Style="{StaticResource NeonIconStyle}" Data="M10,4 L6,4 C5,4 4,5 4,6 L4,18 C4,19 5,20 6,20 L10,20 M14,8 L18,12 L14,16 M18,12 L8,12" />
                                     </Viewbox>
                                     <!-- Keep hidden textblock to preserve x:Name binding -->
                                     <TextBlock x:Name="LogoutIconTextBlock" Visibility="Collapsed" />
@@ -591,14 +654,7 @@
                             <Button x:Name="MoreActionButton" Style="{StaticResource ActionButtonStyle}" Click="MoreActionButton_Click">
                                 <StackPanel>
                                     <Viewbox Width="26" Height="26" Margin="0,0,0,5">
-                                        <Path Style="{StaticResource NeonIconStyle}" Data="M4,5 C4,4.4 4.4,4 5,4 L9,4 C9.6,4 10,4.4 10,5 L10,9 C10,9.6 9.6,10 9,10 L5,10 C4.4,10 4,9.6 4,9 Z M14,5 C14,4.4 14.4,4 15,4 L19,4 C19.6,4 20,4.4 20,5 L20,9 C20,9.6 19.6,10 19,10 L15,10 C14.4,10 14,9.6 14,9 Z M4,15 C4,14.4 4.4,14 5,14 L9,14 C9.6,14 10,14.4 10,15 L10,19 C10,19.6 9.6,20 9,20 L5,20 C4.4,20 4,19.6 4,19 Z M14,15 C14,14.4 14.4,14 15,14 L19,14 C19.6,14 20,14.4 20,15 L20,19 C20,19.6 19.6,20 19,20 L15,20 C14.4,20 14,19.6 14,19 Z">
-                                            <Path.Stroke>
-                                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                                    <GradientStop Color="#6366F1" Offset="0"/>
-                                                    <GradientStop Color="#8B5CF6" Offset="1"/>
-                                                </LinearGradientBrush>
-                                            </Path.Stroke>
-                                        </Path>
+                                        <Path Style="{StaticResource NeonIconStyle}" Data="M4,5 C4,4.4 4.4,4 5,4 L9,4 C9.6,4 10,4.4 10,5 L10,9 C10,9.6 9.6,10 9,10 L5,10 C4.4,10 4,9.6 4,9 Z M14,5 C14,4.4 14.4,4 15,4 L19,4 C19.6,4 20,4.4 20,5 L20,9 C20,9.6 19.6,10 19,10 L15,10 C14.4,10 14,9.6 14,9 Z M4,15 C4,14.4 4.4,14 5,14 L9,14 C9.6,14 10,14.4 10,15 L10,19 C10,19.6 9.6,20 9,20 L5,20 C4.4,20 4,19.6 4,19 Z M14,15 C14,14.4 14.4,14 15,14 L19,14 C19.6,14 20,14.4 20,15 L20,19 C20,19.6 19.6,20 19,20 L15,20 C14.4,20 14,19.6 14,19 Z" />
                                     </Viewbox>
                                     <TextBlock Text="Khác" FontSize="16" FontWeight="Bold" HorizontalAlignment="Center" />
                                 </StackPanel>
@@ -827,9 +883,7 @@
                         <Button x:Name="LeaderboardActionButton" Style="{StaticResource ActionButtonStyle}" Click="LeaderboardButton_Click">
                             <StackPanel>
                                 <Viewbox Width="26" Height="26" Margin="0,0,0,5">
-                                    <Path Style="{StaticResource NeonIconStyle}" Data="M19,5 L18,5 C18,3 16,2 14,2 L10,2 C8,2 6,3 6,5 L5,5 C3,5 2,7 2,9 C2,11 3.5,12.5 5,13 C6,15 8,16 10,16.5 L10,19 L7,19 L7,21 L17,21 L17,19 L14,19 L14,16.5 C16,16 18,15 19,13 C20.5,12.5 22,11 22,9 C22,7 21,5 19,5 Z M5,11 C4,11 4,9 4,7 L6,7 L6,11 C5.5,11 5,11 5,11 Z M19,11 C19,11 18.5,11 18,11 L18,7 L20,7 C20,9 20,11 19,11 Z">
-                                        <Path.Stroke><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#F59E0B" Offset="0"/><GradientStop Color="#FBBF24" Offset="1"/></LinearGradientBrush></Path.Stroke>
-                                    </Path>
+                                    <Path Style="{StaticResource NeonIconStyle}" Data="M19,5 L18,5 C18,3 16,2 14,2 L10,2 C8,2 6,3 6,5 L5,5 C3,5 2,7 2,9 C2,11 3.5,12.5 5,13 C6,15 8,16 10,16.5 L10,19 L7,19 L7,21 L17,21 L17,19 L14,19 L14,16.5 C16,16 18,15 19,13 C20.5,12.5 22,11 22,9 C22,7 21,5 19,5 Z M5,11 C4,11 4,9 4,7 L6,7 L6,11 C5.5,11 5,11 5,11 Z M19,11 C19,11 18.5,11 18,11 L18,7 L20,7 C20,9 20,11 19,11 Z" />
                                 </Viewbox>
                                 <TextBlock x:Name="LeaderboardLabelTextBlock" Text="Xếp hạng" FontSize="16" FontWeight="Bold" HorizontalAlignment="Center" />
                             </StackPanel>
@@ -838,9 +892,7 @@
                         <Button x:Name="DailyMissionsActionButton" Style="{StaticResource ActionButtonStyle}" Click="DailyMissionsButton_Click">
                             <StackPanel>
                                 <Viewbox Width="26" Height="26" Margin="0,0,0,5">
-                                    <Path Style="{StaticResource NeonIconStyle}" Data="M12,2 A10,10 0 1,1 12,22 A10,10 0 1,1 12,2 Z M12,6 A6,6 0 1,1 12,18 A6,6 0 1,1 12,6 Z M12,10 A2,2 0 1,1 12,14 A2,2 0 1,1 12,10 Z">
-                                        <Path.Stroke><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#EF4444" Offset="0"/><GradientStop Color="#F97316" Offset="1"/></LinearGradientBrush></Path.Stroke>
-                                    </Path>
+                                    <Path Style="{StaticResource NeonIconStyle}" Data="M12,2 A10,10 0 1,1 12,22 A10,10 0 1,1 12,2 Z M12,6 A6,6 0 1,1 12,18 A6,6 0 1,1 12,6 Z M12,10 A2,2 0 1,1 12,14 A2,2 0 1,1 12,10 Z" />
                                 </Viewbox>
                                 <TextBlock x:Name="DailyMissionsLabelTextBlock" Text="Nhiệm vụ" FontSize="16" FontWeight="Bold" HorizontalAlignment="Center" />
                             </StackPanel>
@@ -849,9 +901,7 @@
                         <Button x:Name="TransferActionButton" Style="{StaticResource ActionButtonStyle}" Click="TransferBalanceButton_Click">
                             <StackPanel>
                                 <Viewbox Width="26" Height="26" Margin="0,0,0,5">
-                                    <Path Style="{StaticResource NeonIconStyle}" Data="M4,8 L20,8 M16,4 L20,8 L16,12 M20,16 L4,16 M8,12 L4,16 L8,20">
-                                        <Path.Stroke><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#8B5CF6" Offset="0"/><GradientStop Color="#D946EF" Offset="1"/></LinearGradientBrush></Path.Stroke>
-                                    </Path>
+                                    <Path Style="{StaticResource NeonIconStyle}" Data="M4,8 L20,8 M16,4 L20,8 L16,12 M20,16 L4,16 M8,12 L4,16 L8,20" />
                                 </Viewbox>
                                 <!-- Keep hidden textblock to preserve x:Name binding -->
                                 <TextBlock x:Name="TransferIconTextBlock" Visibility="Collapsed" />
@@ -862,9 +912,7 @@
                         <Button x:Name="WithdrawActionButton" Style="{StaticResource ActionButtonStyle}" Click="WithdrawBalanceButton_Click">
                             <StackPanel>
                                 <Viewbox Width="26" Height="26" Margin="0,0,0,5">
-                                    <Path Style="{StaticResource NeonIconStyle}" Data="M12,4 L12,16 M8,12 L12,16 L16,12 M4,20 L20,20">
-                                        <Path.Stroke><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#EA580C" Offset="0"/><GradientStop Color="#F97316" Offset="1"/></LinearGradientBrush></Path.Stroke>
-                                    </Path>
+                                    <Path Style="{StaticResource NeonIconStyle}" Data="M12,4 L12,16 M8,12 L12,16 L16,12 M4,20 L20,20" />
                                 </Viewbox>
                                 <!-- Keep hidden textblock to preserve x:Name binding -->
                                 <TextBlock x:Name="WithdrawIconTextBlock" Visibility="Collapsed" />
@@ -875,9 +923,7 @@
                         <Button x:Name="PasswordActionButton" Style="{StaticResource ActionButtonStyle}" Click="PasswordButton_Click">
                             <StackPanel>
                                 <Viewbox Width="26" Height="26" Margin="0,0,0,5">
-                                    <Path Style="{StaticResource NeonIconStyle}" Data="M15,5 A4.5,4.5 0 1,1 15,14 A4.5,4.5 0 0,1 15,5 M11.5,10.5 L3,19 L3,22 L6,22 L6,19 L9,19 L9,16 L11.5,13.5">
-                                        <Path.Stroke><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#4338CA" Offset="0"/><GradientStop Color="#818CF8" Offset="1"/></LinearGradientBrush></Path.Stroke>
-                                    </Path>
+                                    <Path Style="{StaticResource NeonIconStyle}" Data="M15,5 A4.5,4.5 0 1,1 15,14 A4.5,4.5 0 0,1 15,5 M11.5,10.5 L3,19 L3,22 L6,22 L6,19 L9,19 L9,16 L11.5,13.5" />
                                 </Viewbox>
                                 <!-- Keep hidden textblock to preserve x:Name binding -->
                                 <TextBlock x:Name="PasswordIconTextBlock" Visibility="Collapsed" />
@@ -891,7 +937,7 @@
                                     <Viewbox Width="26" Height="26" HorizontalAlignment="Center" VerticalAlignment="Center">
                                         <Path x:Name="VpnIconPath" Style="{StaticResource NeonIconStyle}" Data="M12,2 L3,6 L3,12 C3,17.5 7,21.5 12,23 C17,21.5 21,17.5 21,12 L21,6 L12,2 Z M12,7 C13.7,7 15,8.3 15,10 C15,11.7 13.7,13 12,13 C10.3,13 9,11.7 9,10 C9,8.3 10.3,7 12,7 Z">
                                             <Path.Stroke>
-                                                <LinearGradientBrush x:Name="VpnIconBrush" StartPoint="0,0" EndPoint="1,1">
+                                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
                                                     <GradientStop Color="#0284C7" Offset="0"/>
                                                     <GradientStop Color="#38BDF8" Offset="1"/>
                                                 </LinearGradientBrush>
@@ -913,9 +959,7 @@
                         <Button x:Name="ChangeWallpaperButton" Style="{StaticResource ActionButtonStyle}" Click="ChangeWallpaperButton_Click" Visibility="Collapsed">
                             <StackPanel>
                                 <Viewbox Width="26" Height="26" Margin="0,0,0,5">
-                                    <Path Style="{StaticResource NeonIconStyle}" Data="M4,4 L20,4 C21,4 22,5 22,6 L22,18 C22,19 21,20 20,20 L4,20 C3,20 2,19 2,18 L2,6 C2,5 3,4 4,4 M4,18 L20,18 L20,6 L4,6 M8,12 L11,15 L16,10">
-                                        <Path.Stroke><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#8B5CF6" Offset="0"/><GradientStop Color="#C4B5FD" Offset="1"/></LinearGradientBrush></Path.Stroke>
-                                    </Path>
+                                    <Path Style="{StaticResource NeonIconStyle}" Data="M4,4 L20,4 C21,4 22,5 22,6 L22,18 C22,19 21,20 20,20 L4,20 C3,20 2,19 2,18 L2,6 C2,5 3,4 4,4 M4,18 L20,18 L20,6 L4,6 M8,12 L11,15 L16,10" />
                                 </Viewbox>
                                 <TextBlock Text="Đổi Hình Nền" FontSize="16" FontWeight="Bold" HorizontalAlignment="Center" />
                             </StackPanel>

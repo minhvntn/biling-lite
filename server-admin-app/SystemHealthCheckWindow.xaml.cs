@@ -82,6 +82,7 @@ public partial class SystemHealthCheckWindow : Window
         RepairStep1TextBlock.Text = "• Bước 1: 🗄️ Đang kiểm tra & kích hoạt dịch vụ PostgreSQL Server...";
         RepairStep1TextBlock.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#9333EA"));
 
+        var pgStatus = "NOT_FOUND";
         await Task.Run(() =>
         {
             try
@@ -89,21 +90,53 @@ public partial class SystemHealthCheckWindow : Window
                 var psi = new ProcessStartInfo
                 {
                     FileName = "powershell.exe",
-                    Arguments = "-NoProfile -Command \"Get-Service *postgres* | ForEach-Object { if ($_.Status -ne 'Running') { Start-Service $_.Name } }\"",
+                    Arguments = "-NoProfile -Command \"$sv = Get-Service *postgres* -ErrorAction SilentlyContinue; if ($sv) { $sv | ForEach-Object { if ($_.Status -ne 'Running') { Start-Service $_.Name } }; 'FOUND_SERVICE' } else { 'NO_SERVICE' }\"",
                     UseShellExecute = false,
+                    RedirectStandardOutput = true,
                     CreateNoWindow = true
                 };
                 using var p = Process.Start(psi);
-                p?.WaitForExit(6000);
+                if (p != null)
+                {
+                    var stdout = p.StandardOutput.ReadToEnd();
+                    p.WaitForExit(6000);
+                    if (stdout.Contains("FOUND_SERVICE"))
+                    {
+                        pgStatus = "FOUND_SERVICE";
+                    }
+                }
             }
             catch
             {
                 // Ignore service permissions issues if already running
             }
+
+            // Fallback: Kiểm tra cổng 5432 (phòng trường hợp PostgreSQL chạy qua Docker, WSL hoặc tên Service tùy chỉnh)
+            if (pgStatus != "FOUND_SERVICE")
+            {
+                try
+                {
+                    using var tcp = new System.Net.Sockets.TcpClient();
+                    var connectTask = tcp.ConnectAsync("127.0.0.1", 5432);
+                    if (connectTask.Wait(1500))
+                    {
+                        pgStatus = "PORT_OPEN";
+                    }
+                }
+                catch { }
+            }
         });
 
-        RepairStep1TextBlock.Text = "• Bước 1: 🗄️ Dịch vụ PostgreSQL đã được kích hoạt và sẵn sàng ✅";
-        RepairStep1TextBlock.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#16A34A"));
+        if (pgStatus == "FOUND_SERVICE" || pgStatus == "PORT_OPEN")
+        {
+            RepairStep1TextBlock.Text = "• Bước 1: 🗄️ Dịch vụ PostgreSQL đã được kích hoạt và sẵn sàng ✅";
+            RepairStep1TextBlock.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#16A34A"));
+        }
+        else
+        {
+            RepairStep1TextBlock.Text = "• Bước 1: ❌ Chưa cài đặt PostgreSQL hoặc cổng 5432 chưa mở! Cần cài đặt DB.";
+            RepairStep1TextBlock.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#DC2626"));
+        }
         RepairProgressBar.IsIndeterminate = false;
         RepairProgressBar.Value = 35;
         RepairStepCountTextBlock.Text = "Đang xử lý (2/4)...";
@@ -441,13 +474,33 @@ public partial class SystemHealthCheckWindow : Window
         }
         else
         {
+            var isPgPortOpen = false;
+            try
+            {
+                using var tcp = new System.Net.Sockets.TcpClient();
+                var connectTask = tcp.ConnectAsync("127.0.0.1", 5432);
+                isPgPortOpen = connectTask.Wait(1000);
+            }
+            catch { }
+
             DbNameTextBlock.Text = "-- (Backend chưa chạy)";
             DbSizeTextBlock.Text = "--";
             DbQueryLatencyTextBlock.Text = "--";
-            DbTablesStatusTextBlock.Text = "Không kiểm tra được do Backend mất kết nối";
-            DbTablesStatusTextBlock.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#64748B"));
-            SetBadge(DbBadgeBorder, DbBadgeText, "Chưa kiểm tra", "#F1F5F9", "#64748B");
-            reportSb.AppendLine("[Database PostgreSQL]: ⏸ Không thể kiểm tra (Backend đang Offline)");
+
+            if (isPgPortOpen)
+            {
+                DbTablesStatusTextBlock.Text = "Cổng DB (5432) đang mở. Backend chưa kết nối được.";
+                DbTablesStatusTextBlock.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#D97706"));
+                SetBadge(DbBadgeBorder, DbBadgeText, "Cổng mở", "#FEF3C7", "#D97706");
+                reportSb.AppendLine("[Database PostgreSQL]: ⚠️ Cổng 5432 đang mở nhưng Backend đang Offline.");
+            }
+            else
+            {
+                DbTablesStatusTextBlock.Text = "❌ Chưa phát hiện PostgreSQL (Cổng 5432 đóng)";
+                DbTablesStatusTextBlock.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#DC2626"));
+                SetBadge(DbBadgeBorder, DbBadgeText, "Chưa cài / Chưa bật", "#FEE2E2", "#DC2626");
+                reportSb.AppendLine("[Database PostgreSQL]: ❌ Không tìm thấy dịch vụ PostgreSQL (cổng 5432 đóng). Máy tính này có thể chưa được cài đặt PostgreSQL!");
+            }
         }
 
         // 3. KIỂM TRA REALTIME SOCKET
@@ -492,21 +545,53 @@ public partial class SystemHealthCheckWindow : Window
         }
         else if (!backendOk)
         {
-            SetBanner(
-                icon: "❌",
-                title: "SỰ CỐ: KHÔNG KẾT NỐI ĐƯỢC MÁY CHỦ BACKEND",
-                message: $"Ứng dụng không thể liên lạc với Backend API tại địa chỉ: {backendUrl}",
-                bgColor: "#FEE2E2",
-                borderColor: "#FCA5A5",
-                titleColor: "#B91C1C",
-                msgColor: "#991B1B"
-            );
+            var isPgPortOpen = false;
+            try
+            {
+                using var tcp = new System.Net.Sockets.TcpClient();
+                var connectTask = tcp.ConnectAsync("127.0.0.1", 5432);
+                isPgPortOpen = connectTask.Wait(1000);
+            }
+            catch { }
 
-            DiagnosticSuggestionTextBlock.Text =
-                "⚠️ Đã phát hiện sự cố Backend!\n" +
-                "👉 BẠN CHỈ VIỆC BẤM NÚT [⚡ Tự động sửa chữa (1-Click)] BÊN DƯỚI:\n" +
-                "Hệ thống sẽ tự động quét giải phóng cổng mạng 39090, khởi động lại Backend Service và kết nối lại máy chủ cho bạn chỉ trong vài giây!";
-            reportSb.AppendLine($"Kết luận: Sự cố mất kết nối Backend ({backendError}).");
+            if (!isPgPortOpen)
+            {
+                SetBanner(
+                    icon: "❌",
+                    title: "SỰ CỐ: THIẾU POSTGRESQL & BACKEND CHƯA HOẠT ĐỘNG",
+                    message: "Cổng cơ sở dữ liệu PostgreSQL (5432) đang đóng. Backend không thể khởi động nếu thiếu CSDL.",
+                    bgColor: "#FEE2E2",
+                    borderColor: "#FCA5A5",
+                    titleColor: "#B91C1C",
+                    msgColor: "#991B1B"
+                );
+
+                DiagnosticSuggestionTextBlock.Text =
+                    "⚠️ Máy tính này chưa chạy hoặc chưa cài đặt PostgreSQL!\n" +
+                    "👉 Nếu là máy chủ cài mới lần đầu:\n" +
+                    "1. Hãy cài đặt PostgreSQL 16 (tải từ postgresql.org hoặc chạy 'winget install PostgreSQL.PostgreSQL.16').\n" +
+                    "2. Đặt mật khẩu tài khoản postgres là 'postgres'.\n" +
+                    "3. Chạy file '1-Cai-Dat-Server.bat' để khởi tạo bảng dữ liệu, sau đó bấm [⚡ Tự động sửa chữa].";
+                reportSb.AppendLine($"Kết luận: Sự cố thiếu Cơ sở dữ liệu PostgreSQL (cổng 5432 đóng) khiến Backend không thể khởi động.");
+            }
+            else
+            {
+                SetBanner(
+                    icon: "❌",
+                    title: "SỰ CỐ: KHÔNG KẾT NỐI ĐƯỢC MÁY CHỦ BACKEND",
+                    message: $"Ứng dụng không thể liên lạc với Backend API tại địa chỉ: {backendUrl}",
+                    bgColor: "#FEE2E2",
+                    borderColor: "#FCA5A5",
+                    titleColor: "#B91C1C",
+                    msgColor: "#991B1B"
+                );
+
+                DiagnosticSuggestionTextBlock.Text =
+                    "⚠️ Đã phát hiện sự cố Backend!\n" +
+                    "👉 BẠN CHỈ VIỆC BẤM NÚT [⚡ Tự động sửa chữa (1-Click)] BÊN DƯỚI:\n" +
+                    "Hệ thống sẽ tự động quét giải phóng cổng mạng 39090, khởi động lại Backend Service và kết nối lại máy chủ cho bạn chỉ trong vài giây!";
+                reportSb.AppendLine($"Kết luận: Sự cố mất kết nối Backend ({backendError}).");
+            }
         }
         else // Backend OK nhưng DB lỗi
         {

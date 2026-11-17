@@ -19,7 +19,7 @@ if "%SERVER_IP%"=="" (
     exit /b 1
 )
 
-:: Tạo lại file appsettings.json với IP mới
+:: Tạo lại file appsettings.json và client-agent.settings.json với IP mới
 (
 echo {
 echo   "Agent": {
@@ -32,6 +32,11 @@ echo     "HourlyRate": 12000
 echo   }
 echo }
 ) > "%~dp0Client-Agent\appsettings.json"
+
+copy /y "%~dp0Client-Agent\appsettings.json" "%~dp0Client-Agent\client-agent.settings.json" >nul 2>nul
+if exist "C:\ProgramData\ServerManagerBilling\client-agent.settings.json" (
+    copy /y "%~dp0Client-Agent\appsettings.json" "C:\ProgramData\ServerManagerBilling\client-agent.settings.json" >nul 2>nul
+)
 
 echo.
 echo =======================================================================

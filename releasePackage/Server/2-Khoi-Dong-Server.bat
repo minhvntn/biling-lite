@@ -10,7 +10,7 @@ echo =======================================================================
 echo.
 
 :: 1. Khởi chạy Backend Service trong cửa sổ riêng
-echo [1/2] Đang khởi chạy Backend Service (Cổng: 9000)...
+echo [1/2] Đang khởi chạy Backend Service (Cổng: 39090)...
 start "SERVER MANAGER BILLING - BACKEND SERVICE" /min cmd /c "cd /d "%~dp0Backend" && node dist/src/main.js"
 
 :: 2. Đợi 2 giây cho Backend sẵn sàng

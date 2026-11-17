@@ -161,6 +161,11 @@ public partial class App : Application
             ev.SetObserved();
         };
 
+        if (!_httpClient.DefaultRequestHeaders.Contains("X-API-KEY"))
+        {
+            _httpClient.DefaultRequestHeaders.Add("X-API-KEY", "SmbSecureLANKey2026");
+        }
+
         _settings = LoadSettings();
         if (!EnsureServerEndpointConfigured())
         {
@@ -170,7 +175,6 @@ public partial class App : Application
 
         _currentHourlyRate = _settings.HourlyRate > 0 ? _settings.HourlyRate : 12000;
         _logger = new FileLogger(Path.Combine(GetLogDirectory(), "client-agent.log"));
-        _httpClient.DefaultRequestHeaders.Add("X-API-KEY", "SmbSecureLANKey2026");
         _cloudSaveService = new CloudSaveService(this);
         _ = _logger.InfoAsync("Client agent starting");
         _ = _logger.InfoAsync($"Client agent server endpoint: {_settings.ServerUrl}");
@@ -581,11 +585,23 @@ public partial class App : Application
     private AgentSettings LoadSettings()
     {
         var writableSettingsPath = GetWritableSettingsPath();
-        var configuration = new ConfigurationBuilder()
+        var programDataPath = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "ServerManagerBilling",
+            "client-agent.settings.json");
+
+        var builder = new ConfigurationBuilder()
             .SetBasePath(AppContext.BaseDirectory)
-            .AddJsonFile("appsettings.json", optional: true, reloadOnChange: true)
-            .AddJsonFile(writableSettingsPath, optional: true, reloadOnChange: true)
-            .Build();
+            .AddJsonFile("appsettings.json", optional: true, reloadOnChange: true);
+
+        if (File.Exists(programDataPath) && !string.Equals(writableSettingsPath, programDataPath, StringComparison.OrdinalIgnoreCase))
+        {
+            builder.AddJsonFile(programDataPath, optional: true, reloadOnChange: true);
+        }
+
+        builder.AddJsonFile(writableSettingsPath, optional: true, reloadOnChange: true);
+
+        var configuration = builder.Build();
 
         var settings = new AgentSettings();
         configuration.GetSection("Agent").Bind(settings);

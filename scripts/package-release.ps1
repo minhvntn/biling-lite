@@ -1,4 +1,4 @@
-# ==============================================================================
+﻿# ==============================================================================
 # SCRIPT ĐÓNG GÓI TRỌN GÓI HỆ THỐNG SERVERMANAGER BILLING THÀNH 2 FILE SETUP EXE
 # 1. Server_Setup.exe (Trọn gói: Server Admin App, Web Admin, Backend Service, DB)
 # 2. Client_Setup.exe (Máy trạm Client Agent Single-File)
@@ -94,7 +94,7 @@ if (Test-Path $serverZip) { Remove-Item -Force $serverZip }
 # -----------------------------------------------------------------------------
 Write-Host "[4/6] Đang xuất bản Client Agent (Single-File)..." -ForegroundColor Green
 Set-Location $rootDir
-dotnet publish "client/src/Client.Agent.Wpf/Client.Agent.Wpf.csproj" -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o $tempClient --no-restore
+dotnet publish "client/src/Client.Agent.Wpf/Client.Agent.Wpf.csproj" -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o $tempClient
 if ($LASTEXITCODE -ne 0) { throw "Build Client Agent thất bại!" }
 
 # Xóa bớt file .pdb để gói nhẹ nhất
