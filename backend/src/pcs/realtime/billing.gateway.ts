@@ -135,10 +135,19 @@ export class BillingGateway implements OnGatewayInit, OnGatewayDisconnect {
     ) {
       const activeMember = await this.pcsService.getActiveMemberForPc(transition.pc.id);
       if (activeMember && activeMember.memberType !== 'VIP') {
+        const endedAt = new Date();
+        const durationSeconds = Math.max(
+          0,
+          Math.floor((endedAt.getTime() - activeSession.startedAt.getTime()) / 1000),
+        );
+        const billableMinutes = Math.max(0, Math.ceil(durationSeconds / 60));
         await this.prisma.session.update({
           where: { id: activeSession.id },
           data: {
-            endedAt: new Date(),
+            endedAt,
+            durationSeconds,
+            billableMinutes,
+            amount: 0,
             status: 'CLOSED',
             closedReason: 'AUTO_OFFLINE',
           },

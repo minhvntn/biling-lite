@@ -45,6 +45,7 @@ public partial class MainWindow : Window
 
             var dedupedItems = DeduplicatePcItemsByIp(response.Items);
             var allRows = dedupedItems.Select(ToMachineRow).OrderBy(r => r.Name).ToList();
+            SyncLearnedWakeLanProfiles(allRows);
 
             if (_isVirtualPcEnabled && _virtualMachineRows.Count > 0)
             {
@@ -68,6 +69,7 @@ public partial class MainWindow : Window
             }
             await RefreshMachineSummaryMemberCountAsync();
             RefreshWebsiteLogMachineFilterOptions();
+            UpdateSystemLogMachineFilterOptions(_latestSystemEventItems);
             ApplyMachineFiltersToGrid(selectedPcIds);
             await RefreshGroupsAsync();
             LastSyncTextBlock.Text = $"{I18n.SyncPrefix}: {DateTime.Now:HH:mm:ss}";
@@ -636,13 +638,26 @@ public partial class MainWindow : Window
         await SendCommandAsync(action, null);
     }
 
-    private async Task SendCommandAsync(string action, MachineRow? targetMachine, bool forceLock = false)
+    private async Task SendCommandAsync(string action, MachineRow? targetMachine, bool forceLock = false, bool skipPowerConfirm = false)
     {
         var selected = targetMachine ?? MachinesDataGrid.SelectedItem as MachineRow;
         if (selected is null)
         {
-            MessageBox.Show(I18n.PleaseSelectPc, "Server Admin", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(GetActiveDialogOwner(), I18n.PleaseSelectPc, "Server Admin", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
+        }
+
+        if (!skipPowerConfirm)
+        {
+            if (action == "shutdown" && !ConfirmShutdownMachine(selected))
+            {
+                return;
+            }
+
+            if (action == "restart" && !ConfirmRestartMachine(selected))
+            {
+                return;
+            }
         }
 
         if (selected.IsVirtual)
@@ -659,20 +674,6 @@ public partial class MainWindow : Window
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
             return;
-        }
-
-        if (selected.StatusCode == "IN_USE" && (action == "shutdown" || action == "restart"))
-        {
-            var actionName = action == "shutdown" ? "tắt máy" : "khởi động lại máy";
-            var result = MessageBox.Show(
-                $"Máy {selected.Name} đang có người sử dụng. Bạn có chắc chắn muốn {actionName} không?",
-                "Xác nhận",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Warning);
-            if (result != MessageBoxResult.Yes)
-            {
-                return;
-            }
         }
 
         try
@@ -1227,7 +1228,7 @@ public partial class MainWindow : Window
                 viewBilling: canViewGuestBilling,
                 transferBilling: false,
                 selectService: false,
-                payService: false,
+                payService: selectedMachine.ServiceAmountRaw > 0,
                 notify: false);
             return;
         }
@@ -1255,7 +1256,7 @@ public partial class MainWindow : Window
             viewBilling: canViewGuestBilling,
             transferBilling: canTransferBilling,
             selectService: isServiceOrderEligible,
-            payService: isServiceOrderEligible && selectedMachine.ServiceAmountRaw > 0,
+            payService: selectedMachine.ServiceAmountRaw > 0,
             notify: true);
     }
 
@@ -1276,10 +1277,11 @@ public partial class MainWindow : Window
 
         var isGuest = machine.IsGuestSession ||
                       (machine.UserName?.StartsWith("Khách", StringComparison.OrdinalIgnoreCase) ?? false);
+        var isPostpaidGuest = isGuest && machine.ActiveGuestPrepaidAmount <= 0;
         var isVip = machine.IsVipSession ||
                     (machine.UserName?.StartsWith("VIP", StringComparison.OrdinalIgnoreCase) ?? false);
 
-        return isGuest || isVip;
+        return isPostpaidGuest || isVip;
     }
 
     private static bool IsGuestInUseMachine(MachineRow machine)
@@ -1390,7 +1392,8 @@ public partial class MainWindow : Window
         SetMenuItemState(ContextControlCloseAllAppsMenuItem, closeApps);
         SetMenuItemState(ContextControlRemoteMenuItem, remoteControl);
         SetMenuItemState(ContextControlScreenshotMenuItem, captureScreenshot);
-        SetMenuItemState(ContextControlMachineMenuItem, closeApps || remoteControl || captureScreenshot);
+        SetMenuItemState(ContextControlCleanRamMenuItem, closeApps && _ramCleanerEnabled);
+        SetMenuItemState(ContextControlMachineMenuItem, closeApps || remoteControl || captureScreenshot || (closeApps && _ramCleanerEnabled));
         SetMenuItemState(ContextPauseMachineMenuItem, pause);
         SetMenuItemState(ContextResumeMachineMenuItem, resume);
         SetMenuItemState(ContextTransferMachineMenuItem, transfer);
@@ -1496,7 +1499,7 @@ public partial class MainWindow : Window
 
     private async void ContextTopupMachineMemberMenuItem_Click(object sender, RoutedEventArgs e) => await TopupActiveMemberFromMachineAsync();
 
-    private async void ContextRestartMachineMenuItem_Click(object sender, RoutedEventArgs e) => await SendCommandAsync("restart");
+    private async void ContextRestartMachineMenuItem_Click(object sender, RoutedEventArgs e) => await RestartSelectedMachineAsync();
     private async void ContextWakeRemoteMachineMenuItem_Click(object sender, RoutedEventArgs e) => await WakeRemoteMachineAsync();
 
     private async void ContextShutdownSelectedMachineMenuItem_Click(object sender, RoutedEventArgs e) => await ShutdownSelectedMachineAsync();
@@ -1507,6 +1510,7 @@ public partial class MainWindow : Window
     private async void ContextCloseAllAppsMenuItem_Click(object sender, RoutedEventArgs e) => await CloseAllRunningAppsForSelectedMachineAsync();
     private async void ContextRemoteControlMachineMenuItem_Click(object sender, RoutedEventArgs e) => await OpenRemoteControlForSelectedMachineAsync();
     private async void ContextCaptureScreenshotMachineMenuItem_Click(object sender, RoutedEventArgs e) => await CaptureScreenshotForSelectedMachineAsync();
+    private async void ContextCleanRamMachineMenuItem_Click(object sender, RoutedEventArgs e) => await CleanRamForSelectedMachinesAsync();
     private async void ContextPauseMachineMenuItem_Click(object sender, RoutedEventArgs e) => await SendCommandAsync("pause");
     private async void ContextResumeMachineMenuItem_Click(object sender, RoutedEventArgs e) => await SendCommandAsync("resume");
     private async void ContextTransferMachineMenuItem_Click(object sender, RoutedEventArgs e) => await TransferMachineAsync();
@@ -1514,6 +1518,169 @@ public partial class MainWindow : Window
     private async void ContextRefreshMachinesMenuItem_Click(object sender, RoutedEventArgs e) => await RefreshMachinesAsync();
 
     private void ContextClearMachineFiltersMenuItem_Click(object sender, RoutedEventArgs e) => UnlockAllFilterButton_Click(sender, e);
+
+    private async Task CleanRamForSelectedMachinesAsync()
+    {
+        if (!_ramCleanerEnabled)
+        {
+            MessageBox.Show(
+                GetActiveDialogOwner(),
+                "Tính năng Giải phóng RAM đang tắt. Bạn có thể bật lại trong tab Cài đặt.",
+                "Server Admin",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return;
+        }
+
+        var selectedMachines = MachinesDataGrid.SelectedItems.OfType<MachineRow>().ToList();
+        if (selectedMachines.Count == 0 && MachinesDataGrid.SelectedItem is MachineRow singleSelected)
+        {
+            selectedMachines.Add(singleSelected);
+        }
+        if (selectedMachines.Count == 0 && !string.IsNullOrWhiteSpace(_selectedMachineId))
+        {
+            var fallback = _machineRows.FirstOrDefault(x =>
+                string.Equals(x.Id, _selectedMachineId, StringComparison.OrdinalIgnoreCase));
+            if (fallback is not null)
+            {
+                selectedMachines.Add(fallback);
+            }
+        }
+
+        if (selectedMachines.Count == 0)
+        {
+            MessageBox.Show(
+                GetActiveDialogOwner(),
+                I18n.PleaseSelectPc,
+                "Server Admin",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return;
+        }
+
+        var targetMachines = selectedMachines
+            .Where(m => !m.IsVirtual && !string.Equals(m.StatusCode?.Trim(), "OFFLINE", StringComparison.OrdinalIgnoreCase))
+            .GroupBy(m => m.Id, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.First())
+            .ToList();
+
+        if (targetMachines.Count == 0)
+        {
+            var msg = selectedMachines.All(m => m.IsVirtual)
+                ? "Không thể gửi lệnh giải phóng RAM cho máy trạm ảo."
+                : "Máy trạm đã chọn hiện đang ngoại tuyến (Offline), không thể gửi lệnh giải phóng RAM.";
+            MessageBox.Show(
+                GetActiveDialogOwner(),
+                msg,
+                "Server Admin",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return;
+        }
+
+        var sentCount = 0;
+        var sentNames = new List<string>();
+        var offlineNames = new List<string>();
+        var failedNames = new List<string>();
+
+        foreach (var machine in targetMachines)
+        {
+            try
+            {
+                using var response = await _httpClient.PostAsJsonAsync(
+                    BuildApiUrl($"/pcs/{machine.Id}/clean-ram"),
+                    new { requestedBy = "admin.desktop" });
+
+                var rawBody = await response.Content.ReadAsStringAsync();
+                CleanRamRequestResponse? payload = null;
+                if (!string.IsNullOrWhiteSpace(rawBody))
+                {
+                    try
+                    {
+                        payload = JsonSerializer.Deserialize<CleanRamRequestResponse>(rawBody, JsonOptions());
+                    }
+                    catch
+                    {
+                        // Ignore non-JSON body
+                    }
+                }
+
+                var reason = (payload?.Reason ?? string.Empty).Trim().ToUpperInvariant();
+                if (reason == "FEATURE_DISABLED" || rawBody.Contains("FEATURE_DISABLED", StringComparison.OrdinalIgnoreCase))
+                {
+                    _ramCleanerEnabled = false;
+                    if (RamCleanerEnabledCheckBox is not null)
+                    {
+                        RamCleanerEnabledCheckBox.IsChecked = false;
+                    }
+                    if (AutoCleanRamOnLockCheckBox is not null)
+                    {
+                        AutoCleanRamOnLockCheckBox.IsEnabled = false;
+                    }
+                    MessageBox.Show(
+                        GetActiveDialogOwner(),
+                        "Tính năng Giải phóng RAM đang tắt. Bạn có thể bật lại trong tab Cài đặt.",
+                        "Server Admin",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
+                    return;
+                }
+
+                if (reason == "AGENT_OFFLINE" || rawBody.Contains("AGENT_OFFLINE", StringComparison.OrdinalIgnoreCase))
+                {
+                    offlineNames.Add(machine.Name);
+                    continue;
+                }
+
+                if (!response.IsSuccessStatusCode || payload?.Ok == false)
+                {
+                    failedNames.Add(machine.Name);
+                    continue;
+                }
+
+                sentCount++;
+                sentNames.Add(machine.Name);
+            }
+            catch (Exception ex)
+            {
+                failedNames.Add(machine.Name);
+                AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] ❌ Lỗi gửi lệnh giải phóng RAM cho {machine.Name}: {ex.Message}");
+            }
+        }
+
+        if (sentCount > 0)
+        {
+            var namesSuffix = sentNames.Count <= 5
+                ? $" ({string.Join(", ", sentNames)})"
+                : string.Empty;
+            AppendServiceLog(
+                $"[{DateTime.Now:HH:mm:ss}] 🧹 Đã gửi lệnh giải phóng RAM tới {sentCount} máy trạm{namesSuffix}...");
+            QueueRealtimeLogsRefresh(refreshTransactions: false, refreshSystemLogs: true);
+        }
+
+        if (offlineNames.Count > 0)
+        {
+            var offlineText = offlineNames.Count == 1
+                ? $"Máy trạm {offlineNames[0]} hiện đang ngoại tuyến (chưa kết nối Agent), không thể giải phóng RAM."
+                : $"Các máy trạm đang ngoại tuyến (chưa kết nối Agent): {string.Join(", ", offlineNames)}.";
+            AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] ⚠️ {offlineText}");
+            MessageBox.Show(
+                GetActiveDialogOwner(),
+                offlineText,
+                "Server Admin",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
+        else if (sentCount == 0 && failedNames.Count > 0)
+        {
+            MessageBox.Show(
+                GetActiveDialogOwner(),
+                $"Gửi lệnh giải phóng RAM thất bại cho: {string.Join(", ", failedNames)}.",
+                "Server Admin",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
+    }
 
     private async Task WakeRemoteMachineAsync()
     {
@@ -1523,15 +1690,11 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (!TryResolveWakeLanPayload(selected, out var macAddress, out var broadcastAddress, out var sourceLabel))
+        var hasLocalMac = TryResolveWakeLanPayload(selected, out var macAddress, out var broadcastAddress, out var sourceLabel);
+        if (!hasLocalMac)
         {
-            MessageBox.Show(
-                "Chưa lấy được MAC từ máy trạm, nên chưa thể gửi Wake-on-LAN.\n" +
-                "Vui lòng mở máy đó 1 lần để client gửi MAC lên server, sau đó bấm lại.",
-                "Server Admin",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
-            return;
+            broadcastAddress = ResolveBroadcastAddressFromMachineIp(selected.IpAddress) ?? "255.255.255.255";
+            sourceLabel = "server";
         }
 
         try
@@ -1540,7 +1703,7 @@ public partial class MainWindow : Window
                 BuildApiUrl($"/pcs/{selected.Id}/wake"),
                 new
                 {
-                    macAddress,
+                    macAddress = hasLocalMac ? macAddress : null,
                     broadcastAddress,
                     requestedBy = "admin.desktop",
                 });
@@ -1548,9 +1711,20 @@ public partial class MainWindow : Window
             if (!response.IsSuccessStatusCode)
             {
                 var err = await response.Content.ReadAsStringAsync();
+                if (!hasLocalMac && (int)response.StatusCode == 400)
+                {
+                    MessageBox.Show(
+                        "Chưa lấy được MAC từ máy trạm, nên chưa thể gửi Wake-on-LAN.\n" +
+                        "Vui lòng mở máy đó 1 lần để client gửi MAC lên server (hoặc cấu hình trong Cài đặt → Wake-on-LAN), sau đó bấm lại.",
+                        "Server Admin",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                    return;
+                }
+
                 MessageBox.Show(
                     string.IsNullOrWhiteSpace(err)
-                        ? $"Khởi động máy trạm từ xa th?t b?i ({(int)response.StatusCode})"
+                        ? $"Khởi động máy trạm từ xa thất bại ({(int)response.StatusCode})"
                         : err,
                     "Server Admin",
                     MessageBoxButton.OK,
@@ -1558,14 +1732,15 @@ public partial class MainWindow : Window
                 return;
             }
 
+            var displayMac = hasLocalMac ? macAddress : "server-db";
             AppendServiceLog(
-                $"[{DateTime.Now:HH:mm:ss}] Đã gửi WOL cho {selected.Name} (MAC: {macAddress}, Broadcast: {broadcastAddress}, Source: {sourceLabel})");
+                $"[{DateTime.Now:HH:mm:ss}] Đã gửi WOL cho {selected.Name} (MAC: {displayMac}, Broadcast: {broadcastAddress}, Source: {sourceLabel})");
             _ = RefreshMachinesAsync();
         }
         catch (Exception ex)
         {
             MessageBox.Show(
-                $"L?i g?i l?nh kh?i d?ng t? xa: {ex.Message}",
+                $"Lỗi gửi lệnh khởi động từ xa: {ex.Message}",
                 "Server Admin",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
@@ -1649,6 +1824,72 @@ public partial class MainWindow : Window
         }
 
         return null;
+    }
+
+    private void SyncLearnedWakeLanProfiles(IReadOnlyList<MachineRow> realRows)
+    {
+        if (realRows.Count == 0)
+        {
+            return;
+        }
+
+        _settings.WakeLanProfiles ??= new Dictionary<string, WakeLanProfile>(StringComparer.OrdinalIgnoreCase);
+        var changed = false;
+
+        foreach (var machine in realRows)
+        {
+            var normalizedMac = NormalizeMacAddress(machine.MacAddress);
+            if (string.IsNullOrWhiteSpace(normalizedMac))
+            {
+                continue;
+            }
+
+            var autoBroadcast = ResolveBroadcastAddressFromMachineIp(machine.IpAddress) ?? "255.255.255.255";
+            var keys = new[] { machine.AgentId, machine.Id };
+
+            foreach (var key in keys)
+            {
+                if (string.IsNullOrWhiteSpace(key))
+                {
+                    continue;
+                }
+
+                var trimmedKey = key.Trim();
+                if (_settings.WakeLanProfiles.TryGetValue(trimmedKey, out var existing) && existing is not null)
+                {
+                    var existingMac = NormalizeMacAddress(existing.MacAddress);
+                    var existingBroadcast = existing.BroadcastAddress?.Trim() ?? string.Empty;
+                    var shouldUpdateBroadcast =
+                        (string.IsNullOrWhiteSpace(existingBroadcast) || existingBroadcast == "255.255.255.255") &&
+                        autoBroadcast != "255.255.255.255";
+
+                    if (!string.Equals(existingMac, normalizedMac, StringComparison.OrdinalIgnoreCase) || shouldUpdateBroadcast)
+                    {
+                        existing.MacAddress = normalizedMac;
+                        if (shouldUpdateBroadcast || string.IsNullOrWhiteSpace(existingBroadcast))
+                        {
+                            existing.BroadcastAddress = autoBroadcast;
+                        }
+                        changed = true;
+                    }
+                }
+                else
+                {
+                    _settings.WakeLanProfiles[trimmedKey] = new WakeLanProfile
+                    {
+                        MacAddress = normalizedMac,
+                        BroadcastAddress = autoBroadcast,
+                    };
+                    changed = true;
+                }
+            }
+        }
+
+        if (changed)
+        {
+            SaveSettings();
+            ReloadWakeLanProfilesGridFromSettings();
+        }
     }
 
     private void SaveWakeLanProfile(MachineRow machine, string macAddress, string broadcastAddress)
@@ -1778,15 +2019,133 @@ public partial class MainWindow : Window
         return string.Join(".", bytes.Select(x => x.ToString(CultureInfo.InvariantCulture)));
     }
 
+    private async Task RestartSelectedMachineAsync()
+    {
+        if (MachinesDataGrid.SelectedItem is not MachineRow selected)
+        {
+            MessageBox.Show(GetActiveDialogOwner(), I18n.PleaseSelectPc, "Server Admin", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (!ConfirmRestartMachine(selected))
+        {
+            return;
+        }
+
+        await SendCommandAsync("restart", selected, skipPowerConfirm: true);
+    }
+
     private async Task ShutdownSelectedMachineAsync()
     {
         if (MachinesDataGrid.SelectedItem is not MachineRow selected)
         {
-            MessageBox.Show(I18n.PleaseSelectPc, "Server Admin", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(GetActiveDialogOwner(), I18n.PleaseSelectPc, "Server Admin", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
-        await SendCommandAsync("shutdown");
+        if (!ConfirmShutdownMachine(selected))
+        {
+            return;
+        }
+
+        await SendCommandAsync("shutdown", selected, skipPowerConfirm: true);
+    }
+
+    private bool ConfirmShutdownMachine(MachineRow selected)
+    {
+        var status = selected.StatusCode?.Trim().ToUpperInvariant() ?? string.Empty;
+        var isActive = status is "IN_USE" or "PAUSED" || !string.IsNullOrWhiteSpace(selected.ActiveSessionId);
+        if (!isActive)
+        {
+            return true;
+        }
+
+        var userLabel = ResolveActiveMachineUserLabel(selected);
+        var hasUnpaidPostpaidOrService =
+            (!selected.IsAdminSession && selected.IsGuestSession && selected.ActiveGuestPrepaidAmount <= 0) ||
+            selected.IsOfflineUnpaidGuest ||
+            selected.IsVipSession ||
+            selected.ServiceAmountRaw > 0;
+
+        if (hasUnpaidPostpaidOrService)
+        {
+            var moneyDisplay = FormatMachineWarningAmount(selected.MoneyText);
+            var serviceDisplay = FormatMachineWarningAmount(selected.ServiceAmountText);
+
+            var warnResult = MessageBox.Show(
+                GetActiveDialogOwner(),
+                $"Máy {selected.Name} ({userLabel}) đang có phiên hoặc đơn dịch vụ chưa thanh toán:\n" +
+                $"• Tiền giờ: {moneyDisplay}\n" +
+                $"• Dịch vụ: {serviceDisplay}\n\n" +
+                "Vui lòng dùng chức năng \"Thanh toán...\" trước để thu đủ doanh thu và đơn dịch vụ.\n" +
+                "Bạn có chắc chắn vẫn muốn ép tắt máy này không?",
+                "Cảnh báo máy đang có phiên chưa thanh toán",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning,
+                MessageBoxResult.No);
+            return warnResult == MessageBoxResult.Yes;
+        }
+
+        var confirmResult = MessageBox.Show(
+            GetActiveDialogOwner(),
+            $"Máy {selected.Name} đang có người sử dụng ({userLabel}).\nBạn có chắc chắn muốn tắt máy này không?",
+            "Xác nhận tắt máy",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question,
+            MessageBoxResult.No);
+        return confirmResult == MessageBoxResult.Yes;
+    }
+
+    private bool ConfirmRestartMachine(MachineRow selected)
+    {
+        var status = selected.StatusCode?.Trim().ToUpperInvariant() ?? string.Empty;
+        if (status is not ("IN_USE" or "PAUSED"))
+        {
+            return true;
+        }
+
+        var userLabel = ResolveActiveMachineUserLabel(selected);
+        var confirmResult = MessageBox.Show(
+            GetActiveDialogOwner(),
+            $"Máy {selected.Name} đang được sử dụng ({userLabel}).\nBạn có chắc chắn muốn khởi động lại máy này không?",
+            "Xác nhận khởi động lại máy",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question,
+            MessageBoxResult.No);
+        return confirmResult == MessageBoxResult.Yes;
+    }
+
+    private static string ResolveActiveMachineUserLabel(MachineRow selected)
+    {
+        if (!string.IsNullOrWhiteSpace(selected.UserName) && selected.UserName != "-")
+        {
+            return selected.UserName;
+        }
+
+        if (!string.IsNullOrWhiteSpace(selected.ActiveMemberUsername))
+        {
+            return selected.IsVipSession ? $"VIP: {selected.ActiveMemberUsername}" : selected.ActiveMemberUsername;
+        }
+
+        if (!string.IsNullOrWhiteSpace(selected.ActiveGuestDisplayName))
+        {
+            return selected.ActiveGuestDisplayName;
+        }
+
+        return selected.IsAdminSession ? "Admin" : "Khách";
+    }
+
+    private static string FormatMachineWarningAmount(string? rawText)
+    {
+        if (string.IsNullOrWhiteSpace(rawText) || rawText.Trim() == "-")
+        {
+            return "0 VND";
+        }
+
+        var trimmed = rawText.Trim();
+        return trimmed.EndsWith("VND", StringComparison.OrdinalIgnoreCase)
+            ? trimmed
+            : $"{trimmed} VND";
     }
 
     private async Task ShutdownReadyMachinesAsync()
@@ -1799,7 +2158,7 @@ public partial class MainWindow : Window
         if (readyMachines.Count == 0)
         {
             MessageBox.Show(
-                "Không có máy nào ? tr?ng thái S?n sàng d? t?t.",
+                "Không có máy nào ở trạng thái Sẵn sàng để tắt.",
                 "Server Admin",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
@@ -1807,8 +2166,8 @@ public partial class MainWindow : Window
         }
 
         var confirm = MessageBox.Show(
-            $"B?n có ch?c mu?n t?t {readyMachines.Count} máy dang S?n sàng?",
-            "Xác nh?n t?t máy hàng lo?t",
+            $"Bạn có chắc muốn tắt {readyMachines.Count} máy đang Sẵn sàng?",
+            "Xác nhận tắt máy hàng loạt",
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
         if (confirm != MessageBoxResult.Yes)
@@ -3302,6 +3661,16 @@ public partial class MainWindow : Window
 
         var currentPrepaid = selected.ActiveGuestPrepaidAmount;
         var isAlreadyPrepaid = currentPrepaid > 0;
+        if (!isAlreadyPrepaid && selected.ServiceAmountRaw > 0)
+        {
+            MessageBox.Show(
+                $"Máy đang có đơn dịch vụ chưa thanh toán ({selected.ServiceAmountText} VND). Vui lòng thanh toán hoặc hủy đơn dịch vụ trước khi chuyển sang khách trả trước.",
+                "Server Admin",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            return;
+        }
+
         var currentPrepaidText = isAlreadyPrepaid
             ? $"Đã trả trước: {currentPrepaid:N0} VND"
             : $"Đang chơi trả sau (Tạm tính: {selected.MoneyText} VND)";
@@ -3580,6 +3949,33 @@ public partial class MainWindow : Window
         }
     }
 
+    private async Task PostAcknowledgeServiceOrdersAsync(
+        string? pcId,
+        IReadOnlyCollection<string>? orderIds,
+        string? sessionId = null)
+    {
+        if (string.IsNullOrWhiteSpace(pcId) || orderIds is null || orderIds.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            using var response = await _httpClient.PostAsJsonAsync(
+                BuildApiUrl($"/services/pcs/{pcId}/orders/acknowledge"),
+                new
+                {
+                    orderIds,
+                    sessionId,
+                    requestedBy = "admin.desktop",
+                });
+        }
+        catch
+        {
+            // Keep UI responsive even if acknowledge sync temporarily fails.
+        }
+    }
+
     private void ClearClientServiceOrderAcknowledgement(string? orderId)
     {
         if (string.IsNullOrWhiteSpace(orderId))
@@ -3622,7 +4018,7 @@ public partial class MainWindow : Window
         }
 
         var orderedItems = pendingClientOrders
-            .Where(x => !string.IsNullOrWhiteSpace(x.Id))
+            .Where(x => !string.IsNullOrWhiteSpace(x.Id) && !x.IsAcknowledged && !IsClientServiceOrderAcknowledged(x.Id))
             .OrderBy(x => ParseDateLocal(x.CreatedAt) ?? DateTime.MaxValue)
             .ToList();
 
@@ -3718,7 +4114,7 @@ public partial class MainWindow : Window
             .Where(x => IsClientServiceRequester(x.CreatedBy))
             .ToList();
         var hasClientOrder = pendingClientOrders.Count > 0;
-        var pendingHighlight = pendingClientOrders.Any(x => !IsClientServiceOrderAcknowledged(x.Id));
+        var pendingHighlight = pendingClientOrders.Any(x => !x.IsAcknowledged && !IsClientServiceOrderAcknowledged(x.Id));
 
         return (amount, pendingHighlight, pendingClientOrders);
     }
@@ -4642,11 +5038,11 @@ public partial class MainWindow : Window
 
                 foreach (var target in checkedTargets)
                 {
-                    if (!TryResolveWakeLanPayload(target.Machine, out var macAddress, out var broadcastAddress, out var sourceLabel))
+                    var hasLocalMac = TryResolveWakeLanPayload(target.Machine, out var macAddress, out var broadcastAddress, out var sourceLabel);
+                    if (!hasLocalMac)
                     {
-                        skippedMachines.Add(target.Name);
-                        failCount++;
-                        continue;
+                        broadcastAddress = ResolveBroadcastAddressFromMachineIp(target.Machine.IpAddress) ?? "255.255.255.255";
+                        sourceLabel = "server";
                     }
 
                     try
@@ -4655,7 +5051,7 @@ public partial class MainWindow : Window
                             BuildApiUrl($"/pcs/{target.Id}/wake"),
                             new
                             {
-                                macAddress,
+                                macAddress = hasLocalMac ? macAddress : null,
                                 broadcastAddress,
                                 requestedBy = "admin.desktop",
                             });
@@ -4663,13 +5059,18 @@ public partial class MainWindow : Window
                         if (response.IsSuccessStatusCode)
                         {
                             successCount++;
+                            var displayMac = hasLocalMac ? macAddress : "server-db";
                             Dispatcher.Invoke(() =>
                             {
-                                AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Đã gửi WOL cho {target.Name} (MAC: {macAddress}, Broadcast: {broadcastAddress}, Source: {sourceLabel})");
+                                AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Đã gửi WOL cho {target.Name} (MAC: {displayMac}, Broadcast: {broadcastAddress}, Source: {sourceLabel})");
                             });
                         }
                         else
                         {
+                            if (!hasLocalMac && (int)response.StatusCode == 400)
+                            {
+                                skippedMachines.Add(target.Name);
+                            }
                             failCount++;
                         }
                     }

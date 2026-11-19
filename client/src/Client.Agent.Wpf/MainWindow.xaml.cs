@@ -66,24 +66,30 @@ public static decimal PricingStep { get; set; } = 1000m;
     private decimal _memberBalance;
     private int _playSeconds;
     private bool _usePromoPlayTime = true;
-    private bool IsUsingPromoPlayTimeNow => _isMemberSession && !_isVipSession && _usePromoPlayTime && _playSeconds > 0;
+    private bool IsUsingPromoPlayTimeNow => IsComboMemberSession && _usePromoPlayTime && _playSeconds > 0;
+    private bool IsServiceOrderAllowed => !_isAdminSession && (_isVipSession || (!_isMemberSession && _isPostpaidSession));
     private bool _withdrawActionEnabledSetting = true;
     private bool _topupActionEnabledSetting = true;
     private TimeSpan _usedDuration = TimeSpan.Zero;
     private DateTime? _runningStartedAtUtc;
     private bool _pausedForSystemSleep;
+    private bool _isInUseState;
     private long _pendingSuspendUtcTicks;
     private decimal? _serverEstimatedCost;
 
     private readonly WarpVpnService _warpVpnService;
     private readonly VpnSettings _vpnSettings = new();
     private readonly DispatcherTimer _vpnStatusTimer;
+    private bool _ramCleanerEnabled = true;
+    private DateTime _lastClientRamCleanAtUtc = DateTime.MinValue;
 
     public MainWindow()
     {
         InitializeComponent();
         ApplyI18nTexts();
         SetLogoutActionVisible(false);
+        UpdateMoreActionsVisibility();
+        RefreshRamUsageStatus();
 
         var logDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ServerManagerBilling", "logs");
         _warpVpnService = new WarpVpnService(new FileLogger(Path.Combine(logDir, "client-agent.log")));
@@ -245,13 +251,20 @@ public static decimal PricingStep { get; set; } = 1000m;
                 LeftColumnRankPanel.Children.Add(MemberRankContainer);
                 MemberRankContainer.Width = 280;
             }
-            if (HeaderGrid.Children.Contains(UserInfoPanel))
+            // Hide avatar and member username in collapsed mode
+            if (LeftColumnRankPanel.Children.Contains(UserInfoPanel))
             {
-                HeaderGrid.Children.Remove(UserInfoPanel);
-                LeftColumnRankPanel.Children.Insert(0, UserInfoPanel);
-                UserInfoPanel.Margin = new Thickness(0, 0, 0, 15);
-                UserInfoPanel.HorizontalAlignment = HorizontalAlignment.Center;
+                LeftColumnRankPanel.Children.Remove(UserInfoPanel);
+                HeaderGrid.Children.Add(UserInfoPanel);
+                System.Windows.Controls.Grid.SetColumn(UserInfoPanel, 1);
+                UserInfoPanel.Margin = new Thickness(0, 0, 20, 0);
             }
+            if (UserInfoPanel != null) UserInfoPanel.Visibility = Visibility.Collapsed;
+            if (LeftColumnRankPanel != null) LeftColumnRankPanel.Visibility = Visibility.Collapsed;
+
+            if (CircleProgressContainer != null) CircleProgressContainer.Visibility = Visibility.Collapsed;
+            if (CollapsedProgressCard != null) CollapsedProgressCard.Visibility = Visibility.Visible;
+            UpdateCollapsedProgressBar(_lastCollapsedProgressPercentage >= 0 ? _lastCollapsedProgressPercentage : (_lastProgressPercentage >= 0 ? _lastProgressPercentage : 1.0));
         }
         else
         {
@@ -260,6 +273,9 @@ public static decimal PricingStep { get; set; } = 1000m;
             LeftColumnGrid.Margin = new Thickness(0, 0, 10, 0);
             LeftColumnGrid.HorizontalAlignment = HorizontalAlignment.Stretch;
             LeftColumnGrid.SetValue(System.Windows.Controls.Grid.ColumnSpanProperty, 1);
+            
+            if (CircleProgressContainer != null) CircleProgressContainer.Visibility = Visibility.Visible;
+            if (CollapsedProgressCard != null) CollapsedProgressCard.Visibility = Visibility.Collapsed;
             
             // Show rank banner when expanded (only if it is a member session)
             MemberRankContainer.Visibility = _isMemberSession ? Visibility.Visible : Visibility.Collapsed;
@@ -278,6 +294,11 @@ public static decimal PricingStep { get; set; } = 1000m;
                 UserInfoPanel.Margin = new Thickness(0, 0, 20, 0);
                 UserInfoPanel.HorizontalAlignment = HorizontalAlignment.Stretch;
             }
+            if (UserInfoPanel != null)
+            {
+                UserInfoPanel.Visibility = string.IsNullOrWhiteSpace(_currentUsername) ? Visibility.Collapsed : Visibility.Visible;
+            }
+            if (LeftColumnRankPanel != null) LeftColumnRankPanel.Visibility = Visibility.Visible;
         }
         
         // Reapply member info to trigger animation suspension or resumption
@@ -370,7 +391,28 @@ public static decimal PricingStep { get; set; } = 1000m;
         WindowState = WindowState.Minimized;
     }
 
-    public void ConfigureBilling(int totalSessionMinutes, decimal hourlyRate, bool resetUsage = false, decimal? memberBalance = null, bool isPostpaid = false, int playSeconds = 0, bool usePromoPlayTime = true)
+    public void SyncMemberBillingMetadata(string? memberType, string? comboExpiresAt)
+    {
+        if (!string.IsNullOrWhiteSpace(memberType))
+        {
+            _currentMemberType = memberType;
+        }
+
+        if (!string.IsNullOrWhiteSpace(comboExpiresAt))
+        {
+            _currentComboExpiresAt = comboExpiresAt;
+        }
+    }
+
+    public void ConfigureBilling(
+        int totalSessionMinutes,
+        decimal hourlyRate,
+        bool resetUsage = false,
+        decimal? memberBalance = null,
+        bool isPostpaid = false,
+        int playSeconds = 0,
+        bool usePromoPlayTime = true,
+        int? syncedElapsedSeconds = null)
     {
         var elapsedSeconds = Math.Max(0, (int)GetCurrentUsedDuration().TotalSeconds);
 
@@ -382,6 +424,7 @@ public static decimal PricingStep { get; set; } = 1000m;
             _serviceOrderCount = 0;
             _phaseStartedElapsedSeconds = 0;
             _serverEstimatedCost = null;
+            elapsedSeconds = 0;
             UpdateServiceBadgeUi();
         }
         else if (_isVipSession && memberBalance.HasValue && memberBalance.Value > _memberBalance + 1000m)
@@ -389,7 +432,9 @@ public static decimal PricingStep { get; set; } = 1000m;
             _phaseStartedElapsedSeconds = elapsedSeconds;
         }
 
-        _lastSyncElapsedSeconds = elapsedSeconds;
+        _lastSyncElapsedSeconds = resetUsage
+            ? 0
+            : Math.Clamp(syncedElapsedSeconds ?? elapsedSeconds, 0, elapsedSeconds);
 
         if (memberBalance.HasValue)
         {
@@ -405,9 +450,29 @@ public static decimal PricingStep { get; set; } = 1000m;
 
         _isPostpaidSession = isPostpaid;
         SetExternalInfoVisibility(isPostpaid || _isVipSession);
+        UpdateServicesActionVisibility();
 
         UpdatePromoPlayTimeUi(playSeconds, usePromoPlayTime);
         UpdateUsageUi();
+    }
+
+    private void UpdateServicesActionVisibility()
+    {
+        if (ServicesActionButton is null)
+        {
+            return;
+        }
+
+        var desired = IsServiceOrderAllowed ? Visibility.Visible : Visibility.Collapsed;
+        if (ServicesActionButton.Visibility != desired)
+        {
+            ServicesActionButton.Visibility = desired;
+            UpdateActionButtonsLayout();
+        }
+        else
+        {
+            UpdateCollapsedActionsVisibility();
+        }
     }
 
     public void UpdatePromoPlayTimeUi(int playSeconds, bool usePromoPlayTime)
@@ -441,8 +506,7 @@ public static decimal PricingStep { get; set; } = 1000m;
         // Never allow server heartbeat/hello elapsedSeconds (especially 0 after sleep/reconnect) to overwrite or freeze it.
         if (_isMemberSession && !_isVipSession)
         {
-            if (_runningStartedAtUtc is null && !_pausedForSystemSleep &&
-                string.Equals(MachineStateTextBlock.Text, "IN_USE", StringComparison.OrdinalIgnoreCase))
+            if (_runningStartedAtUtc is null && !_pausedForSystemSleep && _isInUseState)
             {
                 ResumeSession();
             }
@@ -465,8 +529,7 @@ public static decimal PricingStep { get; set; } = 1000m;
     {
         if (_isMemberSession && !_isVipSession)
         {
-            if (_runningStartedAtUtc is null && !_pausedForSystemSleep &&
-                string.Equals(MachineStateTextBlock.Text, "IN_USE", StringComparison.OrdinalIgnoreCase))
+            if (_runningStartedAtUtc is null && !_pausedForSystemSleep && _isInUseState)
             {
                 ResumeSession();
             }
@@ -584,6 +647,7 @@ public static decimal PricingStep { get; set; } = 1000m;
     public void SetMachineState(string state)
     {
         var code = (state ?? string.Empty).Trim().ToUpperInvariant();
+        _isInUseState = code == "IN_USE";
         var now = DateTime.Now.ToString("HH:mm:ss");
 
         if (code == "LOCKED")
@@ -681,8 +745,10 @@ public static decimal PricingStep { get; set; } = 1000m;
                            string.Equals(username, "Administrator", StringComparison.OrdinalIgnoreCase) ||
                            string.Equals(rank, "ADMIN", StringComparison.OrdinalIgnoreCase);
         _isMemberSession = !string.IsNullOrWhiteSpace(username) && !_isAdminSession;
-        _isVipSession = !_isAdminSession && (string.Equals(memberType, "VIP", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(rank, "VIP", StringComparison.OrdinalIgnoreCase));
+        _isVipSession = !_isAdminSession &&
+                        !string.Equals(memberType, "COMBO", StringComparison.OrdinalIgnoreCase) &&
+                        (string.Equals(memberType, "VIP", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(rank, "VIP", StringComparison.OrdinalIgnoreCase));
         UpdateExternalInfoVisibility();
 
         if (_isAdminSession)
@@ -694,12 +760,8 @@ public static decimal PricingStep { get; set; } = 1000m;
             ComboPackagesActionButton.Visibility = Visibility.Collapsed;
             LoyaltyActionButton.Visibility = Visibility.Collapsed;
             LockActionButton.Visibility = Visibility.Collapsed;
-            if (TransferActionButton != null) TransferActionButton.Visibility = Visibility.Collapsed;
-            if (WithdrawActionButton != null) WithdrawActionButton.Visibility = Visibility.Collapsed;
-            if (PasswordActionButton != null) PasswordActionButton.Visibility = Visibility.Collapsed;
             if (ChangeWallpaperButton != null) ChangeWallpaperButton.Visibility = Visibility.Collapsed;
-            if (MoreActionButton != null) MoreActionButton.Visibility = Visibility.Collapsed;
-            if (MoreActionsOverlay != null) MoreActionsOverlay.Visibility = Visibility.Collapsed;
+            PromoPlayTimeCard.Visibility = Visibility.Collapsed;
 
             LogoutActionButton.Visibility = _isCollapsed ? Visibility.Collapsed : Visibility.Visible;
 
@@ -708,19 +770,15 @@ public static decimal PricingStep { get; set; } = 1000m;
             TopupPromotionBannerBorder.Visibility = Visibility.Collapsed;
             MemberRankContainer.Visibility = Visibility.Collapsed;
 
-            UpdateActionButtonsLayout();
+            UpdateMoreActionsVisibility();
         }
         else if (IsComboMemberSession)
         {
             MessagesActionButton.Visibility = Visibility.Collapsed;
             ServicesActionButton.Visibility = Visibility.Collapsed;
             LoyaltyActionButton.Visibility = Visibility.Collapsed;
-            TransferActionButton.Visibility = Visibility.Collapsed;
-            WithdrawActionButton.Visibility = Visibility.Collapsed;
             TopupRequestActionButton.Visibility = Visibility.Collapsed;
-            PasswordActionButton.Visibility = Visibility.Collapsed;
-            if (MoreActionButton is not null) MoreActionButton.Visibility = Visibility.Collapsed;
-            if (MoreActionsOverlay is not null) MoreActionsOverlay.Visibility = Visibility.Collapsed;
+            if (ChangeWallpaperButton != null) ChangeWallpaperButton.Visibility = Visibility.Collapsed;
             PromoPlayTimeCard.Visibility = Visibility.Collapsed;
             FooterContainer.Visibility = Visibility.Collapsed;
             PromotionsContainer.Visibility = Visibility.Collapsed;
@@ -732,12 +790,12 @@ public static decimal PricingStep { get; set; } = 1000m;
             ComboPackagesActionButton.Visibility = Visibility.Visible;
             LockActionButton.Visibility = Visibility.Visible;
             SetLogoutActionVisible(false);
-            UpdateActionButtonsLayout();
+            UpdateMoreActionsVisibility();
         }
         else
         {
             MessagesActionButton.Visibility = Visibility.Visible;
-            ServicesActionButton.Visibility = Visibility.Visible;
+            ServicesActionButton.Visibility = IsServiceOrderAllowed ? Visibility.Visible : Visibility.Collapsed;
             GameLauncherActionButton.Visibility = Visibility.Visible;
             ComboPackagesActionButton.Visibility = Visibility.Visible;
             LockActionButton.Visibility = Visibility.Visible;
@@ -746,13 +804,12 @@ public static decimal PricingStep { get; set; } = 1000m;
             SetWithdrawActionVisible(_withdrawActionEnabledSetting);
             SetTopupRequestActionVisible(_topupActionEnabledSetting);
             LoyaltyActionButton.Visibility = (_isMemberSession && !_isCollapsed) ? Visibility.Visible : Visibility.Collapsed;
-            PasswordActionButton.Visibility = (_isMemberSession && !_isCollapsed) ? Visibility.Visible : Visibility.Collapsed;
             ChangeWallpaperButton.Visibility = Visibility.Collapsed;
             FooterContainer.Visibility = (_isMemberSession && !_isCollapsed) ? Visibility.Visible : Visibility.Collapsed;
-            if (MoreActionButton is not null) MoreActionButton.Visibility = _isCollapsed ? Visibility.Collapsed : Visibility.Visible;
             PromotionsContainer.Visibility = _isCollapsed ? Visibility.Collapsed : Visibility.Visible;
             MemberRankContainer.Visibility = _isCollapsed ? Visibility.Collapsed : Visibility.Visible;
-            UpdateActionButtonsLayout();
+            UpdatePromoPlayTimeUi(_playSeconds, _usePromoPlayTime);
+            UpdateMoreActionsVisibility();
         }
 
         if (string.IsNullOrWhiteSpace(username))
@@ -768,7 +825,7 @@ public static decimal PricingStep { get; set; } = 1000m;
             return;
         }
 
-        UserInfoPanel.Visibility = Visibility.Visible;
+        UserInfoPanel.Visibility = (string.IsNullOrWhiteSpace(username) || _isCollapsed) ? Visibility.Collapsed : Visibility.Visible;
         if (!_isAdminSession && !string.Equals(_currentMemberType, "COMBO", StringComparison.OrdinalIgnoreCase))
         {
             MemberRankContainer.Visibility = _isCollapsed ? Visibility.Collapsed : Visibility.Visible;
@@ -1206,8 +1263,8 @@ public static decimal PricingStep { get; set; } = 1000m;
         }
 
         bool isCombo = string.Equals(_currentMemberType, "COMBO", StringComparison.OrdinalIgnoreCase);
-        TransferActionButton.Visibility = (visible && !_isVipSession && !isCombo) ? Visibility.Visible : Visibility.Collapsed;
-        UpdateActionButtonsLayout();
+        TransferActionButton.Visibility = (visible && _isMemberSession && !_isAdminSession && !_isVipSession && !isCombo) ? Visibility.Visible : Visibility.Collapsed;
+        UpdateMoreActionsVisibility();
     }
 
     public void SetWithdrawActionVisible(bool visible)
@@ -1219,8 +1276,8 @@ public static decimal PricingStep { get; set; } = 1000m;
         }
 
         bool isCombo = string.Equals(_currentMemberType, "COMBO", StringComparison.OrdinalIgnoreCase);
-        WithdrawActionButton.Visibility = (visible && _isMemberSession && !_isVipSession && !isCombo) ? Visibility.Visible : Visibility.Collapsed;
-        UpdateActionButtonsLayout();
+        WithdrawActionButton.Visibility = (visible && _isMemberSession && !_isAdminSession && !_isVipSession && !isCombo) ? Visibility.Visible : Visibility.Collapsed;
+        UpdateMoreActionsVisibility();
     }
 
     public void SetTopupRequestActionVisible(bool visible)
@@ -1278,9 +1335,45 @@ public static decimal PricingStep { get; set; } = 1000m;
             CollapsedServicesButton.Visibility = showServices ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        int visibleCount = (showGame ? 1 : 0) + (showServices ? 1 : 0);
-        CollapsedActionsGrid.Columns = Math.Max(1, visibleCount);
-        CollapsedActionsGrid.Visibility = visibleCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (showGame && showServices)
+        {
+            if (CollapsedGameLauncherButton != null)
+            {
+                Grid.SetColumn(CollapsedGameLauncherButton, 0);
+                Grid.SetColumnSpan(CollapsedGameLauncherButton, 1);
+            }
+            if (CollapsedServicesButton != null)
+            {
+                Grid.SetColumn(CollapsedServicesButton, 2);
+                Grid.SetColumnSpan(CollapsedServicesButton, 1);
+            }
+            if (CollapsedActionsGapColumn != null) CollapsedActionsGapColumn.Width = new GridLength(10);
+            CollapsedActionsGrid.Visibility = Visibility.Visible;
+        }
+        else if (showGame)
+        {
+            if (CollapsedGameLauncherButton != null)
+            {
+                Grid.SetColumn(CollapsedGameLauncherButton, 0);
+                Grid.SetColumnSpan(CollapsedGameLauncherButton, 3);
+            }
+            if (CollapsedActionsGapColumn != null) CollapsedActionsGapColumn.Width = new GridLength(0);
+            CollapsedActionsGrid.Visibility = Visibility.Visible;
+        }
+        else if (showServices)
+        {
+            if (CollapsedServicesButton != null)
+            {
+                Grid.SetColumn(CollapsedServicesButton, 0);
+                Grid.SetColumnSpan(CollapsedServicesButton, 3);
+            }
+            if (CollapsedActionsGapColumn != null) CollapsedActionsGapColumn.Width = new GridLength(0);
+            CollapsedActionsGrid.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            CollapsedActionsGrid.Visibility = Visibility.Collapsed;
+        }
     }
 
     public void AllowShutdown()
@@ -1412,8 +1505,7 @@ public static decimal PricingStep { get; set; } = 1000m;
             System.Threading.Interlocked.Exchange(ref _pendingSuspendUtcTicks, 0);
         }
 
-        if (_pausedForSystemSleep ||
-            string.Equals(MachineStateTextBlock.Text, "IN_USE", StringComparison.OrdinalIgnoreCase))
+        if (_pausedForSystemSleep || _isInUseState)
         {
             ResumeSession();
         }
@@ -1465,9 +1557,25 @@ public static decimal PricingStep { get; set; } = 1000m;
         return Math.Max(0, (int)GetCurrentUsedDuration().TotalSeconds);
     }
 
+    private bool IsCurrentComboExpired()
+    {
+        if (!IsComboMemberSession || string.IsNullOrWhiteSpace(_currentComboExpiresAt))
+        {
+            return false;
+        }
+
+        return DateTime.TryParse(_currentComboExpiresAt, out var parsedExpiresAt) &&
+               DateTime.UtcNow >= parsedExpiresAt.ToUniversalTime();
+    }
+
     public int GetRemainingMinutes()
     {
-        if (_isMemberSession && (!_isVipSession || IsUsingPromoPlayTimeNow))
+        if (IsCurrentComboExpired())
+        {
+            return 0;
+        }
+
+        if (_isMemberSession && (!_isVipSession || IsUsingPromoPlayTimeNow || IsComboMemberSession))
         {
             var elapsedNow = Math.Max(0, (int)GetCurrentUsedDuration().TotalSeconds);
             var remainingRawSeconds = ComputeMemberRemainingSecondsRealtime(elapsedNow);
@@ -1500,11 +1608,16 @@ public static decimal PricingStep { get; set; } = 1000m;
 
     private int ComputeRoundedMemberRemainingMinutesFromAccount()
     {
+        if (IsCurrentComboExpired())
+        {
+            return 0;
+        }
+
         var pricePerMinute = _hourlyRate > 0 ? (_hourlyRate / 60m) : 0m;
         var balanceSeconds = pricePerMinute > 0
             ? (_memberBalance / pricePerMinute) * 60m
             : 0m;
-        var effectivePlaySeconds = _usePromoPlayTime ? Math.Max(0, _playSeconds) : 0;
+        var effectivePlaySeconds = (IsComboMemberSession && _usePromoPlayTime) ? Math.Max(0, _playSeconds) : 0;
         var totalRemainingSeconds = Math.Max(0m, balanceSeconds) + effectivePlaySeconds;
         if (totalRemainingSeconds <= 0m)
         {
@@ -1516,11 +1629,16 @@ public static decimal PricingStep { get; set; } = 1000m;
 
     private int ComputeMemberRemainingSecondsRealtime(int elapsedSecondsNow)
     {
+        if (IsCurrentComboExpired())
+        {
+            return 0;
+        }
+
         var pricePerMinute = _hourlyRate > 0 ? (_hourlyRate / 60m) : 0m;
         var balanceSecondsAtSync = pricePerMinute > 0
             ? (_lastSyncMemberBalance / pricePerMinute) * 60m
             : 0m;
-        var effectivePlaySeconds = _usePromoPlayTime ? Math.Max(0, _playSeconds) : 0;
+        var effectivePlaySeconds = (IsComboMemberSession && _usePromoPlayTime) ? Math.Max(0, _playSeconds) : 0;
         var remainingSecondsAtSync = Math.Max(0m, balanceSecondsAtSync) + effectivePlaySeconds;
         var elapsedSinceSync = Math.Max(0, elapsedSecondsNow - _lastSyncElapsedSeconds);
         var remainingRawSeconds = remainingSecondsAtSync - elapsedSinceSync;
@@ -1614,14 +1732,30 @@ public static decimal PricingStep { get; set; } = 1000m;
             gameCost = _serverEstimatedCost.Value;
         }
 
+        var isComboWindowExpired = false;
+        if (string.Equals(_currentMemberType, "COMBO", StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(_currentComboExpiresAt) &&
+            DateTime.TryParse(_currentComboExpiresAt, out var parsedComboExpiry) &&
+            DateTime.UtcNow >= parsedComboExpiry.ToUniversalTime())
+        {
+            isComboWindowExpired = true;
+            remainingMins = 0;
+            remainingSecs = 0;
+            remainingRawSecsForProgress = 0;
+        }
+
         TotalTimeValueTextBlock.Text = FormatSeconds(totalSecs);
 
-        if (remainingSecs <= 0 && ((_isMemberSession && (!_isVipSession || IsUsingPromoPlayTimeNow)) || (!_isMemberSession && !_isPostpaidSession && _totalSessionMinutes < DefaultTotalSessionMinutes)))
+        var displayRemainingSecs = isComboWindowExpired ? 0 : remainingSecs;
+
+        if (remainingSecs <= 0 &&
+            (isComboWindowExpired ||
+             (_isMemberSession && (!_isVipSession || IsUsingPromoPlayTimeNow || IsComboMemberSession)) ||
+             (!_isMemberSession && !_isPostpaidSession && _totalSessionMinutes < DefaultTotalSessionMinutes)))
         {
             TimeExpired?.Invoke(this, EventArgs.Empty);
         }
 
-        var displayRemainingSecs = remainingSecs;
         var displayUsedSecs = (usedSecs / 60) * 60;
         var displayTotalSecs = _isMemberSession
             ? displayRemainingSecs + displayUsedSecs
@@ -1678,6 +1812,53 @@ public static decimal PricingStep { get; set; } = 1000m;
         PercentageValueTextBlock.Text = $"{(int)Math.Round(percentage * 100)}%";
         PercentageBadge.Visibility = totalTimeVisibility;
 
+        if (CollapsedRemainingTimeValueTextBlock != null)
+        {
+            CollapsedRemainingTimeValueTextBlock.Text = RemainingTimeValueTextBlock.Text;
+        }
+        if (CollapsedPercentageValueTextBlock != null)
+        {
+            CollapsedPercentageValueTextBlock.Text = PercentageValueTextBlock.Text;
+        }
+        if (CollapsedPercentageBadge != null)
+        {
+            CollapsedPercentageBadge.Visibility = totalTimeVisibility;
+        }
+        if (CollapsedProgressTrack != null)
+        {
+            CollapsedProgressTrack.Visibility = totalTimeVisibility;
+        }
+        if (CollapsedTotalTimeValueTextBlock != null)
+        {
+            CollapsedTotalTimeValueTextBlock.Text = TotalTimeValueTextBlock.Text;
+        }
+        if (CollapsedTotalTimeContainer != null)
+        {
+            CollapsedTotalTimeContainer.Visibility = totalTimeVisibility;
+        }
+        if (CollapsedBottomStatsDivider != null)
+        {
+            CollapsedBottomStatsDivider.Visibility = totalTimeVisibility;
+        }
+        if (CollapsedUsedTimeContainer != null)
+        {
+            if (totalTimeVisibility == Visibility.Visible)
+            {
+                Grid.SetColumn(CollapsedUsedTimeContainer, 2);
+                Grid.SetColumnSpan(CollapsedUsedTimeContainer, 1);
+            }
+            else
+            {
+                Grid.SetColumn(CollapsedUsedTimeContainer, 0);
+                Grid.SetColumnSpan(CollapsedUsedTimeContainer, 3);
+            }
+        }
+        if (CollapsedUsedTimeValueTextBlock != null)
+        {
+            CollapsedUsedTimeValueTextBlock.Text = UsedTimeValueTextBlock.Text;
+        }
+        UpdateCollapsedProgressBar(percentage);
+
         if (_isMemberSession)
         {
             if ((_isVipSession && !IsUsingPromoPlayTimeNow) || _isPostpaidSession)
@@ -1707,6 +1888,113 @@ public static decimal PricingStep { get; set; } = 1000m;
     }
 
     private double _lastProgressPercentage = -1;
+    private double _lastCollapsedProgressPercentage = -1;
+    private int _lastCollapsedProgressAlertLevel = -1;
+
+    private sealed record ProgressAlertPalette(
+        LinearGradientBrush FillBrush,
+        DropShadowEffect GlowEffect,
+        SolidColorBrush BadgeBg,
+        SolidColorBrush BadgeBorder,
+        SolidColorBrush BadgeText,
+        string? ToolTip);
+
+    private ProgressAlertPalette? _normalProgressPalette;
+    private ProgressAlertPalette? _warningProgressPalette;
+    private ProgressAlertPalette? _criticalProgressPalette;
+
+    private static ProgressAlertPalette CreateProgressPalette(
+        string startHex, string midHex, string endHex,
+        string glowHex, double blurRadius, double glowOpacity,
+        string badgeBgHex, string badgeBorderHex, string badgeTextHex,
+        string? toolTip)
+    {
+        var fill = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 0) };
+        fill.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(startHex), 0.0));
+        fill.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(midHex), 0.5));
+        fill.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(endHex), 1.0));
+        fill.Freeze();
+
+        var glow = new DropShadowEffect
+        {
+            RenderingBias = RenderingBias.Performance,
+            Color = (Color)ColorConverter.ConvertFromString(glowHex),
+            BlurRadius = blurRadius,
+            ShadowDepth = 0,
+            Opacity = glowOpacity
+        };
+        glow.Freeze();
+
+        var badgeBg = new SolidColorBrush((Color)ColorConverter.ConvertFromString(badgeBgHex));
+        badgeBg.Freeze();
+        var badgeBorder = new SolidColorBrush((Color)ColorConverter.ConvertFromString(badgeBorderHex));
+        badgeBorder.Freeze();
+        var badgeText = new SolidColorBrush((Color)ColorConverter.ConvertFromString(badgeTextHex));
+        badgeText.Freeze();
+
+        return new ProgressAlertPalette(fill, glow, badgeBg, badgeBorder, badgeText, toolTip);
+    }
+
+    private void CollapsedProgressTrack_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UpdateCollapsedProgressBar(_lastCollapsedProgressPercentage >= 0 ? _lastCollapsedProgressPercentage : (_lastProgressPercentage >= 0 ? _lastProgressPercentage : 1.0));
+    }
+
+    private void UpdateCollapsedProgressBar(double percentage)
+    {
+        if (CollapsedProgressFill == null || CollapsedProgressTrack == null) return;
+        percentage = Math.Max(0, Math.Min(1, percentage));
+        _lastCollapsedProgressPercentage = percentage;
+
+        double trackWidth = CollapsedProgressTrack.ActualWidth > 0 ? CollapsedProgressTrack.ActualWidth : 248;
+        CollapsedProgressFill.Width = percentage <= 0 ? 0 : Math.Min(trackWidth, Math.Max(8, percentage * trackWidth));
+
+        int displayPercent = (int)Math.Round(percentage * 100);
+        int alertLevel = CollapsedProgressTrack.Visibility != Visibility.Visible
+            ? 0
+            : (percentage <= 0.10 || displayPercent <= 10)
+                ? 2
+                : (percentage <= 0.15 || displayPercent <= 15)
+                    ? 1
+                    : 0;
+
+        if (alertLevel == _lastCollapsedProgressAlertLevel) return;
+        _lastCollapsedProgressAlertLevel = alertLevel;
+
+        var palette = alertLevel switch
+        {
+            2 => _criticalProgressPalette ??= CreateProgressPalette(
+                "#DC2626", "#EF4444", "#F87171",
+                "#EF4444", 8, 0.50,
+                "#FEF2F2", "#FCA5A5", "#DC2626",
+                "Sắp hết giờ chơi (≤ 10%), vui lòng nạp thêm tiền ngay để tránh gián đoạn"),
+            1 => _warningProgressPalette ??= CreateProgressPalette(
+                "#EA580C", "#F59E0B", "#FBBF24",
+                "#F59E0B", 6, 0.45,
+                "#FFF7ED", "#FDBA74", "#EA580C",
+                "Thời gian chơi còn từ 15% trở xuống, vui lòng nạp thêm tiền"),
+            _ => _normalProgressPalette ??= CreateProgressPalette(
+                "#0284C7", "#06B6D4", "#38BDF8",
+                "#0284C7", 6, 0.35,
+                "#ECFDF5", "#A7F3D0", "#059669",
+                null)
+        };
+
+        CollapsedProgressFill.Background = palette.FillBrush;
+        CollapsedProgressFill.Effect = palette.GlowEffect;
+        CollapsedProgressTrack.ToolTip = palette.ToolTip;
+
+        if (CollapsedPercentageBadge != null)
+        {
+            CollapsedPercentageBadge.Background = palette.BadgeBg;
+            CollapsedPercentageBadge.BorderBrush = palette.BadgeBorder;
+            CollapsedPercentageBadge.ToolTip = palette.ToolTip;
+        }
+        if (CollapsedPercentageValueTextBlock != null)
+        {
+            CollapsedPercentageValueTextBlock.Foreground = palette.BadgeText;
+        }
+    }
 
     private void UpdateProgressArc(double percentage)
     {
@@ -2418,14 +2706,14 @@ public static decimal PricingStep { get; set; } = 1000m;
 
     private void LockButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_vpnSettings.AutoDisconnectOnSessionEnd && _warpVpnService != null)
-        {
-            _ = _warpVpnService.DisconnectAsync();
-        }
-
         if (Application.Current is App app)
         {
-            app.RequestManualLockFromClientUi();
+            if (app.RequestManualLockFromClientUi() &&
+                _vpnSettings.AutoDisconnectOnSessionEnd &&
+                _warpVpnService != null)
+            {
+                _ = _warpVpnService.DisconnectAsync();
+            }
             return;
         }
     }
@@ -2460,9 +2748,10 @@ public static decimal PricingStep { get; set; } = 1000m;
     {
         if (!_isMemberSession || string.IsNullOrWhiteSpace(CurrentMemberId) || !TogglePromoTimeButton.IsEnabled) return;
 
+        int elapsedSecondsNow = GetUsedSeconds();
         int firstCardSeconds = _isVipSession
-            ? (int)_usedDuration.TotalSeconds
-            : ComputeMemberRemainingSecondsRealtime((int)_usedDuration.TotalSeconds);
+            ? elapsedSecondsNow
+            : ComputeMemberRemainingSecondsRealtime(elapsedSecondsNow);
 
         var dlg = new PromoTimeRedeemWindow(CurrentMemberId, _isVipSession, firstCardSeconds, _playSeconds)
         {
@@ -2474,7 +2763,7 @@ public static decimal PricingStep { get; set; } = 1000m;
             int redeemedSeconds = dlg.RedeemedSeconds;
             if (redeemedSeconds > 0)
             {
-                int newUsedSeconds = Math.Max(0, (int)_usedDuration.TotalSeconds - redeemedSeconds);
+                int newUsedSeconds = Math.Max(0, GetUsedSeconds() - redeemedSeconds);
                 SynchronizeUsedDuration(newUsedSeconds, allowResetToZero: true);
             }
         }
@@ -2541,9 +2830,228 @@ public static decimal PricingStep { get; set; } = 1000m;
 
         if (VpnActionButton is not null)
         {
-            VpnActionButton.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+            VpnActionButton.Visibility = (enabled && !_isAdminSession) ? Visibility.Visible : Visibility.Collapsed;
         }
+        UpdateMoreActionsVisibility();
+    }
+
+    public void UpdateRamCleanerSettings(bool enabled)
+    {
+        _ramCleanerEnabled = enabled;
+        if (CleanRamActionButton is not null)
+        {
+            CleanRamActionButton.Visibility = (enabled && !_isAdminSession) ? Visibility.Visible : Visibility.Collapsed;
+        }
+        UpdateMoreActionsVisibility();
+    }
+
+    private void UpdateMoreActionsVisibility()
+    {
+        bool isRegularOrVipMember = _isMemberSession && !_isAdminSession && !IsComboMemberSession;
+
+        if (LeaderboardActionButton is not null)
+        {
+            LeaderboardActionButton.Visibility = isRegularOrVipMember ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        if (DailyMissionsActionButton is not null)
+        {
+            DailyMissionsActionButton.Visibility = isRegularOrVipMember ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        if (TransferActionButton is not null)
+        {
+            TransferActionButton.Visibility = (isRegularOrVipMember && !_isVipSession) ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        if (WithdrawActionButton is not null)
+        {
+            WithdrawActionButton.Visibility = (_withdrawActionEnabledSetting && isRegularOrVipMember && !_isVipSession)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+
+        if (PasswordActionButton is not null)
+        {
+            PasswordActionButton.Visibility = isRegularOrVipMember ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        if (VpnActionButton is not null)
+        {
+            VpnActionButton.Visibility = (_vpnSettings.Enabled && !_isAdminSession)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+
+        if (CleanRamActionButton is not null)
+        {
+            CleanRamActionButton.Visibility = (_ramCleanerEnabled && !_isAdminSession)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+
+        int visibleMoreCount = 0;
+        if (MoreActionsGrid is not null)
+        {
+            foreach (UIElement child in MoreActionsGrid.Children)
+            {
+                if (child.Visibility == Visibility.Visible)
+                {
+                    visibleMoreCount++;
+                }
+            }
+            MoreActionsGrid.Columns = visibleMoreCount <= 0 ? 3 : Math.Min(3, visibleMoreCount);
+        }
+
+        bool shouldShowMoreButton = !_isAdminSession && !_isCollapsed && visibleMoreCount > 0;
+        if (MoreActionButton is not null)
+        {
+            MoreActionButton.Visibility = shouldShowMoreButton ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        if (!shouldShowMoreButton && MoreActionsOverlay is not null)
+        {
+            MoreActionsOverlay.Visibility = Visibility.Collapsed;
+        }
+
         UpdateActionButtonsLayout();
+    }
+
+    public void RefreshRamUsageStatus()
+    {
+        if (CleanRamBadgeBorder is null || CleanRamBadgeText is null)
+        {
+            return;
+        }
+
+        var snapshot = RamCleanerService.GetMemorySnapshot();
+        if (snapshot.TotalMb <= 0)
+        {
+            CleanRamBadgeBorder.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        CleanRamBadgeBorder.Visibility = Visibility.Visible;
+        CleanRamBadgeText.Text = $"{snapshot.UsedPercent}%";
+
+        var badgeHex = snapshot.UsedPercent > 85
+            ? "#EF4444"
+            : (snapshot.UsedPercent >= 70 ? "#F59E0B" : "#10B981");
+        CleanRamBadgeBorder.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(badgeHex));
+
+        var availGb = snapshot.AvailableMb / 1024.0;
+        if (CleanRamActionButton is not null)
+        {
+            CleanRamActionButton.ToolTip =
+                $"RAM đang dùng: {snapshot.UsedPercent}% ({snapshot.UsedMb:N0}/{snapshot.TotalMb:N0} MB — Trống {availGb:0.0} GB)";
+        }
+
+        if (CleanRamSubLabelTextBlock is not null &&
+            CleanRamActionButton?.IsEnabled == true &&
+            (DateTime.UtcNow - _lastClientRamCleanAtUtc).TotalSeconds >= 10)
+        {
+            CleanRamSubLabelTextBlock.Text = _lastClientRamCleanAtUtc == DateTime.MinValue
+                ? "Tối ưu bộ nhớ"
+                : $"Trống {availGb:0.0} GB";
+            CleanRamSubLabelTextBlock.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#334155"));
+        }
+    }
+
+    private async void CleanRamActionButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_ramCleanerEnabled)
+        {
+            return;
+        }
+
+        if ((DateTime.UtcNow - _lastClientRamCleanAtUtc).TotalSeconds < 10)
+        {
+            if (CleanRamSubLabelTextBlock is not null)
+            {
+                CleanRamSubLabelTextBlock.Text = "Bộ nhớ vừa được tối ưu, vui lòng thử lại sau vài giây.";
+                CleanRamSubLabelTextBlock.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#D97706"));
+            }
+            return;
+        }
+
+        if (Application.Current is not App app)
+        {
+            return;
+        }
+
+        if (CleanRamActionButton is not null)
+        {
+            CleanRamActionButton.IsEnabled = false;
+        }
+        if (CleanRamSubLabelTextBlock is not null)
+        {
+            CleanRamSubLabelTextBlock.Text = "Đang dọn...";
+            CleanRamSubLabelTextBlock.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#059669"));
+        }
+
+        try
+        {
+            var result = await app.RunClientRamCleanAsync();
+            if (result is null)
+            {
+                RefreshRamUsageStatus();
+                return;
+            }
+
+            _lastClientRamCleanAtUtc = DateTime.UtcNow;
+
+            var availGb = result.AvailableMb / 1024.0;
+            if (CleanRamBadgeBorder is not null && CleanRamBadgeText is not null && result.TotalMb > 0)
+            {
+                CleanRamBadgeBorder.Visibility = Visibility.Visible;
+                CleanRamBadgeText.Text = $"{result.UsedPercentAfter}%";
+                var badgeHex = result.UsedPercentAfter > 85
+                    ? "#EF4444"
+                    : (result.UsedPercentAfter >= 70 ? "#F59E0B" : "#10B981");
+                CleanRamBadgeBorder.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(badgeHex));
+            }
+
+            if (CleanRamSubLabelTextBlock is not null)
+            {
+                CleanRamSubLabelTextBlock.Text = $"Trống {availGb:0.0} GB";
+                CleanRamSubLabelTextBlock.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#059669"));
+            }
+
+            if (CleanRamActionButton is not null)
+            {
+                var usedMbAfter = Math.Max(0L, result.TotalMb - result.AvailableMb);
+                CleanRamActionButton.ToolTip =
+                    $"RAM đang dùng: {result.UsedPercentAfter}% ({usedMbAfter:N0}/{result.TotalMb:N0} MB — Trống {availGb:0.0} GB)";
+            }
+
+            var message = result.FreedMb > 0
+                ? $"Đã giải phóng {result.FreedMb:N0} MB RAM!\nRAM đang dùng: {result.UsedPercentBefore}% ➔ {result.UsedPercentAfter}% (Trống {availGb:0.0} GB)"
+                : $"Bộ nhớ RAM đang ở trạng thái tối ưu ({result.UsedPercentAfter}% — trống {availGb:0.0} GB).";
+
+            MessageBox.Show(
+                this,
+                message,
+                "Dọn RAM",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            RefreshRamUsageStatus();
+            MessageBox.Show(
+                this,
+                $"Không thể tối ưu bộ nhớ lúc này: {ex.Message}",
+                "Dọn RAM",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
+        finally
+        {
+            if (CleanRamActionButton is not null)
+            {
+                CleanRamActionButton.IsEnabled = true;
+            }
+        }
     }
 
     private void GameLauncherButton_Click(object sender, RoutedEventArgs e)
@@ -2574,7 +3082,7 @@ public static decimal PricingStep { get; set; } = 1000m;
     
     private void ToggleInGameOverlay()
     {
-        if (MachineStateTextBlock.Text == "LOCKED" || (!_isMemberSession && !_isPostpaidSession))
+        if (!_isInUseState || (!_isMemberSession && !_isPostpaidSession))
             return;
             
         if (_overlayWindow == null)
@@ -2715,6 +3223,7 @@ public static decimal PricingStep { get; set; } = 1000m;
     private void MoreActionButton_Click(object sender, RoutedEventArgs e)
     {
         if (MoreActionsOverlay is null) return;
+        RefreshRamUsageStatus();
         MoreActionsOverlay.Visibility = Visibility.Visible;
     }
 

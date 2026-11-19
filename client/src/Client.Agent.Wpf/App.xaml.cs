@@ -6,7 +6,9 @@ using System.Net.Http;
 using System.Net.Http.Json;
 using System.Runtime.InteropServices;
 using System.Speech.Synthesis;
+using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
@@ -39,11 +41,12 @@ public partial class App : Application
     private static readonly TimeSpan WebsiteLogDisabledSyncInterval = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan WebsiteLogSettingsRefreshInterval = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan WebsiteLogDomainDedupeWindow = TimeSpan.FromSeconds(15);
-    private const int WebsiteLogInitialLookbackMinutes = 120;
-    private const int WebsiteLogOverlapSeconds = 30;
+    private const int WebsiteLogInitialLookbackMinutes = 5;
+    private const int WebsiteLogOverlapSeconds = 5;
     private const int WebsiteLogCollectMaxItems = 120;
     private const int WebsiteLogPerBrowserLimit = 80;
     private const int WebsiteLogPayloadMaxItems = 60;
+    private const int WebsiteLogUploadedKeysMaxItems = 2000;
     private static readonly string HostsFilePath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.System),
         "drivers",
@@ -96,6 +99,9 @@ public partial class App : Application
     private string? _lastAppliedDesktopWallpaperPath;
     private DateTime _lastRuntimeSettingsFetchUtc = DateTime.MinValue;
     private int _autoCollapseIntervalSeconds = 0;
+    private bool _ramCleanerEnabled = true;
+    private bool _autoCleanRamOnLock = true;
+    private DateTime _lastAutoCleanRamOnLockUtc = DateTime.MinValue;
     private string _currentMachineState = "LOCKED";
     private bool _isWebFilterSyncRunning;
     private bool _isMemberAutoLockInProgress;
@@ -105,15 +111,25 @@ public partial class App : Application
     private bool _isAppBlockSyncRunning;
     private DateTime _lastAppBlockFetchUtc = DateTime.MinValue;
     private readonly DispatcherTimer _websiteLogSyncTimer = new();
+    private readonly SemaphoreSlim _websiteLogSyncLock = new(1, 1);
+    private readonly object _websiteLogStateSync = new();
     private readonly DispatcherTimer _appUsageTimer = new();
-    private bool _isWebsiteLogSyncRunning;
     private bool _isServiceCostSyncRunning;
     private bool _websiteLogEnabled;
     private DateTime _lastServiceCostRefreshUtc = DateTime.MinValue;
     private string? _cachedPcId;
     private DateTime _lastWebsiteLogSettingsFetchUtc = DateTime.MinValue;
-    private DateTime _lastWebsiteHistoryScanUtc = DateTime.MinValue;
+    private DateTime _lastWebsiteHistoryScanUtc =
+        DateTime.UtcNow.AddMinutes(-WebsiteLogInitialLookbackMinutes);
+    private DateTime _websiteLogsClearedFloorUtc = DateTime.MinValue;
     private readonly Dictionary<string, DateTime> _websiteDomainLastSentAt =
+        new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _uploadedWebsiteVisitKeys =
+        new(StringComparer.OrdinalIgnoreCase);
+    private readonly Queue<string> _uploadedWebsiteVisitKeysOrder = new();
+    private readonly Dictionary<string, DateTime> _recentSqliteBrowserDomains =
+        new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DateTime> _recentWindowFallbackLoggedAt =
         new(StringComparer.OrdinalIgnoreCase);
     private bool _isBillingServerConnected;
     private DateTime _lastLocalSessionTransitionUtc = DateTime.MinValue;
@@ -268,8 +284,28 @@ public partial class App : Application
         Current.Resources[typeof(TextBlock)] = textBlockStyle;
     }
 
+    protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
+    {
+        var isGuestSessionActive = _activeMemberSession is null && !_isAdminSession &&
+            (_isPostpaidGuestSession || (_guestPrepaidTotalMinutes != null && _guestPrepaidTotalMinutes > 0));
+        var isVipSessionActive = _activeMemberSession is not null &&
+            string.Equals(_activeMemberSession.MemberType, "VIP", StringComparison.OrdinalIgnoreCase);
+
+        if (isGuestSessionActive || isVipSessionActive)
+        {
+            _skipSessionClearOnExit = true;
+        }
+
+        _mainWindow?.AllowShutdown();
+        _lockScreenWindow?.AllowShutdown();
+        base.OnSessionEnding(e);
+    }
+
     protected override void OnExit(ExitEventArgs e)
     {
+        _mainWindow?.AllowShutdown();
+        _lockScreenWindow?.AllowShutdown();
+
         var isGuestSessionActive = _activeMemberSession is null && !_isAdminSession &&
             (_isPostpaidGuestSession || (_guestPrepaidTotalMinutes != null && _guestPrepaidTotalMinutes > 0));
 
@@ -277,13 +313,49 @@ public partial class App : Application
 
         var shouldPreserveVipSessionOnExit =
             _activeMemberSession is not null &&
-            _activeMemberSession.MemberType == "VIP";
+            string.Equals(_activeMemberSession.MemberType, "VIP", StringComparison.OrdinalIgnoreCase);
 
         try
         {
             if (!_skipSessionClearOnExit && !shouldPreserveGuestSessionOnExit && !shouldPreserveVipSessionOnExit)
             {
-                Task.Run(() => TrackAndClearMemberSessionAsync("APP_EXIT")).GetAwaiter().GetResult();
+                var exitActiveMember = _activeMemberSession;
+                var exitIsAdmin = _isAdminSession;
+                var exitUsedSeconds = _mainWindow?.GetUsedSeconds() ?? 0;
+                var exitDeltaSeconds = Math.Max(0, exitUsedSeconds - _lastSyncedMemberUsedSeconds);
+
+                if (exitActiveMember is not null || exitIsAdmin)
+                {
+                    Task.Run(async () =>
+                    {
+                        try
+                        {
+                            if (exitActiveMember is not null)
+                            {
+                                if (exitDeltaSeconds > 0)
+                                {
+                                    using var resp = await _httpClient.PostAsJsonAsync(
+                                        BuildApiUrl($"/members/{exitActiveMember.MemberId}/usage"),
+                                        new
+                                        {
+                                            usedSeconds = exitDeltaSeconds,
+                                            note = "SESSION_USAGE:APP_EXIT",
+                                            createdBy = _settings.AgentId,
+                                        });
+                                }
+                                _ = await ReportMemberPresenceAsync(exitActiveMember, false);
+                            }
+                            else if (exitIsAdmin)
+                            {
+                                await ReportAdminPresenceAsync(false);
+                            }
+                        }
+                        catch
+                        {
+                            // Ignore network errors during OS/app exit.
+                        }
+                    }).Wait(TimeSpan.FromSeconds(2));
+                }
             }
             else if (shouldPreserveGuestSessionOnExit || shouldPreserveVipSessionOnExit)
             {
@@ -297,8 +369,6 @@ public partial class App : Application
         }
 
         SystemEvents.PowerModeChanged -= OnSystemPowerModeChanged;
-        _mainWindow?.AllowShutdown();
-        _lockScreenWindow?.AllowShutdown();
         _backgroundSyncTimer.Stop();
         _websiteLogSyncTimer.Stop();
         _appUsageTimer.Stop();
@@ -334,6 +404,11 @@ public partial class App : Application
 
         // App blocking is applied once on startup and refreshed by realtime socket/periodic sync.
         _ = RefreshAndApplyAppBlockAsync(true);
+
+        lock (_websiteLogStateSync)
+        {
+            _lastWebsiteHistoryScanUtc = DateTime.UtcNow.AddMinutes(-WebsiteLogInitialLookbackMinutes);
+        }
 
         _websiteLogSyncTimer.Interval = WebsiteLogEnabledSyncInterval;
         _websiteLogSyncTimer.Tick += WebsiteLogSyncTimer_Tick;
@@ -390,7 +465,7 @@ public partial class App : Application
             HandleRemoteInputRequestedAsync,
             rate =>
             {
-                if (_activeMemberSession == null)
+                if (rate > 0)
                 {
                     _currentHourlyRate = rate;
                     Dispatcher.Invoke(() => _mainWindow?.UpdateHourlyRate(_currentHourlyRate));
@@ -446,6 +521,7 @@ public partial class App : Application
 
         _socketService.GetRunningAppsHandler = HandleGetRunningAppsRequestedAsync;
         _socketService.KillProcessHandler = HandleKillProcessRequestedAsync;
+        _socketService.CleanRamRequestedHandler = HandleCleanRamRequestedAsync;
         _socketService.PromotionChangedHandler = promos =>
         {
             Dispatcher.Invoke(() =>
@@ -530,15 +606,32 @@ public partial class App : Application
             });
         };
 
-        _socketService.WebsiteLogSettingsChangedHandler = () =>
+        _socketService.WebsiteLogSettingsChangedHandler = enabled =>
         {
-            _ = SyncWebsiteLogsAsync(force: true);
+            if (enabled.HasValue)
+            {
+                _websiteLogEnabled = enabled.Value;
+                _lastWebsiteLogSettingsFetchUtc = DateTime.UtcNow;
+                UpdateWebsiteLogSyncTimerInterval(_websiteLogEnabled);
+                if (_websiteLogEnabled)
+                {
+                    _ = SyncWebsiteLogsAsync(force: false);
+                }
+            }
+            else
+            {
+                _ = SyncWebsiteLogsAsync(force: true);
+            }
         };
         _socketService.WebsiteLogsClearedHandler = () =>
         {
-            _websiteDomainLastSentAt.Clear();
-            _lastWebsiteHistoryScanUtc = DateTime.MinValue;
-            _ = SyncWebsiteLogsAsync(force: true);
+            var nowUtc = DateTime.UtcNow;
+            lock (_websiteLogStateSync)
+            {
+                _lastWebsiteHistoryScanUtc = nowUtc;
+                _websiteLogsClearedFloorUtc = nowUtc;
+                _websiteDomainLastSentAt.Clear();
+            }
         };
 
         _ = Task.Run(async () =>
@@ -623,6 +716,20 @@ public partial class App : Application
             {
                 case "OPEN":
                     await TrackAndClearMemberSessionAsync("SERVER_OPEN");
+                    if (payload.IsAdmin)
+                    {
+                        _isAdminSession = true;
+                        _isPostpaidGuestSession = false;
+                        _guestPrepaidTotalMinutes = null;
+                        Dispatcher.Invoke(() =>
+                        {
+                            _mainWindow?.SetMemberInfo("Admin", "ADMIN", "ADMIN");
+                            _mainWindow?.ConfigureBilling(60_000, 0m, true, isPostpaid: false);
+                            UnlockMachine();
+                        });
+                        return (true, "admin opened");
+                    }
+                    _isAdminSession = false;
                     _isPostpaidGuestSession = _guestPrepaidTotalMinutes is null;
                     if (payload.HourlyRate is > 0)
                     {
@@ -666,12 +773,12 @@ public partial class App : Application
 
                 case "RESTART":
                     var shouldPreserveGuestSession =
-                        _isPostpaidGuestSession &&
+                        (_isPostpaidGuestSession || (_guestPrepaidTotalMinutes != null && _guestPrepaidTotalMinutes > 0)) &&
                         _activeMemberSession is null &&
                         !_isAdminSession;
                     var shouldPreserveVipSession =
                         _activeMemberSession is not null &&
-                        _activeMemberSession.MemberType == "VIP";
+                        string.Equals(_activeMemberSession.MemberType, "VIP", StringComparison.OrdinalIgnoreCase);
                     if (shouldPreserveGuestSession || shouldPreserveVipSession)
                     {
                         _skipSessionClearOnExit = true;
@@ -683,6 +790,11 @@ public partial class App : Application
                         await TrackAndClearMemberSessionAsync("SERVER_RESTART");
                     }
                     _ = _logger?.InfoAsync("Executing RESTART command");
+                    Dispatcher.Invoke(() =>
+                    {
+                        _mainWindow?.AllowShutdown();
+                        _lockScreenWindow?.AllowShutdown();
+                    });
                     TriggerSystemRestart();
                     return (true, "restart triggered");
 
@@ -693,7 +805,7 @@ public partial class App : Application
                         !_isAdminSession;
                     var shouldPreserveVipSessionOnShutdown =
                         _activeMemberSession is not null &&
-                        _activeMemberSession.MemberType == "VIP";
+                        string.Equals(_activeMemberSession.MemberType, "VIP", StringComparison.OrdinalIgnoreCase);
                     if (shouldPreserveGuestSessionOnShutdown || shouldPreserveVipSessionOnShutdown)
                     {
                         _skipSessionClearOnExit = true;
@@ -705,6 +817,11 @@ public partial class App : Application
                         await TrackAndClearMemberSessionAsync("SERVER_SHUTDOWN");
                     }
                     _ = _logger?.InfoAsync("Executing SHUTDOWN command");
+                    Dispatcher.Invoke(() =>
+                    {
+                        _mainWindow?.AllowShutdown();
+                        _lockScreenWindow?.AllowShutdown();
+                    });
                     TriggerSystemShutdown();
                     return (true, "shutdown triggered");
 
@@ -735,6 +852,14 @@ public partial class App : Application
                     Dispatcher.Invoke(() =>
                         _mainWindow?.SetLastCommand($"RESUME @ {DateTime.Now:HH:mm:ss}"));
                     return (true, "resumed");
+
+                case "CLEAN_RAM":
+                    if (!_ramCleanerEnabled)
+                    {
+                        return (false, "RAM cleaner is disabled");
+                    }
+                    var cmdCleanResult = await HandleCleanRamCoreAsync(payload.CommandId, "admin");
+                    return (true, $"freed {cmdCleanResult.FreedMb} MB");
 
                 default:
                     return (false, "Unsupported command type");
@@ -767,18 +892,19 @@ public partial class App : Application
         });
     }
 
-    public void RequestManualLockFromClientUi()
+    public bool RequestManualLockFromClientUi()
     {
         var lockPassword = PromptForManualLockPassword();
         if (lockPassword is null)
         {
-            return;
+            return false;
         }
 
         _manualLockPassword = lockPassword;
         _lockScreenWindow?.SetManualUnlockMode(true);
         _lockScreenWindow?.PrepareForLock();
         _mainWindow?.SetLastCommand($"KH\u00d3A TH\u1ee6 C\u00d4NG @ {DateTime.Now:HH:mm:ss}");
+        return true;
     }
 
     public LoginAttemptResult TryUnlockWithManualPassword(string password)
@@ -1201,8 +1327,9 @@ public async Task<LoginAttemptResult> TryUnlockAsGuestAsync()
             return 6_000; // 100 giờ (99:99) cho Hội viên VIP
         }
 
+        var isCombo = string.Equals(member.MemberType, "COMBO", StringComparison.OrdinalIgnoreCase);
         var balanceMinutes = ComputeMinutesFromBalance(member.Balance, _currentHourlyRate);
-        var playMinutes = ComputeMinutesFromPlaySeconds(member.PlaySeconds);
+        var playMinutes = (isCombo && member.UsePromoPlayTime) ? ComputeMinutesFromPlaySeconds(member.PlaySeconds) : 0;
         var remainingMins = Math.Max(0, balanceMinutes + playMinutes);
         
         return Math.Max(0, remainingMins);
@@ -1211,9 +1338,10 @@ public async Task<LoginAttemptResult> TryUnlockAsGuestAsync()
     public event Action<MemberLoginItem>? MemberBillingUpdated;
     public event Action<MemberLoyaltyItem>? LoyaltyUpdated;
 
-    private void SynchronizeMemberBillingFromServer(MemberLoginItem member, int usedSecondsNow)
+    private void SynchronizeMemberBillingFromServer(MemberLoginItem member, int usedSecondsNow, int? syncedElapsedSeconds = null)
     {
         var isVip = string.Equals(member.MemberType, "VIP", StringComparison.OrdinalIgnoreCase);
+        var isCombo = string.Equals(member.MemberType, "COMBO", StringComparison.OrdinalIgnoreCase);
         int totalMinutes;
         if (isVip)
         {
@@ -1223,14 +1351,22 @@ public async Task<LoginAttemptResult> TryUnlockAsGuestAsync()
         {
             var pricePerMinute = _currentHourlyRate > 0 ? (_currentHourlyRate / 60m) : 0m;
             var remainingMinutesExact = pricePerMinute > 0 ? (member.Balance / pricePerMinute) : 0m;
-            var playMinutesExact = Math.Max(0m, member.PlaySeconds / 60m);
+            var playMinutesExact = (isCombo && member.UsePromoPlayTime) ? Math.Max(0m, member.PlaySeconds / 60m) : 0m;
             var totalMinutesExact = Math.Max(0m, remainingMinutesExact + playMinutesExact);
             totalMinutes = Math.Max(1, (int)Math.Ceiling(totalMinutesExact));
         }
 
         Dispatcher.Invoke(() =>
         {
-            _mainWindow?.ConfigureBilling(totalMinutes, _currentHourlyRate, false, member.Balance, isPostpaid: _isPostpaidGuestSession, playSeconds: member.PlaySeconds, usePromoPlayTime: member.UsePromoPlayTime);
+            _mainWindow?.ConfigureBilling(
+                totalMinutes,
+                _currentHourlyRate,
+                false,
+                member.Balance,
+                isPostpaid: _isPostpaidGuestSession,
+                playSeconds: member.PlaySeconds,
+                usePromoPlayTime: member.UsePromoPlayTime,
+                syncedElapsedSeconds: syncedElapsedSeconds);
             MemberBillingUpdated?.Invoke(member);
         });
     }
@@ -1281,8 +1417,33 @@ public async Task<LoginAttemptResult> TryUnlockAsGuestAsync()
         return false;
     }
 
+    private bool IsClientEligibleForServiceOrders()
+    {
+        if (_isAdminSession)
+        {
+            return false;
+        }
+
+        if (_activeMemberSession is not null)
+        {
+            return string.Equals(_activeMemberSession.MemberType, "VIP", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return _isPostpaidGuestSession && (_guestPrepaidTotalMinutes is null || _guestPrepaidTotalMinutes <= 0);
+    }
+
     public async void OpenServicesPanelFromClientUi()
     {
+        if (!IsClientEligibleForServiceOrders())
+        {
+            MessageBox.Show(
+                "Tính năng đặt dịch vụ chỉ áp dụng cho khách trả sau và hội viên VIP.",
+                "Dịch vụ",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return;
+        }
+
         try
         {
             var pcContext = await ResolveCurrentPcContextAsync();
@@ -1531,7 +1692,7 @@ public async Task<LoginAttemptResult> TryUnlockAsGuestAsync()
                 StringComparer.OrdinalIgnoreCase);
 
         var clientOwnedSummaries = existingOrders
-            .Where(x => IsClientOwnedServiceOrder(x, serviceRequester))
+            .Where(x => !x.IsAcknowledged && IsClientOwnedServiceOrder(x, serviceRequester))
             .Where(x => !string.IsNullOrWhiteSpace(x.ServiceItem?.Id))
             .GroupBy(x => x.ServiceItem!.Id, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(
@@ -1578,13 +1739,14 @@ public async Task<LoginAttemptResult> TryUnlockAsGuestAsync()
                     var quantity = g.Sum(x => Math.Max(0, x.Quantity));
                     var amount = g.Sum(x => Math.Max(0, x.LineTotal));
                     var unitPrice = quantity > 0 ? amount / quantity : 0;
+                    var allAcknowledged = g.All(x => x.IsAcknowledged || !IsClientOwnedServiceOrder(x, serviceRequester));
                     return new ClientOrderedServiceRow
                     {
                         ServiceName = g.Key,
                         Quantity = quantity,
                         UnitPrice = unitPrice,
                         LineTotal = amount,
-                        StatusText = "Chưa thanh toán"
+                        StatusText = allAcknowledged ? "Đã xác nhận" : "Chờ quầy xác nhận"
                     };
                 })
                 .Where(r => r.Quantity > 0));
@@ -2687,6 +2849,8 @@ public async void OpenLoyaltyPanelFromClientUi()
             _desktopWallpaperEnabled = payload.DesktopWallpaperEnabled;
             _desktopWallpaperUrl = (payload.DesktopWallpaperUrl ?? string.Empty).Trim();
             _desktopWallpaperStyle = (payload.DesktopWallpaperStyle ?? "fill").Trim();
+            _ramCleanerEnabled = payload.RamCleanerEnabled;
+            _autoCleanRamOnLock = payload.AutoCleanRamOnLock;
 
             if (_desktopWallpaperEnabled && !string.IsNullOrWhiteSpace(_desktopWallpaperUrl))
             {
@@ -2705,6 +2869,7 @@ public async void OpenLoyaltyPanelFromClientUi()
                 _mainWindow?.UpdateAutoCollapseInterval(_autoCollapseIntervalSeconds);
                 _mainWindow?.SetGameLauncherPath(payload.GameLauncherPath);
                 _mainWindow?.UpdateVpnSettings(payload.VpnEnabled, payload.VpnLocalInstallerPath, payload.VpnDownloadUrl);
+                _mainWindow?.UpdateRamCleanerSettings(payload.RamCleanerEnabled);
             });
             await TryAutoLaunchConfiguredGameLauncherAsync(payload.GameLauncherPath);
         }
@@ -2866,14 +3031,24 @@ public async void OpenLoyaltyPanelFromClientUi()
                 $"Auto shutdown triggered after {_readyAutoShutdownMinutes} minute(s) in READY state");
         }
 
+        _mainWindow?.AllowShutdown();
+        _lockScreenWindow?.AllowShutdown();
         TriggerSystemShutdown();
     }
 
     private bool IsReadyStateForAutoShutdown()
     {
         var code = _currentMachineState.Trim().ToUpperInvariant();
-        // LOCKED means the usage session is locked behind login screen, not idle-ready for power off.
-        return code is "ONLINE";
+        if (code is not ("ONLINE" or "LOCKED"))
+        {
+            return false;
+        }
+
+        return _activeMemberSession is null &&
+               !_isAdminSession &&
+               !_isPostpaidGuestSession &&
+               (_guestPrepaidTotalMinutes is null || _guestPrepaidTotalMinutes <= 0) &&
+               string.IsNullOrEmpty(_manualLockPassword);
     }
 
     private void TrackMachineState(string state)
@@ -3228,37 +3403,56 @@ public async void OpenLoyaltyPanelFromClientUi()
         }
     }
 
+    private void UpdateWebsiteLogSyncTimerInterval(bool enabled)
+    {
+        var targetInterval = enabled
+            ? WebsiteLogEnabledSyncInterval
+            : WebsiteLogDisabledSyncInterval;
+
+        if (Dispatcher.CheckAccess())
+        {
+            if (_websiteLogSyncTimer.Interval != targetInterval)
+            {
+                _websiteLogSyncTimer.Interval = targetInterval;
+            }
+            return;
+        }
+
+        _ = Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (_websiteLogSyncTimer.Interval != targetInterval)
+            {
+                _websiteLogSyncTimer.Interval = targetInterval;
+            }
+        }));
+    }
+
     private async void WebsiteLogSyncTimer_Tick(object? sender, EventArgs e)
     {
-        if (_isWebsiteLogSyncRunning)
+        if (_websiteLogSyncLock.CurrentCount == 0)
         {
             return;
         }
 
-        _isWebsiteLogSyncRunning = true;
-        try
-        {
-            await SyncWebsiteLogsAsync();
-        }
-        finally
-        {
-            _isWebsiteLogSyncRunning = false;
-        }
+        await SyncWebsiteLogsAsync(force: false);
     }
 
     private async Task SyncWebsiteLogsAsync(bool force = false)
     {
+        if (force)
+        {
+            await _websiteLogSyncLock.WaitAsync();
+        }
+        else if (!await _websiteLogSyncLock.WaitAsync(0))
+        {
+            return;
+        }
+
         try
         {
             if (!_isBillingServerConnected)
             {
                 return;
-            }
-
-            if (force)
-            {
-                _lastWebsiteHistoryScanUtc = DateTime.MinValue;
-                _websiteDomainLastSentAt.Clear();
             }
 
             var settings = await GetWebsiteLogSettingsAsync(force);
@@ -3268,35 +3462,49 @@ public async void OpenLoyaltyPanelFromClientUi()
             }
 
             _websiteLogEnabled = settings.Enabled;
-            _websiteLogSyncTimer.Interval = _websiteLogEnabled
-                ? WebsiteLogEnabledSyncInterval
-                : WebsiteLogDisabledSyncInterval;
+            UpdateWebsiteLogSyncTimerInterval(_websiteLogEnabled);
             if (!_websiteLogEnabled)
             {
                 return;
             }
 
             var now = DateTime.UtcNow;
-            var fromUtc = _lastWebsiteHistoryScanUtc == DateTime.MinValue
-                ? now.AddMinutes(-WebsiteLogInitialLookbackMinutes)
-                : _lastWebsiteHistoryScanUtc.AddSeconds(-WebsiteLogOverlapSeconds);
+            DateTime lastScanUtc;
+            DateTime clearedFloorUtc;
+            lock (_websiteLogStateSync)
+            {
+                if (_lastWebsiteHistoryScanUtc == DateTime.MinValue)
+                {
+                    _lastWebsiteHistoryScanUtc = now.AddMinutes(-WebsiteLogInitialLookbackMinutes);
+                }
+
+                lastScanUtc = _lastWebsiteHistoryScanUtc;
+                clearedFloorUtc = _websiteLogsClearedFloorUtc;
+            }
+
+            var fromUtc = lastScanUtc.AddSeconds(-WebsiteLogOverlapSeconds);
+            if (clearedFloorUtc > fromUtc)
+            {
+                fromUtc = clearedFloorUtc;
+            }
             if (fromUtc > now)
             {
-                fromUtc = now.AddMinutes(-1);
+                fromUtc = now.AddSeconds(-WebsiteLogOverlapSeconds);
             }
 
             var browserEntries = await Task.Run(() =>
                 CollectBrowserHistoryEntriesAsync(fromUtc, WebsiteLogCollectMaxItems));
-            
-            var maxVisitedUtc = browserEntries.Count > 0 ? browserEntries.Max(x => x.VisitedAtUtc) : DateTime.MinValue;
-            if (maxVisitedUtc > _lastWebsiteHistoryScanUtc)
+
+            if (clearedFloorUtc > DateTime.MinValue)
             {
-                _lastWebsiteHistoryScanUtc = maxVisitedUtc;
+                browserEntries = browserEntries
+                    .Where(x => x.VisitedAtUtc >= clearedFloorUtc)
+                    .ToList();
             }
-            else if (_lastWebsiteHistoryScanUtc == DateTime.MinValue)
-            {
-                _lastWebsiteHistoryScanUtc = now;
-            }
+
+            var maxVisitedUtc = browserEntries.Count > 0
+                ? browserEntries.Max(x => x.VisitedAtUtc)
+                : DateTime.MinValue;
 
             if (browserEntries.Count == 0)
             {
@@ -3305,24 +3513,45 @@ public async void OpenLoyaltyPanelFromClientUi()
 
             var payloadEntries = new List<object>();
             var stagedSentAt = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+            var stagedVisitKeys = new List<string>();
+            var stagedVisitKeySet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
             foreach (var entry in browserEntries.OrderByDescending(x => x.VisitedAtUtc))
             {
-                var dedupeKey = $"{entry.Browser}|{entry.Url}";
-                if (_websiteDomainLastSentAt.TryGetValue(dedupeKey, out var lastSentAt) &&
-                    (now - lastSentAt) < WebsiteLogDomainDedupeWindow)
+                var safeDomain = TruncateRequired(entry.Domain, 120);
+                var safeUrl = TruncateRequired(entry.Url, 400);
+                var safeTitle = TruncateOptional(entry.Title, 200);
+                var safeBrowser = TruncateRequired(entry.Browser, 80);
+
+                var visitKey = $"{safeBrowser}|{safeUrl}|{entry.VisitedAtUtc:yyyyMMddHHmmss}";
+                var dedupeKey = $"{safeBrowser}|{safeUrl}";
+
+                bool shouldSkip;
+                lock (_websiteLogStateSync)
+                {
+                    shouldSkip =
+                        _uploadedWebsiteVisitKeys.Contains(visitKey) ||
+                        !stagedVisitKeySet.Add(visitKey) ||
+                        stagedSentAt.ContainsKey(dedupeKey) ||
+                        (_websiteDomainLastSentAt.TryGetValue(dedupeKey, out var lastSentAt) &&
+                         (now - lastSentAt) < WebsiteLogDomainDedupeWindow);
+                }
+
+                if (shouldSkip)
                 {
                     continue;
                 }
 
                 payloadEntries.Add(new
                 {
-                    domain = entry.Domain,
-                    url = entry.Url,
-                    title = entry.Title,
-                    browser = entry.Browser,
+                    domain = safeDomain,
+                    url = safeUrl,
+                    title = safeTitle,
+                    browser = safeBrowser,
                     visitedAt = entry.VisitedAtUtc.ToString("o"),
                 });
                 stagedSentAt[dedupeKey] = now;
+                stagedVisitKeys.Add(visitKey);
 
                 if (payloadEntries.Count >= WebsiteLogPayloadMaxItems)
                 {
@@ -3332,6 +3561,16 @@ public async void OpenLoyaltyPanelFromClientUi()
 
             if (payloadEntries.Count == 0)
             {
+                if (maxVisitedUtc > DateTime.MinValue)
+                {
+                    lock (_websiteLogStateSync)
+                    {
+                        if (maxVisitedUtc > _lastWebsiteHistoryScanUtc)
+                        {
+                            _lastWebsiteHistoryScanUtc = maxVisitedUtc;
+                        }
+                    }
+                }
                 return;
             }
 
@@ -3357,6 +3596,12 @@ public async void OpenLoyaltyPanelFromClientUi()
 
             if (ingestResult is not null && ingestResult.Ignored)
             {
+                if (string.Equals(ingestResult.Reason, "WEBSITE_LOG_DISABLED", StringComparison.OrdinalIgnoreCase))
+                {
+                    _websiteLogEnabled = false;
+                    UpdateWebsiteLogSyncTimerInterval(false);
+                }
+
                 if (_logger is not null)
                 {
                     await _logger.WarnAsync($"Website log ingest ignored: {ingestResult.Reason}");
@@ -3369,18 +3614,41 @@ public async void OpenLoyaltyPanelFromClientUi()
                 await _logger.InfoAsync($"Successfully synced {ingestResult.Accepted} website visit entries to server");
             }
 
-            foreach (var item in stagedSentAt)
+            lock (_websiteLogStateSync)
             {
-                _websiteDomainLastSentAt[item.Key] = item.Value;
-            }
+                if (maxVisitedUtc > _lastWebsiteHistoryScanUtc)
+                {
+                    _lastWebsiteHistoryScanUtc = maxVisitedUtc;
+                }
 
-            var staleKeys = _websiteDomainLastSentAt
-                .Where(x => (now - x.Value).TotalHours > 8)
-                .Select(x => x.Key)
-                .ToList();
-            foreach (var staleKey in staleKeys)
-            {
-                _websiteDomainLastSentAt.Remove(staleKey);
+                foreach (var visitKey in stagedVisitKeys)
+                {
+                    if (_uploadedWebsiteVisitKeys.Add(visitKey))
+                    {
+                        _uploadedWebsiteVisitKeysOrder.Enqueue(visitKey);
+                    }
+                }
+
+                while (_uploadedWebsiteVisitKeys.Count > WebsiteLogUploadedKeysMaxItems &&
+                       _uploadedWebsiteVisitKeysOrder.Count > 0)
+                {
+                    var oldestKey = _uploadedWebsiteVisitKeysOrder.Dequeue();
+                    _uploadedWebsiteVisitKeys.Remove(oldestKey);
+                }
+
+                foreach (var item in stagedSentAt)
+                {
+                    _websiteDomainLastSentAt[item.Key] = item.Value;
+                }
+
+                var staleKeys = _websiteDomainLastSentAt
+                    .Where(x => (now - x.Value).TotalHours > 8)
+                    .Select(x => x.Key)
+                    .ToList();
+                foreach (var staleKey in staleKeys)
+                {
+                    _websiteDomainLastSentAt.Remove(staleKey);
+                }
             }
         }
         catch (Exception ex)
@@ -3390,6 +3658,32 @@ public async void OpenLoyaltyPanelFromClientUi()
                 await _logger.ErrorAsync("Website log sync failed", ex);
             }
         }
+        finally
+        {
+            _websiteLogSyncLock.Release();
+        }
+    }
+
+    private static string TruncateRequired(string? value, int maxLength)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = value.Trim();
+        return trimmed.Length <= maxLength ? trimmed : trimmed[..maxLength];
+    }
+
+    private static string? TruncateOptional(string? value, int maxLength)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        var trimmed = value.Trim();
+        return trimmed.Length <= maxLength ? trimmed : trimmed[..maxLength];
     }
 
     private async Task<WebsiteLogSettingsResponse?> GetWebsiteLogSettingsAsync(
@@ -3477,6 +3771,30 @@ public async void OpenLoyaltyPanelFromClientUi()
             Path.Combine(localAppData, "CocCoc", "Browser", "User Data"),
             fromUtc,
             WebsiteLogPerBrowserLimit));
+        allEntries.AddRange(await CollectChromiumHistoryEntriesAsync(
+            "opera",
+            Path.Combine(roamingAppData, "Opera Software", "Opera Stable"),
+            fromUtc,
+            WebsiteLogPerBrowserLimit));
+        allEntries.AddRange(await CollectChromiumHistoryEntriesAsync(
+            "opera-gx",
+            Path.Combine(roamingAppData, "Opera Software", "Opera GX Stable"),
+            fromUtc,
+            WebsiteLogPerBrowserLimit));
+        allEntries.AddRange(await CollectChromiumHistoryEntriesAsync(
+            "vivaldi",
+            Path.Combine(localAppData, "Vivaldi", "User Data"),
+            fromUtc,
+            WebsiteLogPerBrowserLimit));
+
+        var nowUtc = DateTime.UtcNow;
+        RecordRecentSqliteBrowserDomains(allEntries, nowUtc);
+
+        var windowFallbackEntries = CollectActiveBrowserWindowFallbackEntries(nowUtc);
+        if (windowFallbackEntries.Count > 0)
+        {
+            allEntries.AddRange(windowFallbackEntries);
+        }
 
         var deduped = allEntries
             .GroupBy(x => $"{x.Browser}|{x.Domain}|{x.Url}", StringComparer.OrdinalIgnoreCase)
@@ -3499,39 +3817,67 @@ public async void OpenLoyaltyPanelFromClientUi()
             return new List<BrowserVisitEntry>();
         }
 
-        var profileDirectories = Directory.GetDirectories(userDataRoot)
-            .Where(path =>
-            {
-                var name = Path.GetFileName(path);
-                return name.Equals("Default", StringComparison.OrdinalIgnoreCase) ||
-                       name.StartsWith("Profile ", StringComparison.OrdinalIgnoreCase);
-            })
-            .ToList();
+        var historyPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        if (profileDirectories.Count == 0)
+        // Opera / Opera GX store History directly in the root profile directory as well as sub-profiles.
+        var directHistoryPath = Path.Combine(userDataRoot, "History");
+        if (File.Exists(directHistoryPath))
+        {
+            historyPaths.Add(directHistoryPath);
+        }
+
+        try
+        {
+            foreach (var dir in Directory.GetDirectories(userDataRoot))
+            {
+                var name = Path.GetFileName(dir);
+                if (name.Equals("Default", StringComparison.OrdinalIgnoreCase) ||
+                    name.StartsWith("Profile ", StringComparison.OrdinalIgnoreCase))
+                {
+                    var profileHistory = Path.Combine(dir, "History");
+                    if (File.Exists(profileHistory))
+                    {
+                        historyPaths.Add(profileHistory);
+                    }
+                }
+                else if (name.Equals("_side_profiles", StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        foreach (var sideProfile in Directory.GetDirectories(dir))
+                        {
+                            var sideHistory = Path.Combine(sideProfile, "History");
+                            if (File.Exists(sideHistory))
+                            {
+                                historyPaths.Add(sideHistory);
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        // Ignore inaccessible side-profile directories.
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Ignore directory enumeration errors.
+        }
+
+        if (historyPaths.Count == 0)
         {
             return new List<BrowserVisitEntry>();
         }
 
         var entries = new List<BrowserVisitEntry>();
-        foreach (var profile in profileDirectories)
+        foreach (var historyPath in historyPaths)
         {
-            var historyPath = Path.Combine(profile, "History");
-            if (!File.Exists(historyPath))
-            {
-                continue;
-            }
-
             entries.AddRange(await ReadChromiumHistorySnapshotAsync(
                 browserName,
                 historyPath,
                 fromUtc,
-                120));
-
-            if (entries.Count >= limitPerBrowser)
-            {
-                break;
-            }
+                limitPerBrowser));
         }
 
         return entries
@@ -3546,7 +3892,7 @@ public async void OpenLoyaltyPanelFromClientUi()
         DateTime fromUtc,
         int limit)
     {
-        var snapshotPath = CreateSqliteSnapshot(sourceHistoryPath);
+        var snapshotPath = CreateSqliteSnapshot(sourceHistoryPath, includeWalAndShm: true);
         if (snapshotPath is null)
         {
             return new List<BrowserVisitEntry>();
@@ -3554,59 +3900,33 @@ public async void OpenLoyaltyPanelFromClientUi()
 
         try
         {
-            var threshold = ToChromiumTimestamp(fromUtc);
-            var results = new List<BrowserVisitEntry>();
-
-            await using var connection = new SqliteConnection(
-                $"Data Source={snapshotPath};Mode=ReadOnly;");
-            await connection.OpenAsync();
-
-            await using var command = connection.CreateCommand();
-            command.CommandText = @"
-SELECT urls.url, COALESCE(urls.title, ''), visits.visit_time
-FROM visits
-INNER JOIN urls ON visits.url = urls.id
-WHERE visits.visit_time >= $threshold
-ORDER BY visits.visit_time DESC
-LIMIT $limit;";
-            command.Parameters.AddWithValue("$threshold", threshold);
-            command.Parameters.AddWithValue("$limit", limit);
-
-            await using var reader = await command.ExecuteReaderAsync();
-            while (await reader.ReadAsync())
+            return await QueryChromiumSnapshotFileAsync(
+                browserName,
+                snapshotPath,
+                fromUtc,
+                limit);
+        }
+        catch (SqliteException)
+        {
+            CleanupSqliteSnapshot(snapshotPath);
+            snapshotPath = CreateSqliteSnapshot(sourceHistoryPath, includeWalAndShm: false);
+            if (snapshotPath is null)
             {
-                var url = reader.IsDBNull(0) ? string.Empty : reader.GetString(0);
-                if (string.IsNullOrWhiteSpace(url))
-                {
-                    continue;
-                }
-
-                var domain = NormalizeDomainForHosts(ExtractDomainFromUrl(url));
-                if (string.IsNullOrWhiteSpace(domain) || ShouldIgnoreWebsiteLogDomain(domain))
-                {
-                    continue;
-                }
-
-                var title = reader.IsDBNull(1) ? null : reader.GetString(1);
-                var rawVisited = reader.IsDBNull(2) ? 0L : reader.GetInt64(2);
-                var visitedAtUtc = FromChromiumTimestamp(rawVisited);
-
-                if (visitedAtUtc < fromUtc.AddMinutes(-1))
-                {
-                    continue;
-                }
-
-                results.Add(new BrowserVisitEntry
-                {
-                    Domain = domain,
-                    Url = url,
-                    Title = title,
-                    Browser = browserName,
-                    VisitedAtUtc = visitedAtUtc,
-                });
+                return new List<BrowserVisitEntry>();
             }
 
-            return results;
+            try
+            {
+                return await QueryChromiumSnapshotFileAsync(
+                    browserName,
+                    snapshotPath,
+                    fromUtc,
+                    limit);
+            }
+            catch
+            {
+                return new List<BrowserVisitEntry>();
+            }
         }
         catch
         {
@@ -3614,8 +3934,73 @@ LIMIT $limit;";
         }
         finally
         {
-            CleanupSqliteSnapshot(snapshotPath);
+            if (snapshotPath is not null)
+            {
+                CleanupSqliteSnapshot(snapshotPath);
+            }
         }
+    }
+
+    private static async Task<List<BrowserVisitEntry>> QueryChromiumSnapshotFileAsync(
+        string browserName,
+        string snapshotPath,
+        DateTime fromUtc,
+        int limit)
+    {
+        var threshold = ToChromiumTimestamp(fromUtc);
+        var results = new List<BrowserVisitEntry>();
+
+        await using var connection = new SqliteConnection(
+            $"Data Source={snapshotPath};Mode=ReadOnly;Pooling=False;");
+        await connection.OpenAsync();
+
+        await using var command = connection.CreateCommand();
+        command.CommandText = @"
+SELECT urls.url, COALESCE(urls.title, ''), visits.visit_time
+FROM visits
+INNER JOIN urls ON visits.url = urls.id
+WHERE visits.visit_time >= $threshold
+  AND urls.hidden = 0
+ORDER BY visits.visit_time DESC
+LIMIT $limit;";
+        command.Parameters.AddWithValue("$threshold", threshold);
+        command.Parameters.AddWithValue("$limit", limit);
+
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            var url = reader.IsDBNull(0) ? string.Empty : reader.GetString(0);
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                continue;
+            }
+
+            var domain = NormalizeDomainForHosts(ExtractDomainFromUrl(url));
+            if (string.IsNullOrWhiteSpace(domain) || ShouldIgnoreWebsiteLogDomain(domain))
+            {
+                continue;
+            }
+
+            var title = reader.IsDBNull(1) ? null : reader.GetString(1);
+            var rawVisited = reader.IsDBNull(2) ? 0L : reader.GetInt64(2);
+            var visitedAtUtc = FromChromiumTimestamp(rawVisited);
+
+            if (visitedAtUtc < fromUtc.AddMinutes(-1))
+            {
+                continue;
+            }
+
+            results.Add(new BrowserVisitEntry
+            {
+                Domain = domain,
+                Url = url,
+                Title = title,
+                Browser = browserName,
+                VisitedAtUtc = visitedAtUtc,
+            });
+        }
+
+        return results;
     }
 
     private async Task<List<BrowserVisitEntry>> CollectFirefoxHistoryEntriesAsync(
@@ -3629,8 +4014,18 @@ LIMIT $limit;";
             return new List<BrowserVisitEntry>();
         }
 
+        string[] profileDirectories;
+        try
+        {
+            profileDirectories = Directory.GetDirectories(profilesRoot);
+        }
+        catch
+        {
+            return new List<BrowserVisitEntry>();
+        }
+
         var entries = new List<BrowserVisitEntry>();
-        foreach (var profilePath in Directory.GetDirectories(profilesRoot))
+        foreach (var profilePath in profileDirectories)
         {
             var dbPath = Path.Combine(profilePath, "places.sqlite");
             if (!File.Exists(dbPath))
@@ -3642,12 +4037,7 @@ LIMIT $limit;";
                 browserName,
                 dbPath,
                 fromUtc,
-                120));
-
-            if (entries.Count >= limitPerBrowser)
-            {
-                break;
-            }
+                limitPerBrowser));
         }
 
         return entries
@@ -3662,7 +4052,7 @@ LIMIT $limit;";
         DateTime fromUtc,
         int limit)
     {
-        var snapshotPath = CreateSqliteSnapshot(sourceDbPath);
+        var snapshotPath = CreateSqliteSnapshot(sourceDbPath, includeWalAndShm: true);
         if (snapshotPath is null)
         {
             return new List<BrowserVisitEntry>();
@@ -3670,59 +4060,33 @@ LIMIT $limit;";
 
         try
         {
-            var threshold = ToFirefoxTimestamp(fromUtc);
-            var results = new List<BrowserVisitEntry>();
-
-            await using var connection = new SqliteConnection(
-                $"Data Source={snapshotPath};Mode=ReadOnly;");
-            await connection.OpenAsync();
-
-            await using var command = connection.CreateCommand();
-            command.CommandText = @"
-SELECT url, COALESCE(title, ''), last_visit_date
-FROM moz_places
-WHERE last_visit_date IS NOT NULL
-  AND last_visit_date >= $threshold
-ORDER BY last_visit_date DESC
-LIMIT $limit;";
-            command.Parameters.AddWithValue("$threshold", threshold);
-            command.Parameters.AddWithValue("$limit", limit);
-
-            await using var reader = await command.ExecuteReaderAsync();
-            while (await reader.ReadAsync())
+            return await QueryFirefoxSnapshotFileAsync(
+                browserName,
+                snapshotPath,
+                fromUtc,
+                limit);
+        }
+        catch (SqliteException)
+        {
+            CleanupSqliteSnapshot(snapshotPath);
+            snapshotPath = CreateSqliteSnapshot(sourceDbPath, includeWalAndShm: false);
+            if (snapshotPath is null)
             {
-                var url = reader.IsDBNull(0) ? string.Empty : reader.GetString(0);
-                if (string.IsNullOrWhiteSpace(url))
-                {
-                    continue;
-                }
-
-                var domain = NormalizeDomainForHosts(ExtractDomainFromUrl(url));
-                if (string.IsNullOrWhiteSpace(domain) || ShouldIgnoreWebsiteLogDomain(domain))
-                {
-                    continue;
-                }
-
-                var title = reader.IsDBNull(1) ? null : reader.GetString(1);
-                var rawVisited = reader.IsDBNull(2) ? 0L : reader.GetInt64(2);
-                var visitedAtUtc = FromFirefoxTimestamp(rawVisited);
-
-                if (visitedAtUtc < fromUtc.AddMinutes(-1))
-                {
-                    continue;
-                }
-
-                results.Add(new BrowserVisitEntry
-                {
-                    Domain = domain,
-                    Url = url,
-                    Title = title,
-                    Browser = browserName,
-                    VisitedAtUtc = visitedAtUtc,
-                });
+                return new List<BrowserVisitEntry>();
             }
 
-            return results;
+            try
+            {
+                return await QueryFirefoxSnapshotFileAsync(
+                    browserName,
+                    snapshotPath,
+                    fromUtc,
+                    limit);
+            }
+            catch
+            {
+                return new List<BrowserVisitEntry>();
+            }
         }
         catch
         {
@@ -3730,8 +4094,687 @@ LIMIT $limit;";
         }
         finally
         {
-            CleanupSqliteSnapshot(snapshotPath);
+            if (snapshotPath is not null)
+            {
+                CleanupSqliteSnapshot(snapshotPath);
+            }
         }
+    }
+
+    private static async Task<List<BrowserVisitEntry>> QueryFirefoxSnapshotFileAsync(
+        string browserName,
+        string snapshotPath,
+        DateTime fromUtc,
+        int limit)
+    {
+        var threshold = ToFirefoxTimestamp(fromUtc);
+        var results = new List<BrowserVisitEntry>();
+
+        await using var connection = new SqliteConnection(
+            $"Data Source={snapshotPath};Mode=ReadOnly;Pooling=False;");
+        await connection.OpenAsync();
+
+        await using var command = connection.CreateCommand();
+        command.CommandText = @"
+SELECT url, COALESCE(title, ''), last_visit_date
+FROM moz_places
+WHERE last_visit_date IS NOT NULL
+  AND last_visit_date >= $threshold
+ORDER BY last_visit_date DESC
+LIMIT $limit;";
+        command.Parameters.AddWithValue("$threshold", threshold);
+        command.Parameters.AddWithValue("$limit", limit);
+
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            var url = reader.IsDBNull(0) ? string.Empty : reader.GetString(0);
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                continue;
+            }
+
+            var domain = NormalizeDomainForHosts(ExtractDomainFromUrl(url));
+            if (string.IsNullOrWhiteSpace(domain) || ShouldIgnoreWebsiteLogDomain(domain))
+            {
+                continue;
+            }
+
+            var title = reader.IsDBNull(1) ? null : reader.GetString(1);
+            var rawVisited = reader.IsDBNull(2) ? 0L : reader.GetInt64(2);
+            var visitedAtUtc = FromFirefoxTimestamp(rawVisited);
+
+            if (visitedAtUtc < fromUtc.AddMinutes(-1))
+            {
+                continue;
+            }
+
+            results.Add(new BrowserVisitEntry
+            {
+                Domain = domain,
+                Url = url,
+                Title = title,
+                Browser = browserName,
+                VisitedAtUtc = visitedAtUtc,
+            });
+        }
+
+        return results;
+    }
+
+    private void RecordRecentSqliteBrowserDomains(
+        List<BrowserVisitEntry> sqliteEntries,
+        DateTime nowUtc)
+    {
+        lock (_websiteLogStateSync)
+        {
+            foreach (var entry in sqliteEntries)
+            {
+                var browserBase = NormalizeBrowserBaseKey(entry.Browser);
+                _recentSqliteBrowserDomains[$"{browserBase}|{entry.Domain}"] = nowUtc;
+            }
+
+            if (_recentSqliteBrowserDomains.Count > 500)
+            {
+                var expiredKeys = _recentSqliteBrowserDomains
+                    .Where(x => (nowUtc - x.Value).TotalMinutes > 15)
+                    .Select(x => x.Key)
+                    .ToList();
+                foreach (var key in expiredKeys)
+                {
+                    _recentSqliteBrowserDomains.Remove(key);
+                }
+            }
+        }
+    }
+
+    private static string NormalizeBrowserBaseKey(string browserName)
+    {
+        if (browserName.StartsWith("opera", StringComparison.OrdinalIgnoreCase))
+        {
+            return "opera";
+        }
+
+        var parenIdx = browserName.IndexOf(' ');
+        return parenIdx > 0 ? browserName[..parenIdx] : browserName;
+    }
+
+    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowTextLength(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    private static readonly Dictionary<string, string> BrowserProcessNameMap =
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["msedge"] = "edge",
+            ["chrome"] = "chrome",
+            ["brave"] = "brave",
+            ["browser"] = "coccoc",
+            ["firefox"] = "firefox",
+            ["opera"] = "opera",
+            ["vivaldi"] = "vivaldi",
+        };
+
+    private static readonly string[] IncognitoWindowMarkers =
+    {
+        "InPrivate",
+        "Incognito",
+        "Ẩn danh",
+        "Chế độ ẩn danh",
+        "Private Browsing",
+        "Duyệt web riêng tư",
+        "Brave Private",
+        "(Private)",
+        "(Riêng tư)",
+    };
+
+    private static readonly HashSet<string> IgnoredBrowserTabTitles =
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            "New Tab",
+            "Tab mới",
+            "Thẻ mới",
+            "New Incognito Tab",
+            "Tab ẩn danh mới",
+            "New InPrivate tab",
+            "Tab InPrivate mới",
+            "New Private Tab",
+            "Tab riêng tư mới",
+            "InPrivate",
+            "InPrivate Browsing",
+            "Duyệt InPrivate",
+            "Incognito",
+            "Ẩn danh",
+            "Private Browsing",
+            "Duyệt web riêng tư",
+            "Mozilla Firefox",
+            "Mozilla Firefox Private Browsing",
+            "Google Chrome",
+            "Microsoft Edge",
+            "Brave",
+            "Cốc Cốc",
+            "Opera",
+            "Opera GX",
+            "Vivaldi",
+            "Speed Dial",
+            "Start Page",
+            "about:blank",
+            "about:newtab",
+            "about:privatebrowsing",
+            "Untitled",
+            "Không có tiêu đề",
+            "Settings",
+            "Cài đặt",
+            "Downloads",
+            "Tệp đã tải xuống",
+            "History",
+            "Lịch sử",
+            "Extensions",
+            "Tiện ích",
+            "Bookmarks",
+            "Dấu trang",
+        };
+
+    private static readonly (string Keyword, string Domain)[] KnownWebsiteTitleMappings =
+    {
+        ("YouTube", "youtube.com"),
+        ("Facebook", "facebook.com"),
+        ("Messenger", "messenger.com"),
+        ("Instagram", "instagram.com"),
+        ("TikTok", "tiktok.com"),
+        ("ChatGPT", "chatgpt.com"),
+        ("Claude", "claude.ai"),
+        ("Google Gemini", "gemini.google.com"),
+        ("Google Dịch", "translate.google.com"),
+        ("Google Translate", "translate.google.com"),
+        ("Google Maps", "maps.google.com"),
+        ("Google Drive", "drive.google.com"),
+        ("Google Docs", "docs.google.com"),
+        ("Google Tài liệu", "docs.google.com"),
+        ("Google Sheets", "docs.google.com"),
+        ("Google Trang tính", "docs.google.com"),
+        ("Gmail", "mail.google.com"),
+        ("Tìm trên Google", "google.com"),
+        ("Google Search", "google.com"),
+        ("Discord", "discord.com"),
+        ("Roblox", "roblox.com"),
+        ("Welcome to Steam", "store.steampowered.com"),
+        ("Steam Community", "steamcommunity.com"),
+        ("Twitch", "twitch.tv"),
+        ("Netflix", "netflix.com"),
+        ("Spotify", "open.spotify.com"),
+        ("SoundCloud", "soundcloud.com"),
+        ("Reddit", "reddit.com"),
+        ("Twitter", "x.com"),
+        ("Zalo", "chat.zalo.me"),
+        ("Shopee", "shopee.vn"),
+        ("Lazada", "lazada.vn"),
+        ("GitHub", "github.com"),
+        ("Stack Overflow", "stackoverflow.com"),
+        ("Wikipedia", "wikipedia.org"),
+        ("VnExpress", "vnexpress.net"),
+        ("Dân trí", "dantri.com.vn"),
+        ("Tuổi Trẻ", "tuoitre.vn"),
+        ("Thanh Niên", "thanhnien.vn"),
+        ("Kenh14", "kenh14.vn"),
+        ("Kênh 14", "kenh14.vn"),
+        ("Bilibili", "bilibili.com"),
+        ("Nimo TV", "nimo.tv"),
+        ("NimoTV", "nimo.tv"),
+        ("Garena", "garena.vn"),
+        ("Riot Games", "riotgames.com"),
+        ("OP.GG", "op.gg"),
+        ("U.GG", "u.gg"),
+        ("Chess.com", "chess.com"),
+        ("Canva", "canva.com"),
+        ("Telegram", "web.telegram.org"),
+        ("WhatsApp", "web.whatsapp.com"),
+        ("Pinterest", "pinterest.com"),
+        ("LinkedIn", "linkedin.com"),
+        ("Microsoft Bing", "bing.com"),
+        ("DuckDuckGo", "duckduckgo.com"),
+        ("Yahoo", "yahoo.com"),
+        ("FPT Play", "fptplay.vn"),
+        ("VieON", "vieon.vn"),
+        ("TV360", "tv360.vn"),
+    };
+
+    private static readonly HashSet<string> RecognizedFallbackWebTlds =
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            "com", "vn", "net", "org", "gg", "io", "tv", "ai", "me",
+            "edu", "gov", "info", "co", "live", "app", "dev", "xyz",
+            "club", "top", "vip", "shop", "store", "online", "site", "tech",
+        };
+
+    private static readonly Regex EdgeMultiPageSuffixRegex = new(
+        @"\s+(?:and\s+\d+\s+more\s+pages?|và\s+\d+\s+trang\s+khác)$",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex ExplicitUrlInTitleRegex = new(
+        @"https?://[^\s""'<>]+",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private List<BrowserVisitEntry> CollectActiveBrowserWindowFallbackEntries(DateTime nowUtc)
+    {
+        var results = new List<BrowserVisitEntry>();
+        var browserByPid = new Dictionary<uint, string>();
+        var fallbackProcessTitles = new List<(string BrowserName, string RawTitle)>();
+
+        try
+        {
+            foreach (var proc in Process.GetProcesses())
+            {
+                try
+                {
+                    if (!BrowserProcessNameMap.TryGetValue(proc.ProcessName, out var browserName))
+                    {
+                        continue;
+                    }
+
+                    browserByPid[(uint)proc.Id] = browserName;
+                    var mainTitle = proc.MainWindowTitle;
+                    if (!string.IsNullOrWhiteSpace(mainTitle))
+                    {
+                        fallbackProcessTitles.Add((browserName, mainTitle));
+                    }
+                }
+                catch
+                {
+                    // Ignore inaccessible processes.
+                }
+                finally
+                {
+                    proc.Dispose();
+                }
+            }
+        }
+        catch
+        {
+            return results;
+        }
+
+        if (browserByPid.Count == 0)
+        {
+            return results;
+        }
+
+        var windowTitles = new List<(string BrowserName, string RawTitle)>();
+        var seenWindowTitlePairs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        try
+        {
+            EnumWindows((hWnd, _) =>
+            {
+                try
+                {
+                    if (!IsWindowVisible(hWnd))
+                    {
+                        return true;
+                    }
+
+                    GetWindowThreadProcessId(hWnd, out var pid);
+                    if (!browserByPid.TryGetValue(pid, out var browserName))
+                    {
+                        return true;
+                    }
+
+                    var length = GetWindowTextLength(hWnd);
+                    if (length <= 0)
+                    {
+                        return true;
+                    }
+
+                    var buffer = new StringBuilder(Math.Min(length + 2, 512));
+                    var copied = GetWindowText(hWnd, buffer, buffer.Capacity);
+                    if (copied <= 0)
+                    {
+                        return true;
+                    }
+
+                    var rawTitle = buffer.ToString();
+                    if (!string.IsNullOrWhiteSpace(rawTitle) &&
+                        seenWindowTitlePairs.Add($"{browserName}|{rawTitle}"))
+                    {
+                        windowTitles.Add((browserName, rawTitle));
+                    }
+                }
+                catch
+                {
+                    // Ignore per-window inspection failures.
+                }
+
+                return true;
+            }, IntPtr.Zero);
+        }
+        catch
+        {
+            // Fallback to Process.MainWindowTitle below.
+        }
+
+        foreach (var item in fallbackProcessTitles)
+        {
+            if (seenWindowTitlePairs.Add($"{item.BrowserName}|{item.RawTitle}"))
+            {
+                windowTitles.Add(item);
+            }
+        }
+
+        foreach (var (browserName, rawTitle) in windowTitles)
+        {
+            var normalizedRaw = rawTitle
+                .Replace("\u200B", string.Empty)
+                .Replace("\u200E", string.Empty)
+                .Replace("\u200F", string.Empty)
+                .Trim();
+
+            if (string.IsNullOrWhiteSpace(normalizedRaw))
+            {
+                continue;
+            }
+
+            var hasIncognitoMarker = HasIncognitoWindowMarker(normalizedRaw);
+            var cleanTitle = StripBrowserSuffixFromWindowTitle(normalizedRaw);
+            if (string.IsNullOrWhiteSpace(cleanTitle) ||
+                IgnoredBrowserTabTitles.Contains(cleanTitle))
+            {
+                continue;
+            }
+
+            if (!TryResolveWebsiteFromWindowTitle(cleanTitle, out var domain, out var url))
+            {
+                continue;
+            }
+
+            if (ShouldIgnoreWebsiteLogDomain(domain))
+            {
+                continue;
+            }
+
+            var browserBaseKey = NormalizeBrowserBaseKey(browserName);
+            var fallbackCacheKey = $"{browserBaseKey}|{(hasIncognitoMarker ? "incog" : "tab")}|{cleanTitle}";
+
+            lock (_websiteLogStateSync)
+            {
+                if (!hasIncognitoMarker &&
+                    _recentSqliteBrowserDomains.TryGetValue($"{browserBaseKey}|{domain}", out var sqliteSeenAt) &&
+                    (nowUtc - sqliteSeenAt) < TimeSpan.FromMinutes(5))
+                {
+                    // Normal browsing already recorded this domain in SQLite with full URL.
+                    _recentWindowFallbackLoggedAt[fallbackCacheKey] = nowUtc;
+                    continue;
+                }
+
+                if (_recentWindowFallbackLoggedAt.TryGetValue(fallbackCacheKey, out var prevLoggedAt) &&
+                    (nowUtc - prevLoggedAt) < TimeSpan.FromMinutes(15))
+                {
+                    continue;
+                }
+
+                _recentWindowFallbackLoggedAt[fallbackCacheKey] = nowUtc;
+
+                if (_recentWindowFallbackLoggedAt.Count > 500)
+                {
+                    var stale = _recentWindowFallbackLoggedAt
+                        .Where(x => (nowUtc - x.Value).TotalMinutes > 30)
+                        .Select(x => x.Key)
+                        .ToList();
+                    foreach (var key in stale)
+                    {
+                        _recentWindowFallbackLoggedAt.Remove(key);
+                    }
+                }
+            }
+
+            results.Add(new BrowserVisitEntry
+            {
+                Domain = domain,
+                Url = url,
+                Title = cleanTitle,
+                Browser = $"{browserName} (ẩn danh/tab)",
+                VisitedAtUtc = nowUtc,
+            });
+        }
+
+        return results;
+    }
+
+    private static bool HasIncognitoWindowMarker(string title)
+    {
+        foreach (var marker in IncognitoWindowMarkers)
+        {
+            if (title.Contains(marker, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string StripBrowserSuffixFromWindowTitle(string rawTitle)
+    {
+        var title = rawTitle.Trim();
+
+        string[] browserSuffixes =
+        {
+            " - Google Chrome (Incognito)",
+            " - Google Chrome (Ẩn danh)",
+            " - Google Chrome (Chế độ ẩn danh)",
+            " - Google Chrome",
+            " - InPrivate - Microsoft Edge",
+            " - Duyệt InPrivate - Microsoft Edge",
+            " - Microsoft Edge",
+            " — Mozilla Firefox (Private Browsing)",
+            " — Mozilla Firefox Private Browsing",
+            " - Mozilla Firefox (Private Browsing)",
+            " - Mozilla Firefox Private Browsing",
+            " — Duyệt web riêng tư",
+            " — Mozilla Firefox",
+            " - Mozilla Firefox",
+            " - Brave Private",
+            " - Brave (Private)",
+            " - Brave",
+            " - Cốc Cốc (Ẩn danh)",
+            " - Cốc Cốc (Incognito)",
+            " - Cốc Cốc",
+            " (Private) - Opera",
+            " - Opera GX",
+            " - Opera",
+            " - Vivaldi",
+        };
+
+        foreach (var suffix in browserSuffixes)
+        {
+            if (title.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+            {
+                title = title[..^suffix.Length].Trim();
+                break;
+            }
+        }
+
+        string[] edgeProfileSuffixes =
+        {
+            " - InPrivate",
+            " - Duyệt InPrivate",
+            " - Personal",
+            " - Cá nhân",
+            " - Work",
+            " - Công việc",
+            " - Guest",
+            " - Khách",
+            " (Incognito)",
+            " (Ẩn danh)",
+            " (Private)",
+            " (Riêng tư)",
+            " (Private Browsing)",
+        };
+
+        bool strippedProfile;
+        do
+        {
+            strippedProfile = false;
+            foreach (var suffix in edgeProfileSuffixes)
+            {
+                if (title.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                {
+                    title = title[..^suffix.Length].Trim();
+                    strippedProfile = true;
+                }
+            }
+        }
+        while (strippedProfile);
+
+        title = EdgeMultiPageSuffixRegex.Replace(title, string.Empty).Trim();
+
+        if (title.StartsWith("[InPrivate]", StringComparison.OrdinalIgnoreCase))
+        {
+            title = title["[InPrivate]".Length..].Trim();
+        }
+
+        return title;
+    }
+
+    private static bool TryResolveWebsiteFromWindowTitle(
+        string cleanTitle,
+        out string domain,
+        out string url)
+    {
+        domain = string.Empty;
+        url = string.Empty;
+
+        // 1. Explicit http(s) URL in window title.
+        var urlMatch = ExplicitUrlInTitleRegex.Match(cleanTitle);
+        if (urlMatch.Success)
+        {
+            var rawCandidateUrl = urlMatch.Value.TrimEnd('.', ',', ')', ']', ';');
+            var extracted = NormalizeDomainForHosts(ExtractDomainFromUrl(rawCandidateUrl));
+            if (!string.IsNullOrWhiteSpace(extracted))
+            {
+                domain = extracted;
+                url = rawCandidateUrl;
+                return true;
+            }
+        }
+
+        // 2. Exact title matches for short brand names that shouldn't substring-match arbitrary prose.
+        var segments = cleanTitle
+            .Split(new[] { " - ", " | ", " — ", " – ", " · ", " / " }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(s => s.Trim())
+            .Where(s => s.Length > 0)
+            .ToArray();
+
+        foreach (var segment in segments)
+        {
+            var strippedCountSegment = Regex.Replace(segment, @"^\(\d+\)\s*", string.Empty).Trim();
+            if (strippedCountSegment.Equals("Google", StringComparison.OrdinalIgnoreCase))
+            {
+                domain = "google.com";
+                url = "https://google.com";
+                return true;
+            }
+            if (strippedCountSegment.Equals("Bing", StringComparison.OrdinalIgnoreCase) ||
+                strippedCountSegment.Equals("Search", StringComparison.OrdinalIgnoreCase) &&
+                cleanTitle.Contains("Bing", StringComparison.OrdinalIgnoreCase))
+            {
+                domain = "bing.com";
+                url = "https://bing.com";
+                return true;
+            }
+            if (strippedCountSegment.Equals("Steam", StringComparison.OrdinalIgnoreCase))
+            {
+                domain = "store.steampowered.com";
+                url = "https://store.steampowered.com";
+                return true;
+            }
+            if (strippedCountSegment.Equals("Gemini", StringComparison.OrdinalIgnoreCase))
+            {
+                domain = "gemini.google.com";
+                url = "https://gemini.google.com";
+                return true;
+            }
+            if (strippedCountSegment.Equals("X", StringComparison.OrdinalIgnoreCase) && segments.Length >= 2)
+            {
+                domain = "x.com";
+                url = "https://x.com";
+                return true;
+            }
+            if (strippedCountSegment.Equals("Tiki", StringComparison.OrdinalIgnoreCase))
+            {
+                domain = "tiki.vn";
+                url = "https://tiki.vn";
+                return true;
+            }
+        }
+
+        // 3. Well-known recognizable site names in title segments or full title.
+        foreach (var (keyword, mappedDomain) in KnownWebsiteTitleMappings)
+        {
+            if (ContainsWholeBrandPhrase(cleanTitle, keyword))
+            {
+                domain = mappedDomain;
+                url = $"https://{mappedDomain}";
+                return true;
+            }
+        }
+
+        // 4. Title starts with an explicit domain/host (e.g. when page has no <title> or shows domain).
+        var firstToken = cleanTitle.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+        if (!string.IsNullOrWhiteSpace(firstToken))
+        {
+            var candidateHost = NormalizeDomainForHosts(firstToken);
+            if (!string.IsNullOrWhiteSpace(candidateHost) &&
+                !candidateHost.Equals("asp.net", StringComparison.OrdinalIgnoreCase) &&
+                !candidateHost.Equals("vb.net", StringComparison.OrdinalIgnoreCase) &&
+                !candidateHost.Equals("ado.net", StringComparison.OrdinalIgnoreCase))
+            {
+                var lastDot = candidateHost.LastIndexOf('.');
+                if (lastDot > 0 && lastDot < candidateHost.Length - 1)
+                {
+                    var tld = candidateHost[(lastDot + 1)..];
+                    if (RecognizedFallbackWebTlds.Contains(tld))
+                    {
+                        domain = candidateHost;
+                        url = $"https://{candidateHost}";
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool ContainsWholeBrandPhrase(string text, string phrase)
+    {
+        var index = 0;
+        while ((index = text.IndexOf(phrase, index, StringComparison.OrdinalIgnoreCase)) >= 0)
+        {
+            var beforeOk = index == 0 || !char.IsLetterOrDigit(text[index - 1]);
+            var afterIndex = index + phrase.Length;
+            var afterOk = afterIndex >= text.Length || !char.IsLetterOrDigit(text[afterIndex]);
+            if (beforeOk && afterOk)
+            {
+                return true;
+            }
+
+            index += phrase.Length;
+        }
+
+        return false;
     }
 
     private static string? ExtractDomainFromUrl(string? rawUrl)
@@ -3742,8 +4785,25 @@ LIMIT $limit;";
         }
 
         var trimmed = rawUrl.Trim();
-        var withProtocol = trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
-                           trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+        if (trimmed.StartsWith("about:", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("file:", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("blob:", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("javascript:", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var schemeSeparatorIndex = trimmed.IndexOf("://", StringComparison.Ordinal);
+        if (schemeSeparatorIndex >= 0 &&
+            !trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+            !trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var withProtocol = schemeSeparatorIndex >= 0
             ? trimmed
             : $"http://{trimmed}";
 
@@ -3814,8 +4874,16 @@ LIMIT $limit;";
     {
         try
         {
-            using var sourceStream = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            using var destinationStream = new FileStream(destination, FileMode.Create, FileAccess.Write, FileShare.None);
+            using var sourceStream = new FileStream(
+                source,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete);
+            using var destinationStream = new FileStream(
+                destination,
+                FileMode.Create,
+                FileAccess.Write,
+                FileShare.None);
             sourceStream.CopyTo(destinationStream);
         }
         catch
@@ -3824,7 +4892,7 @@ LIMIT $limit;";
         }
     }
 
-    private static string? CreateSqliteSnapshot(string sourcePath)
+    private static string? CreateSqliteSnapshot(string sourcePath, bool includeWalAndShm = true)
     {
         try
         {
@@ -3845,31 +4913,34 @@ LIMIT $limit;";
 
             SafeCopyFile(sourcePath, snapshotPath);
 
-            var sourceWal = sourcePath + "-wal";
-            var sourceShm = sourcePath + "-shm";
-            var snapshotWal = snapshotPath + "-wal";
-            var snapshotShm = snapshotPath + "-shm";
-            if (File.Exists(sourceWal))
+            if (includeWalAndShm)
             {
-                try
+                var sourceWal = sourcePath + "-wal";
+                var sourceShm = sourcePath + "-shm";
+                var snapshotWal = snapshotPath + "-wal";
+                var snapshotShm = snapshotPath + "-shm";
+                if (File.Exists(sourceWal))
                 {
-                    SafeCopyFile(sourceWal, snapshotWal);
+                    try
+                    {
+                        SafeCopyFile(sourceWal, snapshotWal);
+                    }
+                    catch
+                    {
+                        // Ignore WAL copy failures.
+                    }
                 }
-                catch
-                {
-                    // Ignore WAL copy failures.
-                }
-            }
 
-            if (File.Exists(sourceShm))
-            {
-                try
+                if (File.Exists(sourceShm))
                 {
-                    SafeCopyFile(sourceShm, snapshotShm);
-                }
-                catch
-                {
-                    // Ignore SHM copy failures.
+                    try
+                    {
+                        SafeCopyFile(sourceShm, snapshotShm);
+                    }
+                    catch
+                    {
+                        // Ignore SHM copy failures.
+                    }
                 }
             }
 
@@ -3881,7 +4952,6 @@ LIMIT $limit;";
         }
     }
 
-    
     private static void CleanupStaleWebsiteLogSnapshots()
     {
         try
@@ -3948,6 +5018,39 @@ LIMIT $limit;";
         }
     }
 
+    private static readonly string[] IgnoredWebsiteLogDomains =
+    {
+        "ntp.msn.com",
+        "edgeservices.bing.com",
+        "edge.microsoft.com",
+        "msftconnecttest.com",
+        "msftncsi.com",
+        "accounts.google.com",
+        "ogs.google.com",
+        "clients1.google.com",
+        "clients2.google.com",
+        "clients3.google.com",
+        "clients4.google.com",
+        "clients5.google.com",
+        "clients6.google.com",
+        "gstatic.com",
+        "googleapis.com",
+        "googleusercontent.com",
+        "gvt1.com",
+        "gvt2.com",
+        "1e100.net",
+        "login.microsoftonline.com",
+        "login.live.com",
+        "doubleclick.net",
+        "googlesyndication.com",
+        "googleadservices.com",
+        "cloudflareinsights.com",
+        "challenges.cloudflare.com",
+        "fbcdn.net",
+        "ytimg.com",
+        "ggpht.com",
+    };
+
     private static bool ShouldIgnoreWebsiteLogDomain(string domain)
     {
         if (domain.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
@@ -3958,9 +5061,22 @@ LIMIT $limit;";
             return true;
         }
 
+        foreach (var ignored in IgnoredWebsiteLogDomains)
+        {
+            if (domain.Equals(ignored, StringComparison.OrdinalIgnoreCase) ||
+                (domain.Length > ignored.Length &&
+                 domain.EndsWith(ignored, StringComparison.OrdinalIgnoreCase) &&
+                 domain[domain.Length - ignored.Length - 1] == '.'))
+            {
+                return true;
+            }
+        }
+
         if (IPAddress.TryParse(domain, out var ipAddress))
         {
-            if (IPAddress.IsLoopback(ipAddress))
+            if (IPAddress.IsLoopback(ipAddress) ||
+                ipAddress.IsIPv6LinkLocal ||
+                ipAddress.IsIPv6SiteLocal)
             {
                 return true;
             }
@@ -3970,7 +5086,12 @@ LIMIT $limit;";
                 var bytes = ipAddress.GetAddressBytes();
                 if (bytes.Length == 4)
                 {
-                    if (bytes[0] == 10)
+                    if (bytes[0] == 10 || bytes[0] == 127)
+                    {
+                        return true;
+                    }
+
+                    if (bytes[0] == 169 && bytes[1] == 254)
                     {
                         return true;
                     }
@@ -4819,6 +5940,11 @@ LIMIT $limit;";
         TrackMachineState("LOCKED");
 
         EnsureDesktopWallpaperApplied();
+
+        if (_ramCleanerEnabled && _autoCleanRamOnLock)
+        {
+            _ = TriggerAutoCleanRamOnLockAsync();
+        }
     }
 
     private void UnlockMachine()
@@ -5468,7 +6594,7 @@ LIMIT $limit;";
         });
     }
 
-    private void OnMemberAccountChangedFromServer(MemberAccountChangedPayload payload)
+    private async void OnMemberAccountChangedFromServer(MemberAccountChangedPayload payload)
     {
         if (payload is null || string.IsNullOrWhiteSpace(payload.MemberId))
         {
@@ -5492,6 +6618,13 @@ LIMIT $limit;";
             return;
         }
 
+        if (snapshot.IsActive == false)
+        {
+            await TrackAndClearMemberSessionAsync("MEMBER_DEACTIVATED");
+            Dispatcher.Invoke(() => LockMachine(force: true));
+            return;
+        }
+
         var updatedMember = new MemberLoginItem
         {
             Id = string.IsNullOrWhiteSpace(snapshot.Id) ? activeSession.MemberId : snapshot.Id,
@@ -5501,20 +6634,35 @@ LIMIT $limit;";
             PlaySeconds = Math.Max(0, snapshot.PlaySeconds),
             Rank = string.IsNullOrWhiteSpace(snapshot.Rank) ? activeSession.Rank : snapshot.Rank,
             MemberType = snapshot.MemberType ?? activeSession.MemberType,
+            UsePromoPlayTime = snapshot.UsePromoPlayTime ?? activeSession.UsePromoPlayTime,
+            AvatarId = snapshot.AvatarId ?? activeSession.AvatarId,
+            ComboExpiresAt = snapshot.ComboExpiresAt ?? activeSession.ComboExpiresAt,
         };
 
         activeSession.Username = updatedMember.Username;
         activeSession.Rank = updatedMember.Rank;
         activeSession.MemberType = updatedMember.MemberType;
+        activeSession.UsePromoPlayTime = updatedMember.UsePromoPlayTime;
+        activeSession.AvatarId = updatedMember.AvatarId;
+        activeSession.ComboExpiresAt = updatedMember.ComboExpiresAt;
 
         var usedSecondsNow = GetUsedSecondsOnUiThread();
-        SynchronizeMemberBillingFromServer(updatedMember, usedSecondsNow);
+        SynchronizeMemberBillingFromServer(updatedMember, usedSecondsNow, syncedElapsedSeconds: _lastSyncedMemberUsedSeconds);
         EvaluateMemberRemainingTimeWarnings();
-        _ = EnforceMemberAutoLockIfNoRemainingTimeAsync("REALTIME_ACCOUNT_CHANGED");
+        await EnforceMemberAutoLockIfNoRemainingTimeAsync("REALTIME_ACCOUNT_CHANGED");
+
+        if (_activeMemberSession is null)
+        {
+            return;
+        }
 
         var reasonText = string.IsNullOrWhiteSpace(payload.Reason) ? "SYNC" : payload.Reason;
         Dispatcher.Invoke(() =>
         {
+            if (_activeMemberSession is null)
+            {
+                return;
+            }
             _mainWindow?.SetMemberInfo(activeSession.Username, activeSession.Rank, activeSession.MemberType, activeSession.AvatarId, activeSession.ComboExpiresAt);
             if (_mainWindow != null) _mainWindow.CurrentMemberId = activeSession.MemberId;
             _mainWindow?.SetLastCommand(
@@ -5644,6 +6792,132 @@ LIMIT $limit;";
             if (_logger is not null)
             {
                 await _logger.ErrorAsync($"Failed to kill process PID={payload.Pid} Name={payload.Name}", ex);
+            }
+        }
+    }
+
+    private async Task HandleCleanRamRequestedAsync(string? requestId, string? pcId)
+    {
+        if (!_ramCleanerEnabled)
+        {
+            return;
+        }
+
+        _ = await HandleCleanRamCoreAsync(requestId, "admin");
+    }
+
+    private async Task<RamCleanResult> HandleCleanRamCoreAsync(string? requestId, string source)
+    {
+        var isInUse = string.Equals(_currentMachineState, "IN_USE", StringComparison.OrdinalIgnoreCase) ||
+                      HasLocalActiveSession();
+        var result = await RamCleanerService.CleanSystemMemoryAsync(aggressive: !isInUse);
+
+        Dispatcher.Invoke(() =>
+        {
+            _mainWindow?.RefreshRamUsageStatus();
+            _mainWindow?.SetLastCommand($"CLEAN RAM (-{result.FreedMb} MB) @ {DateTime.Now:HH:mm:ss}");
+        });
+
+        await PostCleanRamResultAsync(requestId, source, result);
+        return result;
+    }
+
+    public async Task<RamCleanResult?> RunClientRamCleanAsync()
+    {
+        if (!_ramCleanerEnabled)
+        {
+            return null;
+        }
+
+        var result = await RamCleanerService.CleanSystemMemoryAsync(aggressive: false);
+
+        Dispatcher.Invoke(() =>
+        {
+            _mainWindow?.RefreshRamUsageStatus();
+            _mainWindow?.SetLastCommand($"CLIENT CLEAN RAM (-{result.FreedMb} MB) @ {DateTime.Now:HH:mm:ss}");
+        });
+
+        await PostCleanRamResultAsync(null, "client", result);
+        return result;
+    }
+
+    private async Task TriggerAutoCleanRamOnLockAsync()
+    {
+        var now = DateTime.UtcNow;
+        if ((now - _lastAutoCleanRamOnLockUtc).TotalSeconds < 15)
+        {
+            return;
+        }
+        _lastAutoCleanRamOnLockUtc = now;
+
+        try
+        {
+            await Task.Delay(1500);
+            if (!_ramCleanerEnabled || !_autoCleanRamOnLock)
+            {
+                return;
+            }
+
+            var isInUse = string.Equals(_currentMachineState, "IN_USE", StringComparison.OrdinalIgnoreCase) ||
+                          HasLocalActiveSession();
+            var result = await RamCleanerService.CleanSystemMemoryAsync(aggressive: !isInUse);
+
+            Dispatcher.Invoke(() =>
+            {
+                _mainWindow?.RefreshRamUsageStatus();
+            });
+
+            if (_logger is not null)
+            {
+                await _logger.InfoAsync(
+                    $"Auto-cleaned RAM on lock: freed={result.FreedMb}MB ({result.UsedPercentBefore}% -> {result.UsedPercentAfter}%, trimmed={result.TrimmedProcesses})");
+            }
+        }
+        catch (Exception ex)
+        {
+            if (_logger is not null)
+            {
+                await _logger.ErrorAsync("Auto-clean RAM on lock failed", ex);
+            }
+        }
+    }
+
+    private async Task PostCleanRamResultAsync(string? requestId, string source, RamCleanResult result)
+    {
+        try
+        {
+            var agentId = string.IsNullOrWhiteSpace(_settings.AgentId)
+                ? Environment.MachineName
+                : _settings.AgentId.Trim();
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var response = await _httpClient.PostAsJsonAsync(
+                BuildApiUrl($"/pcs/agent/{Uri.EscapeDataString(agentId)}/clean-ram-result"),
+                new
+                {
+                    requestId,
+                    source,
+                    freedMb = result.FreedMb,
+                    totalMb = result.TotalMb,
+                    availableMb = result.AvailableMb,
+                    usedPercentBefore = result.UsedPercentBefore,
+                    usedPercentAfter = result.UsedPercentAfter,
+                    trimmedProcesses = result.TrimmedProcesses,
+                },
+                cts.Token);
+
+            if (!response.IsSuccessStatusCode && _logger is not null)
+            {
+                var err = await ReadErrorMessageAsync(response);
+                await _logger.WarnAsync(
+                    $"Report clean-ram-result ({source}) returned {(int)response.StatusCode}: {err}");
+            }
+        }
+        catch (Exception ex)
+        {
+            if (_logger is not null)
+            {
+                await _logger.ErrorAsync($"Report clean-ram-result ({source}) failed", ex);
             }
         }
     }
@@ -6306,8 +7580,7 @@ LIMIT $limit;";
     internal void SynchronizeMemberBillingFromServerProxy(MemberLoginItem member)
     {
         var usedSecondsNow = _mainWindow?.GetUsedSeconds() ?? 0;
-        SynchronizeMemberBillingFromServer(member, usedSecondsNow);
-        _lastSyncedMemberUsedSeconds = usedSecondsNow;
+        SynchronizeMemberBillingFromServer(member, usedSecondsNow, syncedElapsedSeconds: _lastSyncedMemberUsedSeconds);
     }
 
     internal void UpdateLastCommandProxy(string command)

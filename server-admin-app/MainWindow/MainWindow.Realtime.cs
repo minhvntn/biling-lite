@@ -12,11 +12,14 @@ namespace Server.Admin.App;
 public partial class MainWindow : Window
 {
     private readonly DispatcherTimer _realtimeMachineRefreshDebounceTimer = new();
+    private readonly DispatcherTimer _realtimeLogsRefreshDebounceTimer = new();
     private readonly DispatcherTimer _memberWithdrawPendingPollTimer = new();
     private readonly DispatcherTimer _memberTopupPendingPollTimer = new();
     private global::SocketIOClient.SocketIO? _billingSocket;
     private bool _isRealtimeBridgeInitialized;
     private bool _realtimeMachineRefreshQueued;
+    private bool _realtimeTransactionLogsQueued;
+    private bool _realtimeSystemLogsQueued;
     private readonly DispatcherTimer _serviceOrderPopupBatchTimer = new();
     private readonly Dictionary<string, List<PendingServiceOrderPopupItem>> _pendingServiceOrderPopupByPcId = new(StringComparer.OrdinalIgnoreCase);
 
@@ -29,6 +32,9 @@ public partial class MainWindow : Window
 
         _realtimeMachineRefreshDebounceTimer.Interval = TimeSpan.FromMilliseconds(120);
         _realtimeMachineRefreshDebounceTimer.Tick += RealtimeMachineRefreshDebounceTimer_Tick;
+
+        _realtimeLogsRefreshDebounceTimer.Interval = TimeSpan.FromMilliseconds(220);
+        _realtimeLogsRefreshDebounceTimer.Tick += RealtimeLogsRefreshDebounceTimer_Tick;
 
         _memberWithdrawPendingPollTimer.Interval = TimeSpan.FromSeconds(8);
         _memberWithdrawPendingPollTimer.Tick += MemberWithdrawPendingPollTimer_Tick;
@@ -55,7 +61,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Realtime may tram loi URL: {ex.Message}");
+            AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Realtime máy trạm lỗi URL: {ex.Message}");
             _ = LoadPendingMemberWithdrawRequestsAsync();
             _ = LoadPendingMemberTopupRequestsAsync();
             return;
@@ -74,7 +80,7 @@ public partial class MainWindow : Window
             socket.OnConnected += (_, _) =>
             {
                 QueueRealtimeUi(() =>
-                    AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Realtime may tram: da ket noi"));
+                    AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Realtime máy trạm: đã kết nối"));
                 _ = LoadPendingMemberWithdrawRequestsAsync();
                 _ = LoadPendingMemberTopupRequestsAsync();
             };
@@ -82,85 +88,42 @@ public partial class MainWindow : Window
             socket.OnDisconnected += (_, reason) =>
             {
                 QueueRealtimeUi(() =>
-                    AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Realtime may tram: mat ket noi ({reason})"));
+                    AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Realtime máy trạm: mất kết nối ({reason})"));
             };
 
             socket.On("pc.status.changed", _ =>
             {
                 QueueRealtimeMachineRefresh();
+                QueueRealtimeLogsRefresh(refreshTransactions: true, refreshSystemLogs: true);
+            });
+
+            socket.On("session.closed", _ =>
+            {
+                QueueRealtimeMachineRefresh();
+                QueueRealtimeLogsRefresh(refreshTransactions: true, refreshSystemLogs: true);
+            });
+
+            socket.On("finance.changed", _ =>
+            {
+                QueueRealtimeLogsRefresh(refreshTransactions: true, refreshSystemLogs: true);
                 QueueRealtimeUi(async () =>
                 {
-                    if (IsTransactionLogsTabActive())
+                    InvalidateMembersCache();
+                    if (IsMembersTabActive())
                     {
-                        await RefreshTransactionLogsAsync();
+                        await RefreshMembersAsync(forceRefresh: true);
                     }
                 });
             });
 
             socket.On("member.topup.resolved", _ =>
             {
-                QueueRealtimeUi(async () =>
-                {
-                    if (IsTransactionLogsTabActive())
-                    {
-                        await RefreshTransactionLogsAsync();
-                    }
-                });
-            });
-
-            socket.On("member.topup.requested", _ =>
-            {
-                QueueRealtimeUi(async () =>
-                {
-                    if (IsTransactionLogsTabActive())
-                    {
-                        await RefreshTransactionLogsAsync();
-                    }
-                });
+                QueueRealtimeLogsRefresh(refreshTransactions: true, refreshSystemLogs: true);
             });
 
             socket.On("member.withdraw.resolved", _ =>
             {
-                QueueRealtimeUi(async () =>
-                {
-                    if (IsTransactionLogsTabActive())
-                    {
-                        await RefreshTransactionLogsAsync();
-                    }
-                });
-            });
-
-            socket.On("member.topup.requested", _ =>
-            {
-                QueueRealtimeUi(async () =>
-                {
-                    if (IsTransactionLogsTabActive())
-                    {
-                        await RefreshTransactionLogsAsync();
-                    }
-                });
-            });
-
-            socket.On("member.withdraw.resolved", _ =>
-            {
-                QueueRealtimeUi(async () =>
-                {
-                    if (IsTransactionLogsTabActive())
-                    {
-                        await RefreshTransactionLogsAsync();
-                    }
-                });
-            });
-
-            socket.On("session.closed", _ =>
-            {
-                QueueRealtimeUi(async () =>
-                {
-                    if (IsTransactionLogsTabActive())
-                    {
-                        await RefreshTransactionLogsAsync();
-                    }
-                });
+                QueueRealtimeLogsRefresh(refreshTransactions: true, refreshSystemLogs: true);
             });
 
             socket.On("pc.hardware_updated", async _ =>
@@ -170,6 +133,7 @@ public partial class MainWindow : Window
 
             socket.On("member.withdraw.requested", response =>
             {
+                QueueRealtimeLogsRefresh(refreshTransactions: true, refreshSystemLogs: true);
                 try
                 {
                     var payload = TryParseMemberWithdrawRequest(response);
@@ -193,6 +157,7 @@ public partial class MainWindow : Window
 
             socket.On("member.topup.requested", response =>
             {
+                QueueRealtimeLogsRefresh(refreshTransactions: true, refreshSystemLogs: true);
                 try
                 {
                     var payload = TryParseMemberTopupRequest(response);
@@ -216,6 +181,7 @@ public partial class MainWindow : Window
 
             socket.On("service.order.created", response =>
             {
+                QueueRealtimeLogsRefresh(refreshTransactions: false, refreshSystemLogs: true);
                 try
                 {
                     var payload = TryParseRealtimeServiceOrderCreated(response);
@@ -234,8 +200,6 @@ public partial class MainWindow : Window
                         return;
                     }
 
-
-
                     ClearClientServiceOrderAcknowledgement(payload.Order.Id);
                     InvalidateServiceAmountCacheForPcId(payload.PcId);
                     QueueRealtimeMachineRefresh();
@@ -247,6 +211,80 @@ public partial class MainWindow : Window
                     QueueRealtimeUi(() =>
                         AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Lỗi parse service.order.created: {ex.Message}"));
                 }
+            });
+
+            socket.On("service.orders.changed", response =>
+            {
+                QueueRealtimeLogsRefresh(refreshTransactions: true, refreshSystemLogs: true);
+                try
+                {
+                    var json = response.GetValue<System.Text.Json.JsonElement>();
+                    var pcId = json.TryGetProperty("pcId", out var pcProp) ? pcProp.GetString() : null;
+                    var reason = json.TryGetProperty("reason", out var reasonProp) ? reasonProp.GetString() : null;
+                    var source = json.TryGetProperty("source", out var sourceProp) ? sourceProp.GetString() : null;
+                    var canceledQty = json.TryGetProperty("canceledQuantity", out var qtyProp) && qtyProp.TryGetInt32(out var q) ? q : 0;
+                    var canceledAmt = json.TryGetProperty("canceledAmount", out var amtProp) && amtProp.TryGetDecimal(out var a) ? a : 0m;
+
+                    if (!string.IsNullOrWhiteSpace(pcId))
+                    {
+                        InvalidateServiceAmountCacheForPcId(pcId);
+                    }
+                    QueueRealtimeMachineRefresh();
+
+                    if (string.Equals(reason, "canceled", StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(source, "client", StringComparison.OrdinalIgnoreCase) &&
+                        !string.IsNullOrWhiteSpace(pcId))
+                    {
+                        QueueRealtimeUi(() =>
+                        {
+                            var machineName = ResolveMachineDisplayName(pcId);
+                            AppendServiceLog(
+                                $"[{DateTime.Now:HH:mm:ss}] [CLIENT] {machineName}: khách đã tự hủy {canceledQty} món chưa xác nhận (-{canceledAmt:N0} VND).");
+                        });
+                    }
+                }
+                catch (Exception ex)
+                {
+                    QueueRealtimeUi(() =>
+                        AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Lỗi parse service.orders.changed: {ex.Message}"));
+                }
+            });
+
+            socket.On("website.log.settings.changed", _ =>
+            {
+                QueueRealtimeLogsRefresh(refreshTransactions: false, refreshSystemLogs: true);
+                QueueRealtimeUi(async () =>
+                {
+                    if (IsWebsiteLogsTabActive())
+                    {
+                        await LoadWebsiteLogSettingsAsync();
+                    }
+                });
+            });
+
+            socket.On("website.logs.cleared", _ =>
+            {
+                QueueRealtimeLogsRefresh(refreshTransactions: false, refreshSystemLogs: true);
+                QueueRealtimeUi(async () =>
+                {
+                    InvalidateWebsiteLogsCache();
+                    if (IsWebsiteLogsTabActive())
+                    {
+                        await RefreshWebsiteLogsAsync(forceRefresh: true);
+                    }
+                });
+            });
+
+            socket.On("website.logs.ingested", _ =>
+            {
+                QueueRealtimeUi(async () =>
+                {
+                    InvalidateWebsiteLogsCache();
+                    if (IsWebsiteLogsTabActive())
+                    {
+                        await RefreshWebsiteLogsAsync(forceRefresh: true);
+                    }
+                });
             });
 
             socket.On("client.support_request", response =>
@@ -383,6 +421,159 @@ public partial class MainWindow : Window
                 }
             });
 
+            socket.On("pricing.client_settings.changed", response =>
+            {
+                try
+                {
+                    var json = response.GetValue<JsonElement>(0);
+                    var settingsNode = json.ValueKind == JsonValueKind.Object &&
+                                       json.TryGetProperty("settings", out var nested) &&
+                                       nested.ValueKind == JsonValueKind.Object
+                        ? nested
+                        : json;
+
+                    bool? ramCleanerEnabled = null;
+                    bool? autoCleanRamOnLock = null;
+
+                    if (settingsNode.ValueKind == JsonValueKind.Object)
+                    {
+                        if (settingsNode.TryGetProperty("ramCleanerEnabled", out var rProp) &&
+                            rProp.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                        {
+                            ramCleanerEnabled = rProp.GetBoolean();
+                        }
+
+                        if (settingsNode.TryGetProperty("autoCleanRamOnLock", out var aProp) &&
+                            aProp.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                        {
+                            autoCleanRamOnLock = aProp.GetBoolean();
+                        }
+                    }
+
+                    QueueRealtimeUi(async () =>
+                    {
+                        if (!ramCleanerEnabled.HasValue && !autoCleanRamOnLock.HasValue)
+                        {
+                            if (!_settings.IsLiteMode)
+                            {
+                                await LoadClientRuntimeSettingsAsync();
+                            }
+                            return;
+                        }
+
+                        var wasLoading = _isLoadingReadyShutdownSettings;
+                        _isLoadingReadyShutdownSettings = true;
+                        try
+                        {
+                            if (ramCleanerEnabled.HasValue)
+                            {
+                                _ramCleanerEnabled = ramCleanerEnabled.Value;
+                                if (RamCleanerEnabledCheckBox is not null)
+                                {
+                                    RamCleanerEnabledCheckBox.IsChecked = _ramCleanerEnabled;
+                                }
+                                if (AutoCleanRamOnLockCheckBox is not null)
+                                {
+                                    AutoCleanRamOnLockCheckBox.IsEnabled = _ramCleanerEnabled;
+                                }
+                            }
+
+                            if (autoCleanRamOnLock.HasValue)
+                            {
+                                _autoCleanRamOnLock = autoCleanRamOnLock.Value;
+                                if (AutoCleanRamOnLockCheckBox is not null)
+                                {
+                                    AutoCleanRamOnLockCheckBox.IsChecked = _autoCleanRamOnLock;
+                                }
+                            }
+
+                            if (RamCleanerSettingsStatusTextBlock is not null)
+                            {
+                                RamCleanerSettingsStatusTextBlock.Text = _ramCleanerEnabled
+                                    ? (_autoCleanRamOnLock
+                                        ? "Đang bật Giải phóng RAM máy trạm (kèm tự động dọn RAM khi khóa máy)."
+                                        : "Đang bật Giải phóng RAM máy trạm (tắt tự động dọn khi khóa máy).")
+                                    : "Đang tắt tính năng Giải phóng RAM trên máy trạm.";
+                                RamCleanerSettingsStatusTextBlock.Foreground = _ramCleanerEnabled ? Brushes.DarkGreen : Brushes.Gray;
+                            }
+
+                            if (!string.IsNullOrWhiteSpace(_selectedMachineId))
+                            {
+                                var selectedMachine = _machineRows.FirstOrDefault(x => x.Id == _selectedMachineId);
+                                if (selectedMachine is not null)
+                                {
+                                    ApplyMachineContextMenuState(selectedMachine);
+                                }
+                            }
+                        }
+                        finally
+                        {
+                            _isLoadingReadyShutdownSettings = wasLoading;
+                        }
+                    });
+                }
+                catch
+                {
+                    QueueRealtimeUi(async () =>
+                    {
+                        if (!_settings.IsLiteMode)
+                        {
+                            await LoadClientRuntimeSettingsAsync();
+                        }
+                    });
+                }
+            });
+
+            socket.On("pc.ram.cleaned", response =>
+            {
+                try
+                {
+                    var json = response.GetValue<JsonElement>(0);
+                    var pcId = ReadJsonString(json, "pcId");
+                    var pcName = ReadJsonString(json, "pcName");
+                    var agentId = ReadJsonString(json, "agentId");
+                    var source = ReadJsonString(json, "source");
+                    var freedMb = ReadJsonInt(json, "freedMb");
+                    var availableMb = ReadJsonInt(json, "availableMb");
+                    var usedPercentBefore = ReadJsonInt(json, "usedPercentBefore");
+                    var usedPercentAfter = ReadJsonInt(json, "usedPercentAfter");
+
+                    var trimmedSource = (source ?? string.Empty).Trim();
+                    var normalizedSource = trimmedSource.ToLowerInvariant();
+                    var sourceLabel = normalizedSource switch
+                    {
+                        "admin" or "remote" or "admin.desktop" => "Điều khiển từ xa",
+                        "auto_lock" or "lock" or "session_end" or "auto" => "Tự động khi khóa máy",
+                        "client" or "manual" or "user" => "Khách bấm tại máy",
+                        "" => "Máy trạm",
+                        _ => trimmedSource,
+                    };
+
+                    var availableGb = Math.Max(0.0, availableMb / 1024.0);
+
+                    QueueRealtimeUi(() =>
+                    {
+                        var displayPc = !string.IsNullOrWhiteSpace(pcName)
+                            ? pcName.Trim()
+                            : !string.IsNullOrWhiteSpace(pcId)
+                                ? ResolveMachineDisplayName(pcId)
+                                : !string.IsNullOrWhiteSpace(agentId)
+                                    ? agentId.Trim()
+                                    : "Máy trạm";
+
+                        AppendServiceLog(
+                            $"[{DateTime.Now:HH:mm:ss}] 🧹 {displayPc} ({sourceLabel}): Đã giải phóng {freedMb:N0} MB RAM (Đang dùng: {usedPercentBefore}% ➔ {usedPercentAfter}%, Trống: {availableGb:0.0} GB)");
+                    });
+
+                    QueueRealtimeLogsRefresh(refreshTransactions: false);
+                }
+                catch (Exception ex)
+                {
+                    QueueRealtimeUi(() =>
+                        AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Lỗi parse pc.ram.cleaned: {ex.Message}"));
+                }
+            });
+
             _billingSocket = socket;
             await _billingSocket.ConnectAsync();
         }
@@ -468,12 +659,57 @@ public partial class MainWindow : Window
         await RefreshMachinesAsync();
     }
 
+    private void QueueRealtimeLogsRefresh(bool refreshTransactions = true, bool refreshSystemLogs = true)
+    {
+        if (!IsLoaded)
+        {
+            return;
+        }
+
+        QueueRealtimeUi(() =>
+        {
+            InvalidateSystemLogsCache();
+            _realtimeTransactionLogsQueued |= refreshTransactions;
+            _realtimeSystemLogsQueued |= refreshSystemLogs;
+            _realtimeLogsRefreshDebounceTimer.Stop();
+            _realtimeLogsRefreshDebounceTimer.Start();
+        });
+    }
+
+    private async void RealtimeLogsRefreshDebounceTimer_Tick(object? sender, EventArgs e)
+    {
+        _realtimeLogsRefreshDebounceTimer.Stop();
+
+        var doTransactions = _realtimeTransactionLogsQueued;
+        var doSystemLogs = _realtimeSystemLogsQueued;
+        _realtimeTransactionLogsQueued = false;
+        _realtimeSystemLogsQueued = false;
+
+        if (!IsLoaded)
+        {
+            return;
+        }
+
+        if (doTransactions && IsTransactionLogsTabActive())
+        {
+            await RefreshTransactionLogsAsync();
+        }
+
+        if (doSystemLogs && IsSystemLogsTabActive())
+        {
+            await RefreshSystemLogsAsync(forceRefresh: true);
+        }
+    }
+
     private void ShutdownRealtimeMachineRefreshBridge()
     {
         if (_isRealtimeBridgeInitialized)
         {
             _realtimeMachineRefreshDebounceTimer.Stop();
             _realtimeMachineRefreshDebounceTimer.Tick -= RealtimeMachineRefreshDebounceTimer_Tick;
+
+            _realtimeLogsRefreshDebounceTimer.Stop();
+            _realtimeLogsRefreshDebounceTimer.Tick -= RealtimeLogsRefreshDebounceTimer_Tick;
 
             _memberWithdrawPendingPollTimer.Stop();
             _memberWithdrawPendingPollTimer.Tick -= MemberWithdrawPendingPollTimer_Tick;
@@ -840,6 +1076,7 @@ public partial class MainWindow : Window
             if (acknowledgedOrderIds.Count > 0)
             {
                 AcknowledgeClientServiceOrders(acknowledgedOrderIds);
+                _ = PostAcknowledgeServiceOrdersAsync(pcId, acknowledgedOrderIds);
                 InvalidateServiceAmountCacheForPcId(pcId);
                 QueueRealtimeMachineRefresh();
                 AppendServiceLog(

@@ -135,8 +135,8 @@
             <Setter Property="BorderBrush" Value="#CBD5E1" />
             <Setter Property="BorderThickness" Value="1.5" />
             <Setter Property="Foreground" Value="#0F172A" />
-            <Setter Property="Height" Value="46" />
-            <Setter Property="Margin" Value="4" />
+            <Setter Property="Height" Value="48" />
+            <Setter Property="Margin" Value="0" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="SnapsToDevicePixels" Value="True" />
             <Setter Property="UseLayoutRounding" Value="True" />
@@ -147,7 +147,7 @@
                                 Background="{TemplateBinding Background}"
                                 BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="14"
+                                CornerRadius="16"
                                 SnapsToDevicePixels="True"
                                 UseLayoutRounding="True">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
@@ -156,14 +156,13 @@
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="ButtonRoot" Property="Background" Value="#E0F2FE" />
                                 <Setter TargetName="ButtonRoot" Property="BorderBrush" Value="#0284C7" />
-                                <Setter TargetName="ButtonRoot" Property="BorderThickness" Value="2" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="ButtonRoot" Property="Background" Value="#BAE6FD" />
                                 <Setter TargetName="ButtonRoot" Property="BorderBrush" Value="#0284C7" />
                                 <Setter Property="RenderTransform">
                                     <Setter.Value>
-                                        <ScaleTransform ScaleX="0.96" ScaleY="0.96" CenterX="67" CenterY="23" />
+                                        <ScaleTransform ScaleX="0.96" ScaleY="0.96" CenterX="67" CenterY="24" />
                                     </Setter.Value>
                                 </Setter>
                             </Trigger>
@@ -218,7 +217,8 @@
                     </Grid.ColumnDefinitions>
 
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock x:Name="AgentIdTextBlock" Foreground="#0F172A" FontWeight="Bold" FontSize="26" Margin="0,0,8,0" />
+                        <TextBlock x:Name="AgentIdTextBlock" Foreground="#0F172A" FontWeight="Bold" FontSize="26" Margin="0,0,8,0"
+                                   TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Auto" />
 
                         <!-- Machine Group Badge -->
                         <Border x:Name="MachineGroupBadgeBorder"
@@ -270,7 +270,7 @@
 
                     <!-- Top Buttons -->
                     <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                        <Button x:Name="CollapseButton" Height="34" Margin="0,0,10,0" VerticalAlignment="Center" Click="CollapseButton_Click" Cursor="Hand" ToolTip="Rút gọn/Mở rộng">
+                        <Button x:Name="CollapseButton" Height="34" Margin="0,0,10,0" VerticalAlignment="Center" Click="CollapseButton_Click" Cursor="Hand" ToolTip="Rút gọn/Mở rộng" FocusVisualStyle="{x:Null}">
                             <Button.Template>
                                 <ControlTemplate TargetType="Button">
                                     <Border x:Name="BgBorder" Background="#E6FFFFFF" BorderBrush="#CBD5E1" BorderThickness="1.5" CornerRadius="17" Padding="14,0" SnapsToDevicePixels="True">
@@ -278,12 +278,10 @@
                                     </Border>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="BgBorder" Property="Background" Value="#FFFFFF"/>
-                                            <Setter TargetName="BgBorder" Property="BorderBrush" Value="#0284C7"/>
-                                            <Setter TargetName="BgBorder" Property="BorderThickness" Value="2"/>
+                                            <Setter TargetName="BgBorder" Property="Background" Value="#E0F2FE"/>
                                         </Trigger>
                                         <Trigger Property="IsPressed" Value="True">
-                                            <Setter TargetName="BgBorder" Property="Background" Value="#F1F5F9"/>
+                                            <Setter TargetName="BgBorder" Property="Background" Value="#BAE6FD"/>
                                         </Trigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>
@@ -293,7 +291,7 @@
                                 <TextBlock x:Name="CollapseButtonText" Text="Thu gọn" Foreground="#0F172A" FontWeight="Bold" FontSize="14" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
-                        <Button Content="–" Width="30" Height="30" Foreground="#0F172A" Background="Transparent" BorderThickness="0" FontSize="24" FontWeight="Bold" VerticalAlignment="Center" Click="MinimizeButton_Click" Cursor="Hand" />
+                        <Button Content="–" Width="30" Height="30" Foreground="#0F172A" Background="Transparent" BorderThickness="0" FontSize="24" FontWeight="Bold" VerticalAlignment="Center" Click="MinimizeButton_Click" Cursor="Hand" FocusVisualStyle="{x:Null}" />
                     </StackPanel>
                 </Grid>
 
@@ -307,9 +305,9 @@
                     <!-- LEFT COLUMN: Huge Circular Progress -->
                     <Grid x:Name="LeftColumnGrid" Grid.Column="0" Margin="0,0,10,0">
                         <StackPanel VerticalAlignment="Center">
-                            <StackPanel x:Name="LeftColumnRankPanel" HorizontalAlignment="Center" Margin="0,0,0,16"/>
+                            <StackPanel x:Name="LeftColumnRankPanel" HorizontalAlignment="Center" Margin="0"/>
 
-                            <Grid Width="280" Height="280" HorizontalAlignment="Center">
+                            <Grid x:Name="CircleProgressContainer" Width="280" Height="280" HorizontalAlignment="Center" Margin="0,0,0,10">
                                 <!-- Background Track -->
                                 <Ellipse Stroke="#50E2E8F0" StrokeThickness="14" />
                                 <!-- Dynamic Arc (Using Path) -->
@@ -334,8 +332,9 @@
                                      </Border>
 
                                      <!-- Big Hero Value -->
-                                     <Viewbox MaxWidth="220" MaxHeight="80" HorizontalAlignment="Center" Margin="0,0,0,8">
-                                         <TextBlock x:Name="RemainingTimeValueTextBlock" Text="99:25" FontSize="52" FontWeight="Black" FontFamily="Segoe UI" HorizontalAlignment="Center" TextOptions.TextFormattingMode="Ideal">
+                                     <Viewbox Stretch="Uniform" StretchDirection="DownOnly" MaxWidth="220" MaxHeight="80" HorizontalAlignment="Center" Margin="0,0,0,8">
+                                         <TextBlock x:Name="RemainingTimeValueTextBlock" Text="99:25" FontSize="54" FontWeight="Black" FontFamily="Segoe UI" HorizontalAlignment="Center"
+                                                    TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Auto" SnapsToDevicePixels="False" UseLayoutRounding="False">
                                              <TextBlock.Foreground>
                                                  <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
                                                      <GradientStop Color="#0284C7" Offset="0"/>
@@ -368,33 +367,108 @@
                                  </StackPanel>
                              </Grid>
 
-                             <!-- External Info -->
-                             <StackPanel x:Name="ExternalInfoPanel" Margin="0,12,0,0" HorizontalAlignment="Stretch">
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                                    
-                                    <!-- Game Cost Pill -->
-                                    <Border Background="#F0F9FF" BorderBrush="#7DD3FC" BorderThickness="1.5" CornerRadius="14" Padding="14,6" Margin="0,0,10,0" SnapsToDevicePixels="True">
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <TextBlock Text="&#xE7FC;" FontFamily="Segoe MDL2 Assets" FontSize="18" Foreground="#0284C7" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                            <TextBlock x:Name="GameCostLabelTextBlock" Visibility="Collapsed"/>
-                                            <TextBlock x:Name="GameCostValueTextBlock" Text="0" Foreground="#0284C7" FontSize="16" FontWeight="Bold" VerticalAlignment="Center"/>
-                                        </StackPanel>
-                                    </Border>
-                                    
-                                    <!-- Service Cost Pill -->
-                                    <Border Background="#FFF1F2" BorderBrush="#FDA4AF" BorderThickness="1.5" CornerRadius="14" Padding="14,6" SnapsToDevicePixels="True">
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <TextBlock Text="&#xE7BF;" FontFamily="Segoe MDL2 Assets" FontSize="18" Foreground="#E11D48" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                            <TextBlock x:Name="ServiceCostLabelTextBlock" Visibility="Collapsed"/>
-                                            <TextBlock x:Name="ServiceCostValueTextBlock" Text="0" Foreground="#E11D48" FontSize="16" FontWeight="Bold" VerticalAlignment="Center"/>
-                                        </StackPanel>
-                                    </Border>
+                             <!-- Collapsed Compact Progress Card (Thanh progress đơn giản dạng rút gọn) -->
+                             <Border x:Name="CollapsedProgressCard" Visibility="Collapsed" Width="280" Background="#E6FFFFFF" BorderBrush="#CBD5E1" BorderThickness="1.5" CornerRadius="16" Padding="16,14" SnapsToDevicePixels="True" HorizontalAlignment="Center" Margin="0,4,0,10">
+                                 <StackPanel>
+                                     <!-- Top Row: Remaining Time Hero & Percentage Badge -->
+                                     <Grid Margin="0,0,0,8">
+                                         <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                             <TextBlock x:Name="CollapsedTimeTitleTextBlock" Text="Thời gian còn lại" FontSize="13" FontWeight="SemiBold" Foreground="#64748B" HorizontalAlignment="Center" TextAlignment="Center" Margin="0,0,0,2"/>
+                                             <Viewbox Stretch="Uniform" StretchDirection="DownOnly" MaxWidth="215" HorizontalAlignment="Center">
+                                                 <TextBlock x:Name="CollapsedRemainingTimeValueTextBlock" Text="00:00" FontSize="54" FontWeight="Black" FontFamily="Segoe UI" HorizontalAlignment="Center" TextAlignment="Center" VerticalAlignment="Center"
+                                                            TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Auto" SnapsToDevicePixels="False" UseLayoutRounding="False">
+                                                     <TextBlock.Foreground>
+                                                         <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                                             <GradientStop Color="#0284C7" Offset="0"/>
+                                                             <GradientStop Color="#0369A1" Offset="1"/>
+                                                         </LinearGradientBrush>
+                                                     </TextBlock.Foreground>
+                                                 </TextBlock>
+                                             </Viewbox>
+                                         </StackPanel>
 
-                                </StackPanel>
-                             </StackPanel>
+                                         <Border x:Name="CollapsedPercentageBadge" HorizontalAlignment="Right" VerticalAlignment="Top" Background="#ECFDF5" BorderBrush="#A7F3D0" BorderThickness="1" CornerRadius="10" Padding="10,4" Margin="0,2,0,0">
+                                             <TextBlock x:Name="CollapsedPercentageValueTextBlock" Text="100%" Foreground="#059669" FontSize="15" FontWeight="Bold"/>
+                                         </Border>
+                                     </Grid>
+
+                                     <!-- Progress Track & Fill -->
+                                     <Border x:Name="CollapsedProgressTrack" Height="8" Background="#E2E8F0" CornerRadius="4" Margin="0,0,0,10" SizeChanged="CollapsedProgressTrack_SizeChanged">
+                                         <Border x:Name="CollapsedProgressFill" Height="8" HorizontalAlignment="Left" CornerRadius="4" Width="252">
+                                             <Border.Background>
+                                                 <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                                     <GradientStop Color="#0284C7" Offset="0"/>
+                                                     <GradientStop Color="#06B6D4" Offset="0.5"/>
+                                                     <GradientStop Color="#38BDF8" Offset="1"/>
+                                                 </LinearGradientBrush>
+                                             </Border.Background>
+                                             <Border.Effect>
+                                                 <DropShadowEffect RenderingBias="Performance" Color="#0284C7" BlurRadius="6" ShadowDepth="0" Opacity="0.35"/>
+                                             </Border.Effect>
+                                         </Border>
+                                     </Border>
+
+                                     <!-- Bottom Stats Pill (Total Time & Used Time) -->
+                                     <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="10" Padding="10,6" SnapsToDevicePixels="True">
+                                         <Grid>
+                                             <Grid.ColumnDefinitions>
+                                                 <ColumnDefinition Width="*" />
+                                                 <ColumnDefinition Width="Auto" />
+                                                 <ColumnDefinition Width="*" />
+                                             </Grid.ColumnDefinitions>
+
+                                             <!-- Total Time -->
+                                             <StackPanel x:Name="CollapsedTotalTimeContainer" Grid.Column="0" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                 <Path Data="M12,20 C16.41,20 20,16.41 20,12 C20,7.59 16.41,4 12,4 C7.59,4 4,7.59 4,12 C4,16.41 7.59,20 12,20 Z M12,7 L12,12 L15,14" 
+                                                       Stroke="#334155" StrokeThickness="1.5" Width="14" Height="14" Margin="0,0,5,0" Stretch="Uniform" Fill="{x:Null}"/>
+                                                 <TextBlock Text="Tổng: " FontSize="12" FontWeight="SemiBold" Foreground="#64748B" VerticalAlignment="Center"/>
+                                                 <TextBlock x:Name="CollapsedTotalTimeValueTextBlock" Text="00:00" Foreground="#0F172A" FontSize="15" FontWeight="Bold" VerticalAlignment="Center"/>
+                                             </StackPanel>
+
+                                             <!-- Divider -->
+                                             <Border x:Name="CollapsedBottomStatsDivider" Grid.Column="1" Width="1" Height="12" Background="#CBD5E1" Margin="6,0"/>
+
+                                             <!-- Used Time -->
+                                             <StackPanel x:Name="CollapsedUsedTimeContainer" Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                 <Path Data="M12,20 C16.41,20 20,16.41 20,12 C20,7.59 16.41,4 12,4 C7.59,4 4,7.59 4,12 C4,16.41 7.59,20 12,20 Z M12,4 V2 M10,2 H14 M12,12 L15,9"
+                                                       Stroke="#E11D48" StrokeThickness="1.5" Width="14" Height="14" Margin="0,0,5,0" Stretch="Uniform" Fill="{x:Null}"/>
+                                                 <TextBlock Text="Đã chơi: " FontSize="12" FontWeight="SemiBold" Foreground="#64748B" VerticalAlignment="Center"/>
+                                                 <TextBlock x:Name="CollapsedUsedTimeValueTextBlock" Text="00:00" Foreground="#E11D48" FontSize="15" FontWeight="Bold" VerticalAlignment="Center"/>
+                                             </StackPanel>
+                                         </Grid>
+                                     </Border>
+                                 </StackPanel>
+                             </Border>
+
+                             <!-- External Info (Tiền giờ máy & Tiền dịch vụ) -->
+                             <Grid x:Name="ExternalInfoPanel" Width="280" Margin="0,0,0,10" HorizontalAlignment="Center">
+                                 <Grid.ColumnDefinitions>
+                                     <ColumnDefinition Width="*" />
+                                     <ColumnDefinition Width="10" />
+                                     <ColumnDefinition Width="*" />
+                                 </Grid.ColumnDefinitions>
+                                 
+                                 <!-- Game Cost Pill -->
+                                 <Border Grid.Column="0" Background="#F0F9FF" BorderBrush="#7DD3FC" BorderThickness="1.5" CornerRadius="12" Padding="12,7" SnapsToDevicePixels="True" ToolTip="Tiền giờ chơi đã sử dụng">
+                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                         <TextBlock Text="&#xE7FC;" FontFamily="Segoe MDL2 Assets" FontSize="18" Foreground="#0284C7" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                         <TextBlock x:Name="GameCostLabelTextBlock" Visibility="Collapsed"/>
+                                         <TextBlock x:Name="GameCostValueTextBlock" Text="0" Foreground="#0284C7" FontSize="16" FontWeight="Bold" VerticalAlignment="Center"/>
+                                     </StackPanel>
+                                 </Border>
+                                 
+                                 <!-- Service Cost Pill -->
+                                 <Border Grid.Column="2" Background="#FFF1F2" BorderBrush="#FDA4AF" BorderThickness="1.5" CornerRadius="12" Padding="12,7" SnapsToDevicePixels="True" ToolTip="Tiền dịch vụ đã gọi">
+                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                         <TextBlock Text="&#xE7BF;" FontFamily="Segoe MDL2 Assets" FontSize="18" Foreground="#E11D48" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                         <TextBlock x:Name="ServiceCostLabelTextBlock" Visibility="Collapsed"/>
+                                         <TextBlock x:Name="ServiceCostValueTextBlock" Text="0" Foreground="#E11D48" FontSize="16" FontWeight="Bold" VerticalAlignment="Center"/>
+                                     </StackPanel>
+                                 </Border>
+                             </Grid>
 
                              <!-- Promo Play Time Bar & Toggle -->
-                             <Border x:Name="PromoPlayTimeCard" Visibility="Collapsed" Background="#F0FDF4" BorderBrush="#86EFAC" BorderThickness="1.5" CornerRadius="14" Padding="12,8" Margin="10,8,10,0" HorizontalAlignment="Center" MinWidth="280" SnapsToDevicePixels="True">
+                             <Border x:Name="PromoPlayTimeCard" Visibility="Collapsed" Background="#F0FDF4" BorderBrush="#86EFAC" BorderThickness="1.5" CornerRadius="16" Padding="16,10" Margin="0,0,0,10" Width="280" HorizontalAlignment="Center" SnapsToDevicePixels="True">
                                  <Grid>
                                      <Grid.ColumnDefinitions>
                                          <ColumnDefinition Width="*"/>
@@ -416,32 +490,37 @@
                              </Border>
 
                              <!-- Collapsed Mode Quick Action Buttons (Menu Game & Dịch vụ) -->
-                             <UniformGrid x:Name="CollapsedActionsGrid" Visibility="Collapsed" Columns="2" Width="280" Margin="10,10,10,2" HorizontalAlignment="Center">
+                             <Grid x:Name="CollapsedActionsGrid" Visibility="Collapsed" Width="280" Margin="0,0,0,2" HorizontalAlignment="Center">
+                                 <Grid.ColumnDefinitions>
+                                     <ColumnDefinition Width="*" />
+                                     <ColumnDefinition x:Name="CollapsedActionsGapColumn" Width="10" />
+                                     <ColumnDefinition Width="*" />
+                                 </Grid.ColumnDefinitions>
                                  <!-- 1. Menu Game -->
-                                 <Button x:Name="CollapsedGameLauncherButton" Style="{StaticResource CollapsedActionButtonStyle}" Click="GameLauncherButton_Click" ToolTip="Mở danh sách trò chơi (Menu Game)">
+                                 <Button x:Name="CollapsedGameLauncherButton" Grid.Column="0" Style="{StaticResource CollapsedActionButtonStyle}" Click="GameLauncherButton_Click" ToolTip="Mở danh sách trò chơi (Menu Game)">
                                      <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
                                          <Viewbox Width="22" Height="22" Margin="0,0,8,0">
                                              <Path Style="{StaticResource NeonIconStyle}" Data="M21,10 C21,6 17,4 12,4 C7,4 3,6 3,10 C3,14 5,17 7,17 C8,17 9,16 9,15 L10,14 L14,14 L15,15 C15,16 16,17 17,17 C19,17 21,14 21,10 Z M6,10 L8,10 M7,9 L7,11 M16,11 L16,11 M18,9 L18,9" />
                                          </Viewbox>
-                                         <TextBlock Text="Menu Game" FontSize="14" FontWeight="Bold" Foreground="#0F172A" VerticalAlignment="Center" />
+                                         <TextBlock Text="Menu Game" FontSize="16" FontWeight="Bold" Foreground="#0F172A" VerticalAlignment="Center" />
                                      </StackPanel>
                                  </Button>
 
                                  <!-- 2. Dịch vụ -->
-                                 <Button x:Name="CollapsedServicesButton" Style="{StaticResource CollapsedActionButtonStyle}" Click="ServicesButton_Click" ToolTip="Gọi đồ ăn, nước uống và dịch vụ">
+                                 <Button x:Name="CollapsedServicesButton" Grid.Column="2" Style="{StaticResource CollapsedActionButtonStyle}" Click="ServicesButton_Click" ToolTip="Gọi đồ ăn, nước uống và dịch vụ">
                                      <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
                                          <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
                                              <Viewbox Width="22" Height="22" Margin="0,0,8,0">
                                                  <Path Style="{StaticResource NeonIconStyle}" Data="M2,3 L5,3 L7.5,15 A2,2 0 0,0 9.5,17 L18,17 A2,2 0 0,0 20,15 L21,7 L6,7 M9,21 A1.5,1.5 0 1,1 9,20.9 M18,21 A1.5,1.5 0 1,1 18,20.9" />
                                              </Viewbox>
-                                             <TextBlock Text="Dịch vụ" FontSize="14" FontWeight="Bold" Foreground="#0F172A" VerticalAlignment="Center" />
+                                             <TextBlock Text="Dịch vụ" FontSize="16" FontWeight="Bold" Foreground="#0F172A" VerticalAlignment="Center" />
                                          </StackPanel>
                                          <Border x:Name="CollapsedServicesBadgeBorder" Visibility="Collapsed" Background="#FF0044" BorderBrush="#FFFFFF" BorderThickness="1.5" CornerRadius="8" MinWidth="18" Height="18" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-6,-12,0" Padding="3,0">
                                              <TextBlock x:Name="CollapsedServicesBadgeTextBlock" Text="0" Foreground="White" FontSize="10" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                          </Border>
                                      </Grid>
                                  </Button>
-                             </UniformGrid>
+                             </Grid>
                          </StackPanel>
 
                         <!-- Hidden elements to preserve bindings -->
@@ -953,6 +1032,31 @@
                                 </Grid>
                                 <TextBlock x:Name="VpnLabelTextBlock" Text="VPN" FontSize="15" FontWeight="Bold" HorizontalAlignment="Center" />
                                 <TextBlock x:Name="VpnSubLabelTextBlock" Text="Đang tắt" FontSize="11" Foreground="#334155" FontWeight="Bold" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </Button>
+
+                        <Button x:Name="CleanRamActionButton" Style="{StaticResource ActionButtonStyle}" Click="CleanRamActionButton_Click">
+                            <StackPanel>
+                                <Grid Width="44" Height="34" HorizontalAlignment="Center" Margin="0,0,0,4">
+                                    <Viewbox Width="26" Height="26" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <Path x:Name="CleanRamIconPath" Style="{StaticResource NeonIconStyle}" Data="M7,7 L17,7 C18.1,7 19,7.9 19,9 L19,15 C19,16.1 18.1,17 17,17 L7,17 C5.9,17 5,16.1 5,15 L5,9 C5,7.9 5.9,7 7,7 Z M9,4 L9,7 M12,4 L12,7 M15,4 L15,7 M9,17 L9,20 M12,17 L12,20 M15,17 L15,20 M2,10 L5,10 M2,14 L5,14 M19,10 L22,10 M19,14 L22,14 M9.5,10.5 L14.5,10.5 L14.5,13.5 L9.5,13.5 Z">
+                                            <Path.Stroke>
+                                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                                    <GradientStop Color="#059669" Offset="0"/>
+                                                    <GradientStop Color="#10B981" Offset="1"/>
+                                                </LinearGradientBrush>
+                                            </Path.Stroke>
+                                            <Path.Effect>
+                                                <DropShadowEffect RenderingBias="Performance" x:Name="CleanRamIconGlow" Color="#059669" BlurRadius="8" ShadowDepth="0" Opacity="0.4"/>
+                                            </Path.Effect>
+                                        </Path>
+                                    </Viewbox>
+                                    <Border x:Name="CleanRamBadgeBorder" Background="#10B981" BorderBrush="#141B29" BorderThickness="1.5" CornerRadius="8" MinWidth="20" Height="16" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-2,-8,0" Padding="3,0" Visibility="Visible">
+                                        <TextBlock x:Name="CleanRamBadgeText" Text="--%" Foreground="White" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                </Grid>
+                                <TextBlock x:Name="CleanRamLabelTextBlock" Text="Dọn RAM" FontSize="15" FontWeight="Bold" HorizontalAlignment="Center" />
+                                <TextBlock x:Name="CleanRamSubLabelTextBlock" Text="Tối ưu bộ nhớ" FontSize="11" Foreground="#334155" FontWeight="Bold" HorizontalAlignment="Center" Margin="0,2,0,0" MaxWidth="108" MaxHeight="28" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" TextAlignment="Center"/>
                             </StackPanel>
                         </Button>
 

@@ -60,6 +60,14 @@ export class ServicesController {
     return this.servicesService.cancelPcServiceOrders(pcId, payload);
   }
 
+  @Post('pcs/:pcId/orders/acknowledge')
+  async acknowledgePcServiceOrders(
+    @Param('pcId') pcId: string,
+    @Body() payload: { orderIds?: string[]; sessionId?: string | null; requestedBy?: string },
+  ) {
+    return this.servicesService.acknowledgePcServiceOrders(pcId, payload);
+  }
+
   @Post('pcs/:pcId/orders/pay')
   async payPcServiceOrders(
     @Param('pcId') pcId: string,

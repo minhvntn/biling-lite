@@ -31,9 +31,38 @@ export class ReportsController {
     return this.reportsService.getDailyRevenue(date);
   }
 
+  @Get('transactions')
+  async getTransactionsReport(
+    @Query('period') period?: string,
+    @Query('date') date?: string,
+    @Query('includeZeroSessions') includeZeroSessions?: string,
+    @Query('type') type?: string,
+    @Query('search') search?: string,
+  ) {
+    return this.reportsService.getTransactionsReport({
+      period,
+      date,
+      includeZeroSessions,
+      type,
+      search,
+    });
+  }
+
   @Get('events/system')
-  async getSystemEvents(@Query('limit') limit?: string) {
-    return this.reportsService.getSystemEvents(limit);
+  async getSystemEvents(
+    @Query('limit') limit?: string,
+    @Query('pcId') pcId?: string,
+    @Query('agentId') agentId?: string,
+    @Query('source') source?: string,
+    @Query('search') search?: string,
+  ) {
+    return this.reportsService.getSystemEvents({
+      limit,
+      pcId,
+      agentId,
+      source,
+      search,
+    });
   }
 
   @Get('database/storage')
@@ -62,6 +91,8 @@ export class ReportsController {
     @Query('ratio') ratio?: string,
     @Query('vatRate') vatRate?: string,
     @Query('pitRate') pitRate?: string,
+    @Query('serviceVatRate') serviceVatRate?: string,
+    @Query('servicePitRate') servicePitRate?: string,
   ) {
     return this.reportsService.getTaxReport({
       type,
@@ -70,9 +101,17 @@ export class ReportsController {
       quarter: quarter ? parseInt(quarter, 10) : undefined,
       startDate,
       endDate,
-      ratio: ratio ? parseFloat(ratio) : undefined,
-      vatRate: vatRate ? parseFloat(vatRate) : undefined,
-      pitRate: pitRate ? parseFloat(pitRate) : undefined,
+      ratio: ratio !== undefined && ratio !== '' ? parseFloat(ratio) : undefined,
+      vatRate: vatRate !== undefined && vatRate !== '' ? parseFloat(vatRate) : undefined,
+      pitRate: pitRate !== undefined && pitRate !== '' ? parseFloat(pitRate) : undefined,
+      serviceVatRate:
+        serviceVatRate !== undefined && serviceVatRate !== ''
+          ? parseFloat(serviceVatRate)
+          : undefined,
+      servicePitRate:
+        servicePitRate !== undefined && servicePitRate !== ''
+          ? parseFloat(servicePitRate)
+          : undefined,
     });
   }
 }

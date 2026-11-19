@@ -1,4 +1,4 @@
-import { IsDateString, IsIn, IsOptional, IsUUID } from 'class-validator';
+import { IsDateString, IsIn, IsOptional, IsString, IsUUID } from 'class-validator';
 
 export class QuerySessionsDto {
   @IsOptional()
@@ -24,4 +24,8 @@ export class QuerySessionsDto {
   @IsOptional()
   @IsIn(['ACTIVE', 'CLOSED'])
   status?: 'ACTIVE' | 'CLOSED';
+
+  @IsOptional()
+  @IsString()
+  limit?: string;
 }

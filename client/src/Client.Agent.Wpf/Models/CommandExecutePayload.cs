@@ -20,4 +20,7 @@ public sealed class CommandExecutePayload
 
     [JsonPropertyName("pcId")]
     public string? PcId { get; set; }
+
+    [JsonPropertyName("isAdmin")]
+    public bool IsAdmin { get; set; }
 }

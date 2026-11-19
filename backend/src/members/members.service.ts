@@ -721,14 +721,28 @@ export class MembersService {
         : null;
 
       if (!existingActiveSession) {
-        await this.prisma.session.updateMany({
+        const staleActiveSessions = await this.prisma.session.findMany({
           where: { pcId: pc.id, status: 'ACTIVE' },
-          data: {
-            endedAt: new Date(),
-            status: 'CLOSED',
-            closedReason: 'SYSTEM',
-          },
         });
+        const cleanupAt = new Date();
+        for (const staleSession of staleActiveSessions) {
+          const durationSeconds = Math.max(
+            0,
+            Math.floor((cleanupAt.getTime() - staleSession.startedAt.getTime()) / 1000),
+          );
+          const billableMinutes = Math.max(0, Math.ceil(durationSeconds / 60));
+          await this.prisma.session.update({
+            where: { id: staleSession.id },
+            data: {
+              endedAt: cleanupAt,
+              durationSeconds,
+              billableMinutes,
+              amount: staleSession.amount ?? 0,
+              status: 'CLOSED',
+              closedReason: 'SYSTEM',
+            },
+          });
+        }
 
         if (upfrontLoginCharge > 0 && !payload.isResume) {
           const playSecondsGranted = Math.floor((upfrontLoginCharge / pricePerMinute) * 60);
@@ -798,7 +812,8 @@ export class MembersService {
         );
         const billableMinutes = Math.max(1, Math.ceil(durationSeconds / 60));
         const pricePerMinute = Number(activeSession.pricePerMinute ?? 0);
-        const amount = billableMinutes * pricePerMinute;
+        const amount =
+          member.memberType === 'VIP' ? billableMinutes * pricePerMinute : 0;
 
         await this.prisma.session.update({
           where: { id: activeSession.id },
@@ -888,27 +903,39 @@ export class MembersService {
         const pricePerMinute = Number(activeSession.pricePerMinute ?? 0);
         let amount = billableMinutes * pricePerMinute;
 
-        // Kiểm tra tiền trả trước gần nhất
-        const latestGuestPresence = await this.prisma.eventLog.findFirst({
+        // Kiểm tra presence gần nhất trên cả 3 loại
+        const latestPresence = await this.prisma.eventLog.findFirst({
           where: {
             pcId: pc.id,
-            eventType: 'guest.pc.presence',
+            eventType: {
+              in: ['member.pc.presence', 'guest.pc.presence', 'admin.pc.presence'],
+            },
           },
           orderBy: { createdAt: 'desc' },
         });
-        let guestPrepaidAmount = 0;
-        if (
-          latestGuestPresence?.payload &&
-          typeof latestGuestPresence.payload === 'object' &&
-          !Array.isArray(latestGuestPresence.payload)
-        ) {
-          const p = latestGuestPresence.payload as Record<string, unknown>;
-          guestPrepaidAmount = Number(p.prepaidAmount || 0);
-        }
+        const latestPayloadObj =
+          latestPresence?.payload &&
+          typeof latestPresence.payload === 'object' &&
+          !Array.isArray(latestPresence.payload)
+            ? (latestPresence.payload as Record<string, unknown>)
+            : null;
+        const isLatestActive = latestPayloadObj?.isActive === true;
 
-        if (guestPrepaidAmount > 0) {
-          // Trừ hết tiền nạp trước của khách vãng lai vào doanh thu phiên
-          amount = Math.max(amount, guestPrepaidAmount);
+        if (isLatestActive && latestPresence?.eventType === 'admin.pc.presence') {
+          amount = 0;
+        } else if (isLatestActive && latestPresence?.eventType === 'member.pc.presence') {
+          const mId = typeof latestPayloadObj?.memberId === 'string' ? latestPayloadObj.memberId : null;
+          const m = mId
+            ? await this.prisma.member.findUnique({ where: { id: mId }, select: { memberType: true } })
+            : null;
+          if (!m || m.memberType !== 'VIP') {
+            amount = 0;
+          }
+        } else if (isLatestActive && latestPresence?.eventType === 'guest.pc.presence') {
+          const guestPrepaidAmount = Number(latestPayloadObj?.prepaidAmount || 0);
+          if (guestPrepaidAmount > 0) {
+            amount = Math.max(amount, guestPrepaidAmount);
+          }
         }
 
         await this.prisma.session.update({
@@ -1530,68 +1557,70 @@ export class MembersService {
       }
 
       const canUsePromoTime = false; // Disabled for PREPAID and VIP, they must manually redeem
-      const currentPlaySeconds = member.memberType === 'COMBO' ? Math.max(0, member.playSeconds) : 0;
-      const consumedSeconds = Math.max(0, Math.min(currentPlaySeconds, requestedSeconds));
+      let consumedSeconds = 0;
       let updatedMember = member;
       const enabled = await this.getLoyaltyFeatureEnabled(tx);
       const createdBy = enabled
         ? LOYALTY_USAGE_CREATED_BY
         : payload.createdBy?.trim() || 'client.session';
 
-      // COMBO Member logic: free play until comboExpiresAt OR limit reached
+      // VIP Member logic: postpaid settled on session close — never deduct prepaid balance here
+      if (member.memberType === 'VIP') {
+        const loyalty = await this.buildLoyaltySnapshot(member.id, tx);
+        return {
+          member: this.toMemberItem(updatedMember),
+          consumedSeconds: 0,
+          requestedSeconds,
+          enabled,
+          loyalty,
+          trackedAt: new Date().toISOString(),
+        };
+      }
+
+      // COMBO Member logic: free play until comboExpiresAt OR limit reached, then fallback to cash balance
       if (member.memberType === 'COMBO' && member.comboExpiresAt) {
         if (new Date() <= member.comboExpiresAt) {
           if (member.isLimitedCombo) {
-            // Limited combo: must deduct playSeconds
+            const currentPlaySeconds = Math.max(0, member.playSeconds);
             if (currentPlaySeconds > 0) {
               const comboConsumed = Math.max(0, Math.min(currentPlaySeconds, requestedSeconds));
-              if (comboConsumed === 0) {
-                throw new BadRequestException('Hội viên Combo đã hết thời lượng giới hạn');
-              }
+              consumedSeconds = comboConsumed;
               updatedMember = await tx.member.update({
                 where: { id: member.id },
                 data: { playSeconds: { decrement: comboConsumed } },
               });
 
-              if (!payload.note?.includes('PERIODIC')) {
-                await tx.memberTransaction.create({
-                  data: {
-                    memberId: member.id,
-                    type: MemberTransactionType.ADJUSTMENT,
-                    amountDelta: 0,
-                    playSecondsDelta: -comboConsumed,
-                    note: payload.note || `Trừ ${comboConsumed}s chơi Combo giới hạn`,
-                    createdBy,
-                  },
-                });
-              } else {
-                // For periodic updates, we should try to merge transactions, but it's complex for combo.
-                // Simple append is fine for combo to save logic complexity here.
-                await tx.memberTransaction.create({
-                  data: {
-                    memberId: member.id,
-                    type: MemberTransactionType.ADJUSTMENT,
-                    amountDelta: 0,
-                    playSecondsDelta: -comboConsumed,
-                    note: 'PERIODIC: Session Usage',
-                    createdBy,
-                  },
-                });
+              await tx.memberTransaction.create({
+                data: {
+                  memberId: member.id,
+                  type: MemberTransactionType.ADJUSTMENT,
+                  amountDelta: 0,
+                  playSecondsDelta: -comboConsumed,
+                  note: payload.note?.includes('PERIODIC')
+                    ? 'PERIODIC: Session Usage'
+                    : payload.note || `Trừ ${comboConsumed}s chơi Combo giới hạn`,
+                  createdBy,
+                },
+              });
+
+              if (comboConsumed >= requestedSeconds || Number(updatedMember.balance) <= 0) {
+                const loyalty = await this.buildLoyaltySnapshot(member.id, tx);
+                return {
+                  member: this.toMemberItem(updatedMember),
+                  consumedSeconds: comboConsumed,
+                  requestedSeconds,
+                  enabled,
+                  loyalty,
+                  trackedAt: new Date().toISOString(),
+                };
               }
-              const loyalty = await this.buildLoyaltySnapshot(member.id, tx);
-              return {
-                member: this.toMemberItem(updatedMember),
-                consumedSeconds: comboConsumed,
-                requestedSeconds,
-                enabled,
-                loyalty,
-                trackedAt: new Date().toISOString(),
-              };
-            } else {
+              // Otherwise fall through to deduct remainingSeconds (requestedSeconds - comboConsumed) from cash balance!
+            } else if (Number(member.balance) <= 0) {
               throw new BadRequestException('Hội viên Combo đã hết thời lượng giới hạn');
             }
+            // If currentPlaySeconds === 0 && balance > 0, fall through to deduct cash balance!
           } else {
-            // Unlimited combo: free play
+            // Unlimited combo: free play within window
             const loyalty = await this.buildLoyaltySnapshot(member.id, tx);
             return {
               member: this.toMemberItem(updatedMember),
@@ -2423,6 +2452,11 @@ export class MembersService {
       this.calculateRankName(Number(result.updatedMember.totalTopup), rankConfigs),
     );
     await this.emitMemberAccountChanged(member, 'TOPUP', createdBy);
+    this.realtime.emitToAll('finance.changed', {
+      reason: 'TOPUP',
+      memberId: member.id,
+      amount,
+    });
 
     return {
       member,
@@ -2515,6 +2549,11 @@ export class MembersService {
       this.calculateRankName(Number(result.updatedMember.totalTopup), rankConfigs),
     );
     await this.emitMemberAccountChanged(member, 'ADJUSTMENT', createdBy);
+    this.realtime.emitToAll('finance.changed', {
+      reason: 'GIFT',
+      memberId: member.id,
+      amount,
+    });
 
     return {
       member,
@@ -2617,10 +2656,16 @@ export class MembersService {
     const amountDelta = this.roundMoneyAllowNegative(payload.amountDelta);
     const createdBy = payload.createdBy?.trim() || 'admin.desktop';
 
-    // If requested as gift or note specifies gift, grant as promo playtime (playSeconds) without promo bonus!
-    if (payload.isGift || (payload.note && (payload.note.toLowerCase().includes('tang tien') || payload.note.toLowerCase().includes('tặng tiền')))) {
+    // Only convert POSITIVE gift adjustments into promo playtime; never convert negative deductions into free time!
+    if (
+      amountDelta > 0 &&
+      (payload.isGift ||
+        (payload.note &&
+          (payload.note.toLowerCase().includes('tang tien') ||
+            payload.note.toLowerCase().includes('tặng tiền'))))
+    ) {
       return this.giftMember(memberId, {
-        amount: Math.abs(amountDelta),
+        amount: amountDelta,
         ratePerHour: payload.ratePerHour,
         note: payload.note,
         createdBy,
@@ -2686,6 +2731,11 @@ export class MembersService {
       this.calculateRankName(Number(result.updatedMember.totalTopup), rankConfigs),
     );
     await this.emitMemberAccountChanged(member, 'ADJUST_BALANCE', createdBy);
+    this.realtime.emitToAll('finance.changed', {
+      reason: 'ADJUST_BALANCE',
+      memberId: member.id,
+      amountDelta,
+    });
 
     return {
       member,
@@ -2777,6 +2827,24 @@ export class MembersService {
         });
       }
 
+      if (amountDelta !== 0) {
+        await tx.eventLog.create({
+          data: {
+            source: EventSource.ADMIN,
+            eventType: 'member.balance.adjusted',
+            pcId: null,
+            payload: {
+              memberId: existing.id,
+              username: existing.username,
+              amountDelta,
+              note: payload.note ?? 'Cập nhật số dư hội viên',
+              createdBy: payload.updatedBy?.trim() || 'admin.desktop',
+              at: new Date().toISOString(),
+            },
+          },
+        });
+      }
+
       const configs = await tx.loyaltyRankConfig.findMany({
         orderBy: { minTopup: 'desc' },
       });
@@ -2830,6 +2898,7 @@ export class MembersService {
           this.calculateRankName(Number(finalMember!.totalTopup), configs),
           finalLoyalty.availablePoints,
         ),
+        amountDelta,
       };
     });
 
@@ -2838,8 +2907,13 @@ export class MembersService {
       'UPDATE_MEMBER',
       payload.updatedBy?.trim() || 'admin.desktop',
     );
+    this.realtime.emitToAll('finance.changed', {
+      reason: 'UPDATE_MEMBER',
+      memberId: result.member.id,
+      amountDelta: result.amountDelta,
+    });
 
-    return result;
+    return { member: result.member };
   }
 
   async transferBalance(memberId: string, payload: TransferBalanceDto) {
@@ -2939,6 +3013,12 @@ export class MembersService {
     await this.logMemberTransferEvent(result, payload, createdBy);
     await this.emitMemberAccountChanged(result.sourceMember, 'TRANSFER_OUT', createdBy);
     await this.emitMemberAccountChanged(result.targetMember, 'TRANSFER_IN', createdBy);
+    this.realtime.emitToAll('finance.changed', {
+      reason: 'TRANSFER_BALANCE',
+      memberId: result.sourceMember.id,
+      targetMemberId: result.targetMember.id,
+      amount: result.amount,
+    });
     return result;
   }
 
@@ -3248,6 +3328,11 @@ export class MembersService {
       ...result.request,
       status: 'APPROVED',
     });
+    this.realtime.emitToAll('finance.changed', {
+      reason: 'TOPUP_APPROVED',
+      memberId: result.member.id,
+      amount: result.request.amount,
+    });
 
     return {
       ...result.request,
@@ -3503,6 +3588,11 @@ export class MembersService {
     this.realtime.emitToAll('member.withdraw.resolved', {
       ...result.request,
       status: 'APPROVED',
+    });
+    this.realtime.emitToAll('finance.changed', {
+      reason: 'WITHDRAW_APPROVED',
+      memberId: result.member.id,
+      amount: result.request.amount,
     });
 
     return {
@@ -4469,14 +4559,18 @@ export class MembersService {
         playSeconds: member.playSeconds,
         rank: member.rank,
         memberType: member.memberType,
+        usePromoPlayTime: member.usePromoPlayTime,
+        avatarId: member.avatarId ?? null,
+        comboExpiresAt: member.comboExpiresAt ?? null,
+        isActive: member.isActive,
       },
     });
 
     this.realtime.emitToAll('pc.status.changed', {
       pcId: activePc.pcId,
       agentId: activePc.agentId,
-      previousStatus: 'ONLINE',
-      status: 'ONLINE',
+      previousStatus: PcStatus.IN_USE,
+      status: PcStatus.IN_USE,
       at: new Date().toISOString(),
       sourceEvent: reason,
     });

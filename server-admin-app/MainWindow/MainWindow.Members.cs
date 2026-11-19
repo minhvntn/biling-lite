@@ -982,6 +982,7 @@ public partial class MainWindow : Window
 
         InvalidateMembersCache();
         await RefreshMembersAsync(forceRefresh: true);
+        _ = RefreshMachinesAsync();
         _ = RefreshTransactionLogsAsync();
         return amount.Value;
     }
@@ -1541,6 +1542,7 @@ public partial class MainWindow : Window
         AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] {actionLabel} {amount:N0} cho hội viên {_selectedMemberId}");
         InvalidateMembersCache();
         await RefreshMembersAsync(forceRefresh: true);
+        _ = RefreshMachinesAsync();
         _ = RefreshTransactionLogsAsync();
     }
 
@@ -1609,6 +1611,7 @@ public partial class MainWindow : Window
         AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Mua giờ {boughtHours:0.##}h cho hội viên {_selectedMemberId}");
         InvalidateMembersCache();
         await RefreshMembersAsync(forceRefresh: true);
+        _ = RefreshMachinesAsync();
         _ = RefreshTransactionLogsAsync();
     }
 
@@ -1646,7 +1649,7 @@ public partial class MainWindow : Window
             new
             {
                 amount = Convert.ToDouble(amount.Value),
-                note = "Tra lai tai quan",
+                note = "Hoàn tiền tại quầy",
                 createdBy = "admin.desktop"
             });
 
@@ -1663,6 +1666,7 @@ public partial class MainWindow : Window
         AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Trả lại {amount.Value:N0} cho hội viên {_selectedMemberId}");
         InvalidateMembersCache();
         await RefreshMembersAsync(forceRefresh: true);
+        _ = RefreshMachinesAsync();
         _ = RefreshTransactionLogsAsync();
     }
 
@@ -2873,6 +2877,7 @@ public partial class MainWindow : Window
         AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Đã cập nhật hội viên {member.Username}");
         InvalidateMembersCache();
         await RefreshMembersAsync(forceRefresh: true);
+        _ = RefreshMachinesAsync();
         _ = RefreshTransactionLogsAsync();
     }
 
@@ -2930,6 +2935,7 @@ public partial class MainWindow : Window
             $"[{DateTime.Now:HH:mm:ss}] Đã chuyển {transferPayload.Value.Amount:N0} từ {sourceMember.Username} sang {transferPayload.Value.TargetMember.Username}");
         InvalidateMembersCache();
         await RefreshMembersAsync(forceRefresh: true);
+        _ = RefreshMachinesAsync();
         _ = RefreshTransactionLogsAsync();
     }
 

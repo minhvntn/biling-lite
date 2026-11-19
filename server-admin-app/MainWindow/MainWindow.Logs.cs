@@ -19,30 +19,70 @@ public partial class MainWindow : Window
     {
         if (_isRefreshingSystemLogs)
         {
+            _pendingSystemLogsRefresh = true;
+            _pendingSystemLogsForceRefresh |= forceRefresh;
             return;
         }
 
         _isRefreshingSystemLogs = true;
         try
         {
+            var currentForce = forceRefresh;
+            do
+            {
+                _pendingSystemLogsRefresh = false;
+                currentForce |= _pendingSystemLogsForceRefresh;
+                _pendingSystemLogsForceRefresh = false;
+
+                await RefreshSystemLogsCoreAsync(currentForce);
+                currentForce = false;
+            }
+            while (_pendingSystemLogsRefresh);
+        }
+        finally
+        {
+            _isRefreshingSystemLogs = false;
+        }
+    }
+
+    private async Task RefreshSystemLogsCoreAsync(bool forceRefresh)
+    {
+        try
+        {
             var limit = GetSelectedSystemLogLimit();
+            var selectedPcId = GetSelectedSystemLogPcId();
+            var selectedKey = GetSelectedSystemLogMachineKey();
+            var search = SystemLogSearchTextBox?.Text?.Trim() ?? string.Empty;
+            var cacheKey = $"{limit}|{selectedPcId ?? selectedKey}|{search.ToLowerInvariant()}";
+
             SystemEventsResponse? response;
             if (!forceRefresh &&
                 _systemLogsCacheResponse is not null &&
-                _systemLogsCacheLimit == limit &&
+                string.Equals(_systemLogsCacheKey, cacheKey, StringComparison.Ordinal) &&
                 IsCacheValid(_systemLogsCacheAtUtc, SystemLogsCacheTtlSeconds))
             {
                 response = _systemLogsCacheResponse;
             }
             else
             {
+                var queryPairs = new List<string> { $"limit={limit}" };
+                if (!string.IsNullOrWhiteSpace(selectedPcId))
+                {
+                    queryPairs.Add($"pcId={Uri.EscapeDataString(selectedPcId)}");
+                }
+
+                if (!string.IsNullOrWhiteSpace(search))
+                {
+                    queryPairs.Add($"search={Uri.EscapeDataString(search)}");
+                }
+
                 response = await _httpClient.GetFromJsonAsync<SystemEventsResponse>(
-                    BuildApiUrl($"/reports/events/system?limit={limit}"),
+                    BuildApiUrl($"/reports/events/system?{string.Join("&", queryPairs)}"),
                     JsonOptions());
                 if (response is not null)
                 {
                     _systemLogsCacheResponse = response;
-                    _systemLogsCacheLimit = limit;
+                    _systemLogsCacheKey = cacheKey;
                     _systemLogsCacheAtUtc = DateTime.UtcNow;
                 }
             }
@@ -56,16 +96,61 @@ public partial class MainWindow : Window
             ProcessMemberTransferNotifications(_latestSystemEventItems);
             UpdateSystemLogMachineFilterOptions(_latestSystemEventItems);
             ApplySystemLogMachineFilterAndTimeline(response.Total);
-            UpdateRealtimeAlertPanelFromEvents(_latestSystemEventItems);
+
+            if (string.IsNullOrWhiteSpace(selectedPcId) && string.IsNullOrWhiteSpace(search))
+            {
+                _lastBackgroundAlertPollUtc = DateTime.UtcNow;
+                UpdateRealtimeAlertPanelFromEvents(_latestSystemEventItems);
+            }
         }
         catch
         {
             // Ignore temporary errors.
         }
+    }
+
+    private async Task PollBackgroundSystemAlertsAsync()
+    {
+        if (_isPollingBackgroundAlerts ||
+            (DateTime.UtcNow - _lastBackgroundAlertPollUtc) < TimeSpan.FromSeconds(10))
+        {
+            return;
+        }
+
+        _isPollingBackgroundAlerts = true;
+        try
+        {
+            var response = await _httpClient.GetFromJsonAsync<SystemEventsResponse>(
+                BuildApiUrl("/reports/events/system?limit=30"),
+                JsonOptions());
+            _lastBackgroundAlertPollUtc = DateTime.UtcNow;
+            if (response?.Items is { Count: > 0 } items)
+            {
+                ProcessMemberTransferNotifications(items);
+                UpdateRealtimeAlertPanelFromEvents(items);
+            }
+        }
+        catch
+        {
+            // Ignore transient background alert polling errors.
+        }
         finally
         {
-            _isRefreshingSystemLogs = false;
+            _isPollingBackgroundAlerts = false;
         }
+    }
+
+    private static string LocalizeEventSource(string? source)
+    {
+        var raw = (source ?? string.Empty).Trim();
+        return raw.ToUpperInvariant() switch
+        {
+            "SERVER" => "Hệ thống",
+            "CLIENT" => "Máy trạm",
+            "ADMIN" => "Quản trị",
+            "" => "-",
+            _ => raw
+        };
     }
 
     private static SystemLogRow ToSystemLogRow(SystemEventItem item)
@@ -73,7 +158,7 @@ public partial class MainWindow : Window
         var (eventName, details) = TranslateSystemEvent(item);
 
         var pcText = item.PcName is null
-            ? "-"
+            ? (string.IsNullOrWhiteSpace(item.AgentId) ? "-" : item.AgentId)
             : string.IsNullOrWhiteSpace(item.AgentId)
                 ? item.PcName
                 : $"{item.PcName} ({item.AgentId})";
@@ -81,7 +166,8 @@ public partial class MainWindow : Window
         return new SystemLogRow
         {
             CreatedAtText = FormatDateTime(item.CreatedAt),
-            Source = item.Source,
+            SourceCode = item.Source ?? string.Empty,
+            Source = LocalizeEventSource(item.Source),
             EventType = eventName,
             PcText = pcText,
             PayloadText = details,
@@ -119,9 +205,16 @@ public partial class MainWindow : Window
                     AppendStatusSuffix(
                         $"Tài khoản: {ReadJsonStringOrDefault(json, "username", "-")} - {ReadJsonDecimal(json, "amount"):N0} VND",
                         ReadJsonString(json, "status"))),
-                "member.topup" => (
-                    "Nạp tiền hội viên",
-                    $"Tài khoản: {ReadJsonStringOrDefault(json, "username", "-")} - {ReadJsonDecimal(json, "amount"):N0} VND"),
+                "member.topup" => ReadJsonBool(json, "isComboPurchase")
+                    ? (
+                        "Bán thẻ Combo",
+                        FormatComboPurchaseDetails(json))
+                    : (
+                        "Nạp tiền hội viên",
+                        $"Tài khoản: {ReadJsonStringOrDefault(json, "username", "-")} - {ReadJsonDecimal(json, "amount"):N0} VND"),
+                "combo.purchased" => (
+                    "Bán thẻ Combo",
+                    FormatComboPurchaseDetails(json)),
                 "member.balance.adjusted" => (
                     "Điều chỉnh số dư",
                     FormatBalanceAdjustDetails(json)),
@@ -142,7 +235,7 @@ public partial class MainWindow : Window
                     $"{(ReadJsonBool(json, "isWin") ? "Thắng" : "Thua")} {ReadJsonInt(json, "betPoints")} điểm (Hạng {ReadJsonInt(json, "rank")})"),
                 "member.loyalty.pet_points" => (
                     "Điểm thú cưng",
-                    $"{ReadJsonStringOrDefault(json, "action", "Cập nhật")}: {ReadJsonInt(json, "points")} điểm"),
+                    $"{TranslatePetPointsAction(ReadJsonString(json, "action"))}: {ReadJsonInt(json, "points")} điểm"),
                 "member.pc.presence" => (
                     ReadJsonBool(json, "isActive") ? "Hội viên đăng nhập" : "Hội viên đăng xuất",
                     $"Tài khoản: {ReadJsonStringOrDefault(json, "username", "-")}"),
@@ -198,6 +291,9 @@ public partial class MainWindow : Window
                 "service.order.created" => (
                     "Gọi dịch vụ",
                     $"Món: {ReadJsonStringOrDefault(json, "serviceName", "Dịch vụ")} - SL: {ReadJsonInt(json, "quantity")} - {ReadJsonDecimal(json, "lineTotal"):N0} VND"),
+                "service.order.acknowledged" => (
+                    "Xác nhận đơn dịch vụ",
+                    $"Đã xác nhận {ResolveAcknowledgedOrderCount(json)} món từ máy trạm"),
                 "service.order.canceled" => (
                     "Hủy dịch vụ",
                     $"Đã hủy {ReadJsonInt(json, "canceledQuantity")} món - {ReadJsonDecimal(json, "canceledAmount"):N0} VND"),
@@ -211,9 +307,21 @@ public partial class MainWindow : Window
                 "pc.screenshot.captured" => (
                     "Đã chụp màn hình",
                     $"Ảnh kích thước {ReadJsonInt(json, "width")}x{ReadJsonInt(json, "height")}"),
+                "pc.ram.clean.requested" => (
+                    "Yêu cầu giải phóng RAM",
+                    "Quản trị viên gửi lệnh tối ưu RAM từ xa"),
+                "pc.ram.cleaned" => (
+                    "Đã giải phóng RAM",
+                    $"Giải phóng {ReadJsonInt(json, "freedMb"):N0} MB ({ReadJsonInt(json, "usedPercentBefore")}% -> {ReadJsonInt(json, "usedPercentAfter")}%, trống {ReadJsonInt(json, "availableMb") / 1024.0:0.0} GB)"),
                 "web.filter.settings" => (
                     "Cập nhật chặn website",
                     "Đã lưu danh sách website bị chặn"),
+                "website.log.settings" => (
+                    "Cài đặt nhật ký website",
+                    ReadJsonBool(json, "enabled") ? "Đã bật ghi nhật ký website" : "Đã tắt ghi nhật ký website"),
+                "website.logs.cleared" => (
+                    "Xóa nhật ký website",
+                    $"Đã xóa {ReadJsonInt(json, "deletedCount")} dòng nhật ký website"),
                 "command.created" => (
                     "Tạo lệnh điều khiển",
                     $"Lệnh: {TranslateCommandType(ReadJsonString(json, "type"))}"),
@@ -250,7 +358,7 @@ public partial class MainWindow : Window
                 "command.ack.agent_mismatch" => (
                     "Phản hồi sai máy trạm",
                     "Máy phản hồi không khớp với lệnh đã gửi"),
-                _ => (eventType, BuildCompactPayloadSummary(json))
+                _ => (TranslateKnownEventTitle(key, eventType), BuildCompactPayloadSummary(json))
             };
         }
         catch
@@ -259,6 +367,48 @@ public partial class MainWindow : Window
             var fallback = rawJson.Length > 180 ? rawJson[..180] + "..." : rawJson;
             return (TranslateKnownEventTitle(key, eventType), fallback);
         }
+    }
+
+    private static int ResolveAcknowledgedOrderCount(JsonElement json)
+    {
+        if (json.TryGetProperty("acknowledgedCount", out _))
+        {
+            return ReadJsonInt(json, "acknowledgedCount");
+        }
+
+        var count = ReadJsonInt(json, "count");
+        if (count > 0)
+        {
+            return count;
+        }
+
+        return ReadJsonArrayCount(json, "orderIds");
+    }
+
+    private static string FormatComboPurchaseDetails(JsonElement json)
+    {
+        var username = ReadJsonStringOrDefault(json, "username", "-");
+        var comboName = ReadJsonString(json, "comboName").Trim();
+        var amount = ReadJsonDecimal(json, "amount");
+        if (!string.IsNullOrWhiteSpace(comboName))
+        {
+            return $"Tài khoản: {username} - {comboName} ({amount:N0} VND)";
+        }
+
+        return $"Tài khoản: {username} - {amount:N0} VND";
+    }
+
+    private static string TranslatePetPointsAction(string actionRaw)
+    {
+        var trimmed = (actionRaw ?? string.Empty).Trim();
+        return trimmed.ToUpperInvariant() switch
+        {
+            "EARN" => "Cộng",
+            "SPEND" or "REDEEM" => "Đổi",
+            "ADJUST" => "Điều chỉnh",
+            "" => "Cập nhật",
+            _ => trimmed
+        };
     }
 
     private static string TranslateKnownEventTitle(string lowerEventType, string originalEventType)
@@ -275,8 +425,14 @@ public partial class MainWindow : Window
             "session.transferred" => "Chuyển máy",
             "billing.transferred" => "Chuyển nợ sang máy khác",
             "billing.transferred.cleared" => "Xóa nợ chuyển máy",
+            "service.order.acknowledged" => "Xác nhận đơn dịch vụ",
+            "combo.purchased" => "Bán thẻ Combo",
             "pc.wake.sent" => "Bật máy từ xa",
+            "pc.ram.clean.requested" => "Yêu cầu giải phóng RAM",
+            "pc.ram.cleaned" => "Đã giải phóng RAM",
             "web.filter.settings" => "Cập nhật chặn website",
+            "website.log.settings" => "Cài đặt nhật ký website",
+            "website.logs.cleared" => "Xóa nhật ký website",
             _ => originalEventType
         };
     }
@@ -328,23 +484,38 @@ public partial class MainWindow : Window
     private static string FormatCommandAckDetails(JsonElement json)
     {
         var result = ReadJsonString(json, "result").Trim().ToUpperInvariant();
+        if (string.IsNullOrEmpty(result))
+        {
+            result = ReadJsonString(json, "status").Trim().ToUpperInvariant();
+        }
+
         var message = ReadJsonString(json, "message").Trim();
-        var resultText = result is "OK" or "SUCCESS" or "ACK_SUCCESS"
-            ? "Thực hiện thành công"
-            : string.IsNullOrEmpty(result) ? "Đã nhận" : result;
+        if (string.IsNullOrEmpty(message))
+        {
+            message = ReadJsonString(json, "error").Trim();
+        }
+
+        var resultText = result switch
+        {
+            "OK" or "SUCCESS" or "ACKED" or "ACK_SUCCESS" or "COMPLETED" => "Thành công",
+            "FAILED" or "FAIL" or "ERROR" or "ACK_FAILED" or "TIMEOUT" => "Thất bại",
+            "" => "Đã nhận",
+            _ => result
+        };
 
         return string.IsNullOrEmpty(message) ? resultText : $"{resultText}: {message}";
     }
 
     private static string TranslateStatus(string status)
     {
-        return status switch
+        return status?.Trim().ToUpperInvariant() switch
         {
-            "ONLINE" => "Sẵn sàng",
+            "ONLINE" => "Trực tuyến (Sẵn sàng)",
             "IN_USE" => "Đang sử dụng",
-            "LOCKED" => "Sẵn sàng",
+            "LOCKED" => "Đã khóa (Sẵn sàng)",
             "OFFLINE" => "Ngoại tuyến",
-            _ => status
+            "MAINTENANCE" => "Bảo trì",
+            _ => string.IsNullOrWhiteSpace(status) ? "-" : status
         };
     }
 
@@ -360,7 +531,12 @@ public partial class MainWindow : Window
     {
         if (!json.TryGetProperty(key, out var prop)) return 0;
         if (prop.ValueKind == JsonValueKind.Number && prop.TryGetDecimal(out var val)) return val;
-        if (prop.ValueKind == JsonValueKind.String && decimal.TryParse(prop.GetString(), out var parsed)) return parsed;
+        if (prop.ValueKind == JsonValueKind.String)
+        {
+            var str = prop.GetString();
+            if (decimal.TryParse(str, NumberStyles.Any, CultureInfo.InvariantCulture, out var parsedInv)) return parsedInv;
+            if (decimal.TryParse(str, NumberStyles.Any, CultureInfo.CurrentCulture, out var parsedCur)) return parsedCur;
+        }
         return 0;
     }
 
@@ -379,8 +555,17 @@ public partial class MainWindow : Window
     private static int ReadJsonInt(JsonElement json, string key)
     {
         if (!json.TryGetProperty(key, out var prop)) return 0;
-        if (prop.ValueKind == JsonValueKind.Number && prop.TryGetInt32(out var val)) return val;
-        if (prop.ValueKind == JsonValueKind.String && int.TryParse(prop.GetString(), out var parsed)) return parsed;
+        if (prop.ValueKind == JsonValueKind.Number)
+        {
+            if (prop.TryGetInt32(out var val)) return val;
+            if (prop.TryGetDouble(out var dbl)) return (int)Math.Round(dbl);
+        }
+        if (prop.ValueKind == JsonValueKind.String)
+        {
+            var str = prop.GetString();
+            if (int.TryParse(str, out var parsed)) return parsed;
+            if (double.TryParse(str, NumberStyles.Any, CultureInfo.InvariantCulture, out var parsedDbl)) return (int)Math.Round(parsedDbl);
+        }
         return 0;
     }
 
@@ -395,6 +580,7 @@ public partial class MainWindow : Window
             "PAUSE" => "Tạm dừng",
             "RESUME" => "Tiếp tục",
             "CLOSE_APPS" => "Đóng ứng dụng",
+            "CLEAN_RAM" => "Giải phóng RAM",
             _ => string.IsNullOrWhiteSpace(commandType) ? "-" : commandType
         };
     }
@@ -613,18 +799,8 @@ public partial class MainWindow : Window
             return;
         }
 
-        _isUpdatingSystemLogMachineFilter = true;
-        SystemLogMachineFilterComboBox.Items.Clear();
-        SystemLogMachineFilterComboBox.Items.Add(new ComboBoxItem
-        {
-            Content = "Tất cả máy",
-            Tag = "__all__",
-            IsSelected = true
-        });
-        SystemLogMachineFilterComboBox.SelectedIndex = 0;
-        _isUpdatingSystemLogMachineFilter = false;
-
-        MachineTimelineInfoTextBlock.Text = "Chưa có dữ liệu timeline.";
+        UpdateSystemLogMachineFilterOptions(_latestSystemEventItems);
+        MachineTimelineInfoTextBlock.Text = I18n.TimelineEmpty;
     }
 
     private void UpdateSystemLogMachineFilterOptions(IReadOnlyList<SystemEventItem> items)
@@ -635,56 +811,121 @@ public partial class MainWindow : Window
         }
 
         var currentKey = GetSelectedSystemLogMachineKey();
-        var machineOptions = items
-            .Where(item => !string.IsNullOrWhiteSpace(item.PcName) || !string.IsNullOrWhiteSpace(item.AgentId))
-            .GroupBy(BuildSystemLogMachineKey, StringComparer.OrdinalIgnoreCase)
-            .Select(group => new
+        var options = new List<(string Key, string Label)>();
+        var knownPcIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var knownPcNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var knownAgentIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var machine in _allMachineRows
+                     .Where(m => !m.IsVirtual && !string.IsNullOrWhiteSpace(m.Id))
+                     .OrderBy(m => m.Name, StringComparer.CurrentCultureIgnoreCase))
+        {
+            var pcId = machine.Id.Trim();
+            if (!knownPcIds.Add(pcId))
             {
-                Key = group.Key,
-                Label = BuildSystemLogMachineLabel(group.First())
-            })
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(machine.Name))
+            {
+                knownPcNames.Add(machine.Name.Trim());
+            }
+
+            if (!string.IsNullOrWhiteSpace(machine.AgentId) && machine.AgentId != "-")
+            {
+                knownAgentIds.Add(machine.AgentId.Trim());
+            }
+
+            var label = string.IsNullOrWhiteSpace(machine.AgentId) || machine.AgentId == "-"
+                ? machine.Name
+                : $"{machine.Name} ({machine.AgentId})";
+            options.Add((pcId, label));
+        }
+
+        var extraGroups = items
+            .Where(item => !string.IsNullOrWhiteSpace(item.PcId) ||
+                           !string.IsNullOrWhiteSpace(item.PcName) ||
+                           !string.IsNullOrWhiteSpace(item.AgentId))
+            .GroupBy(BuildSystemLogMachineKey, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var group in extraGroups)
+        {
+            var sample = group.First();
+            var pcId = sample.PcId?.Trim();
+            var pcName = sample.PcName?.Trim();
+            var agentId = sample.AgentId?.Trim();
+
+            var alreadyRegistered =
+                (!string.IsNullOrWhiteSpace(pcId) && knownPcIds.Contains(pcId)) ||
+                (!string.IsNullOrWhiteSpace(pcName) && knownPcNames.Contains(pcName)) ||
+                (!string.IsNullOrWhiteSpace(agentId) && knownAgentIds.Contains(agentId));
+
+            if (alreadyRegistered)
+            {
+                continue;
+            }
+
+            var optionKey = !string.IsNullOrWhiteSpace(pcId)
+                ? pcId!
+                : $"legacy:{group.Key}";
+            if (!knownPcIds.Add(optionKey))
+            {
+                continue;
+            }
+
+            options.Add((optionKey, BuildSystemLogMachineLabel(sample)));
+        }
+
+        options = options
             .OrderBy(x => x.Label, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
 
         _isUpdatingSystemLogMachineFilter = true;
-        SystemLogMachineFilterComboBox.Items.Clear();
-        SystemLogMachineFilterComboBox.Items.Add(new ComboBoxItem
+        try
         {
-            Content = "Tất cả máy",
-            Tag = "__all__",
-        });
-
-        foreach (var option in machineOptions)
-        {
+            SystemLogMachineFilterComboBox.Items.Clear();
             SystemLogMachineFilterComboBox.Items.Add(new ComboBoxItem
             {
-                Content = option.Label,
-                Tag = option.Key
+                Content = "Tất cả máy",
+                Tag = "__all__",
             });
-        }
 
-        var selectedIndex = 0;
-        if (!string.IsNullOrWhiteSpace(currentKey) && !string.Equals(currentKey, "__all__", StringComparison.OrdinalIgnoreCase))
-        {
-            for (int i = 1; i < SystemLogMachineFilterComboBox.Items.Count; i++)
+            foreach (var option in options)
             {
-                if (SystemLogMachineFilterComboBox.Items[i] is ComboBoxItem item &&
-                    item.Tag is string tag &&
-                    string.Equals(tag, currentKey, StringComparison.OrdinalIgnoreCase))
+                SystemLogMachineFilterComboBox.Items.Add(new ComboBoxItem
                 {
-                    selectedIndex = i;
-                    break;
+                    Content = option.Label,
+                    Tag = option.Key
+                });
+            }
+
+            var selectedIndex = 0;
+            if (!string.IsNullOrWhiteSpace(currentKey) &&
+                !string.Equals(currentKey, "__all__", StringComparison.OrdinalIgnoreCase))
+            {
+                for (int i = 1; i < SystemLogMachineFilterComboBox.Items.Count; i++)
+                {
+                    if (SystemLogMachineFilterComboBox.Items[i] is ComboBoxItem item &&
+                        item.Tag is string tag &&
+                        string.Equals(tag, currentKey, StringComparison.OrdinalIgnoreCase))
+                    {
+                        selectedIndex = i;
+                        break;
+                    }
                 }
             }
-        }
 
-        SystemLogMachineFilterComboBox.SelectedIndex = selectedIndex;
-        _isUpdatingSystemLogMachineFilter = false;
+            SystemLogMachineFilterComboBox.SelectedIndex = selectedIndex;
+        }
+        finally
+        {
+            _isUpdatingSystemLogMachineFilter = false;
+        }
     }
 
     private string GetSelectedSystemLogMachineKey()
     {
-        if (SystemLogMachineFilterComboBox.SelectedItem is ComboBoxItem item && item.Tag is string tag)
+        if (SystemLogMachineFilterComboBox?.SelectedItem is ComboBoxItem item && item.Tag is string tag && !string.IsNullOrWhiteSpace(tag))
         {
             return tag;
         }
@@ -692,9 +933,22 @@ public partial class MainWindow : Window
         return "__all__";
     }
 
+    private string? GetSelectedSystemLogPcId()
+    {
+        var key = GetSelectedSystemLogMachineKey();
+        if (string.IsNullOrWhiteSpace(key) ||
+            string.Equals(key, "__all__", StringComparison.OrdinalIgnoreCase) ||
+            key.StartsWith("legacy:", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return key;
+    }
+
     private string GetSelectedSystemLogMachineLabel()
     {
-        if (SystemLogMachineFilterComboBox.SelectedItem is ComboBoxItem item && item.Content is string text)
+        if (SystemLogMachineFilterComboBox?.SelectedItem is ComboBoxItem item && item.Content is string text)
         {
             return text;
         }
@@ -727,15 +981,69 @@ public partial class MainWindow : Window
         return string.IsNullOrWhiteSpace(agent) ? "-" : agent;
     }
 
+    private static string BuildTimelinePcBadgeText(SystemEventItem item)
+    {
+        var pc = (item.PcName ?? string.Empty).Trim();
+        if (!string.IsNullOrWhiteSpace(pc))
+        {
+            return pc;
+        }
+
+        var agent = (item.AgentId ?? string.Empty).Trim();
+        return string.IsNullOrWhiteSpace(agent) ? string.Empty : agent;
+    }
+
+    private bool MatchesSelectedSystemLogMachine(SystemEventItem item, string selectedKey)
+    {
+        if (string.IsNullOrWhiteSpace(selectedKey) ||
+            string.Equals(selectedKey, "__all__", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (selectedKey.StartsWith("legacy:", StringComparison.OrdinalIgnoreCase))
+        {
+            var legacyKey = selectedKey["legacy:".Length..];
+            return string.Equals(BuildSystemLogMachineKey(item), legacyKey, StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (!string.IsNullOrWhiteSpace(item.PcId) &&
+            string.Equals(item.PcId.Trim(), selectedKey, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var machine = _allMachineRows.FirstOrDefault(m =>
+            string.Equals(m.Id, selectedKey, StringComparison.OrdinalIgnoreCase));
+        if (machine is not null)
+        {
+            if (!string.IsNullOrWhiteSpace(machine.Name) &&
+                string.Equals(item.PcName?.Trim(), machine.Name.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (!string.IsNullOrWhiteSpace(machine.AgentId) &&
+                machine.AgentId != "-" &&
+                string.Equals(item.AgentId?.Trim(), machine.AgentId.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private void ApplySystemLogMachineFilterAndTimeline(int? originalTotal = null)
     {
         var selectedKey = GetSelectedSystemLogMachineKey();
         var selectedLabel = GetSelectedSystemLogMachineLabel();
+        var search = SystemLogSearchTextBox?.Text?.Trim() ?? string.Empty;
 
         var filtered = string.Equals(selectedKey, "__all__", StringComparison.OrdinalIgnoreCase)
             ? _latestSystemEventItems
             : _latestSystemEventItems
-                .Where(item => string.Equals(BuildSystemLogMachineKey(item), selectedKey, StringComparison.OrdinalIgnoreCase))
+                .Where(item => MatchesSelectedSystemLogMachine(item, selectedKey))
                 .ToList();
 
         var sortedDesc = filtered
@@ -750,9 +1058,10 @@ public partial class MainWindow : Window
 
         RenderMachineTimeline(sortedDesc);
 
-        var sourceTotal = originalTotal ?? _latestSystemEventItems.Count;
+        var sourceTotal = originalTotal ?? sortedDesc.Count;
+        var searchSuffix = string.IsNullOrWhiteSpace(search) ? string.Empty : $" | Tìm: \"{search}\"";
         SystemLogInfoTextBlock.Text =
-            $"{I18n.LogsCountPrefix}: {sourceTotal} | Hiển thị: {sortedDesc.Count} | Bộ lọc: {selectedLabel} - {I18n.UpdatedAtPrefix} {DateTime.Now:HH:mm:ss}";
+            $"{I18n.LogsCountPrefix}: {sourceTotal} | Hiển thị: {sortedDesc.Count} | Máy: {selectedLabel}{searchSuffix} - {I18n.UpdatedAtPrefix} {DateTime.Now:HH:mm:ss}";
     }
 
     private void RenderMachineTimeline(IReadOnlyList<SystemEventItem> filteredEvents)
@@ -760,8 +1069,8 @@ public partial class MainWindow : Window
         _machineTimelineRows.Clear();
 
         var timelineItems = filteredEvents
+            .OrderByDescending(item => ParseDateLocal(item.CreatedAt) ?? DateTime.MinValue)
             .Take(20)
-            .OrderBy(item => ParseDateLocal(item.CreatedAt) ?? DateTime.MinValue)
             .ToList();
 
         foreach (var item in timelineItems)
@@ -770,6 +1079,7 @@ public partial class MainWindow : Window
             _machineTimelineRows.Add(new MachineTimelineRow
             {
                 TimeText = FormatDateTime(item.CreatedAt),
+                PcText = BuildTimelinePcBadgeText(item),
                 EventText = eventName,
                 DetailsText = details,
             });
@@ -781,314 +1091,86 @@ public partial class MainWindow : Window
             return;
         }
 
-        MachineTimelineInfoTextBlock.Text = $"{_machineTimelineRows.Count} sự kiện gần nhất theo thứ tự thời gian.";
+        MachineTimelineInfoTextBlock.Text = $"{_machineTimelineRows.Count} sự kiện mới nhất";
     }
 
     private async Task RefreshTransactionLogsAsync()
+    {
+        if (_isRefreshingTransactionLogs)
+        {
+            _pendingTransactionLogsRefresh = true;
+            return;
+        }
+
+        _isRefreshingTransactionLogs = true;
+        try
+        {
+            do
+            {
+                _pendingTransactionLogsRefresh = false;
+                await RefreshTransactionLogsCoreAsync();
+            }
+            while (_pendingTransactionLogsRefresh);
+        }
+        finally
+        {
+            _isRefreshingTransactionLogs = false;
+        }
+    }
+
+    private async Task RefreshTransactionLogsCoreAsync()
     {
         try
         {
             var period = GetSelectedRevenuePeriod();
             var anchorDate = GetSelectedRevenueAnchorDate();
-            var (rangeStart, rangeEndExclusive) = GetReportRange(period, anchorDate);
+            var (fallbackStart, fallbackEndExclusive) = GetReportRange(period, anchorDate);
             var periodDate = anchorDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            var showZero = ShowZeroSessionsCheckBox?.IsChecked == true;
+            var selectedType = GetSelectedTransactionTypeFilter();
+            var search = TransactionSearchTextBox?.Text?.Trim() ?? string.Empty;
 
-            var sessionsUrl = BuildApiUrl(
-                $"/sessions?status=CLOSED&endedFrom={Uri.EscapeDataString(ToApiDateTime(rangeStart))}&endedTo={Uri.EscapeDataString(ToApiDateTime(rangeEndExclusive))}");
-            var revenueUrl = BuildApiUrl(
-                $"/reports/revenue/summary?period={Uri.EscapeDataString(period)}&date={Uri.EscapeDataString(periodDate)}");
-            var eventsUrl = BuildApiUrl("/reports/events/system?limit=500");
+            var url = BuildApiUrl(
+                $"/reports/transactions?period={Uri.EscapeDataString(period)}" +
+                $"&date={Uri.EscapeDataString(periodDate)}" +
+                $"&includeZeroSessions={(showZero ? "true" : "false")}" +
+                $"&type={Uri.EscapeDataString(selectedType)}" +
+                $"&search={Uri.EscapeDataString(search)}");
 
-            var sessionsTask = _httpClient.GetFromJsonAsync<SessionsListResponse>(sessionsUrl, JsonOptions());
-            var revenueTask = _httpClient.GetFromJsonAsync<RevenueSummaryResponse>(revenueUrl, JsonOptions());
-            var eventsTask = _httpClient.GetFromJsonAsync<SystemEventsResponse>(eventsUrl, JsonOptions());
-
-            await Task.WhenAll(sessionsTask!, revenueTask!, eventsTask!);
-
-            var sessionsResponse = await sessionsTask!;
-            var revenueResponse = await revenueTask!;
-            var eventsResponse = await eventsTask!;
-
-            if (sessionsResponse is null || revenueResponse is null)
+            var response = await _httpClient.GetFromJsonAsync<TransactionReportResponse>(url, JsonOptions());
+            if (response is null)
             {
                 return;
             }
 
-            var sessionRows = sessionsResponse.Items.Select(ToSessionLogRow).ToList();
-
-            var financialRows = new List<SessionLogRow>();
-            if (eventsResponse?.Items != null)
-            {
-                foreach (var evt in eventsResponse.Items)
-                {
-                    var eventType = evt.EventType?.Trim().ToLowerInvariant() ?? string.Empty;
-
-                    // 1. Nạp tiền trực tiếp từ Admin
-                    if (eventType == "member.topup" && evt.Payload is JsonElement json)
-                    {
-                        var atStr = ReadJsonString(json, "at");
-                        var createdAt = ParseDateLocal(string.IsNullOrWhiteSpace(atStr) ? evt.CreatedAt : atStr) ?? DateTime.MinValue;
-                        if (createdAt >= rangeStart && createdAt < rangeEndExclusive)
-                        {
-                            var username = ReadJsonString(json, "username");
-                            var amount = ReadJsonDecimal(json, "amount");
-                            var note = ReadJsonString(json, "note");
-                            var createdBy = ReadJsonString(json, "createdBy");
-                            if (string.IsNullOrWhiteSpace(createdBy)) createdBy = "admin";
-
-                            financialRows.Add(new SessionLogRow
-                            {
-                                TransactionType = "TOPUP",
-                                TypeLabel = "Nạp tiền hội viên",
-                                TypeIcon = "💵",
-                                TypeBg = "#ECFDF5",
-                                TypeFg = "#047857",
-                                TypeBorder = "#A7F3D0",
-                                PcName = $"Hội viên {username}",
-                                AgentId = username,
-                                StartedAtText = createdAt != DateTime.MinValue ? createdAt.ToString("dd-MM-yyyy HH:mm:ss") : "-",
-                                EndedAtText = "-",
-                                BillableMinutesText = "-",
-                                AmountRaw = amount,
-                                AmountText = amount.ToString("N0", CultureInfo.InvariantCulture),
-                                Status = "COMPLETED",
-                                ClosedReason = string.IsNullOrWhiteSpace(note) ? $"Nạp tiền ({createdBy})" : $"{note} ({createdBy})",
-                                CreatedAt = createdAt,
-                            });
-                        }
-                    }
-                    // 2. Yêu cầu nạp tiền từ Máy trạm (Client)
-                    else if (eventType == "member.topup.requested" && evt.Payload is JsonElement topupReqJson)
-                    {
-                        var reqStatus = ReadJsonString(topupReqJson, "status")?.Trim().ToUpperInvariant() ?? "PENDING";
-                        var approvedAtStr = ReadJsonString(topupReqJson, "approvedAt");
-                        var requestedAtStr = ReadJsonString(topupReqJson, "requestedAt");
-                        var dateStr = !string.IsNullOrWhiteSpace(approvedAtStr) ? approvedAtStr : (!string.IsNullOrWhiteSpace(requestedAtStr) ? requestedAtStr : evt.CreatedAt);
-                        var createdAt = ParseDateLocal(dateStr) ?? DateTime.MinValue;
-
-                        if (createdAt >= rangeStart && createdAt < rangeEndExclusive)
-                        {
-                            var username = ReadJsonString(topupReqJson, "username");
-                            var agentId = ReadJsonString(topupReqJson, "agentId");
-                            var pcName = ReadJsonString(topupReqJson, "pcName");
-                            var amount = ReadJsonDecimal(topupReqJson, "amount");
-                            var approvedBy = ReadJsonString(topupReqJson, "approvedBy");
-                            var note = ReadJsonString(topupReqJson, "note");
-                            var rejectNote = ReadJsonString(topupReqJson, "rejectNote");
-
-                            var pcTarget = !string.IsNullOrWhiteSpace(agentId) 
-                                ? $"{agentId} (Hội viên {username})" 
-                                : (!string.IsNullOrWhiteSpace(pcName) ? $"{pcName} (Hội viên {username})" : $"Hội viên {username}");
-
-                            if (reqStatus == "APPROVED")
-                            {
-                                financialRows.Add(new SessionLogRow
-                                {
-                                    TransactionType = "TOPUP",
-                                    TypeLabel = "Nạp tại máy trạm",
-                                    TypeIcon = "💻",
-                                    TypeBg = "#ECFDF5",
-                                    TypeFg = "#047857",
-                                    TypeBorder = "#A7F3D0",
-                                    PcName = pcTarget,
-                                    AgentId = !string.IsNullOrWhiteSpace(agentId) ? agentId : username,
-                                    StartedAtText = createdAt != DateTime.MinValue ? createdAt.ToString("dd-MM-yyyy HH:mm:ss") : "-",
-                                    EndedAtText = "-",
-                                    BillableMinutesText = "-",
-                                    AmountRaw = amount,
-                                    AmountText = amount.ToString("N0", CultureInfo.InvariantCulture),
-                                    Status = "COMPLETED",
-                                    ClosedReason = string.IsNullOrWhiteSpace(note) 
-                                        ? $"Yêu cầu từ máy trạm (Duyệt: {(!string.IsNullOrWhiteSpace(approvedBy) ? approvedBy : "admin")})" 
-                                        : $"{note} (Duyệt: {(!string.IsNullOrWhiteSpace(approvedBy) ? approvedBy : "admin")})",
-                                    CreatedAt = createdAt,
-                                });
-                            }
-                            else if (reqStatus == "REJECTED")
-                            {
-                                financialRows.Add(new SessionLogRow
-                                {
-                                    TransactionType = "TOPUP_REJECTED",
-                                    TypeLabel = "Từ chối nạp máy",
-                                    TypeIcon = "❌",
-                                    TypeBg = "#FEF2F2",
-                                    TypeFg = "#DC2626",
-                                    TypeBorder = "#FECACA",
-                                    PcName = pcTarget,
-                                    AgentId = !string.IsNullOrWhiteSpace(agentId) ? agentId : username,
-                                    StartedAtText = createdAt != DateTime.MinValue ? createdAt.ToString("dd-MM-yyyy HH:mm:ss") : "-",
-                                    EndedAtText = "-",
-                                    BillableMinutesText = "-",
-                                    AmountRaw = 0,
-                                    AmountText = amount.ToString("N0", CultureInfo.InvariantCulture),
-                                    Status = "REJECTED",
-                                    ClosedReason = string.IsNullOrWhiteSpace(rejectNote) ? $"Từ chối bởi {approvedBy}" : rejectNote,
-                                    CreatedAt = createdAt,
-                                });
-                            }
-                            else
-                            {
-                                financialRows.Add(new SessionLogRow
-                                {
-                                    TransactionType = "TOPUP_PENDING",
-                                    TypeLabel = "Chờ duyệt nạp",
-                                    TypeIcon = "⏳",
-                                    TypeBg = "#FEF3C7",
-                                    TypeFg = "#D97706",
-                                    TypeBorder = "#FDE68A",
-                                    PcName = pcTarget,
-                                    AgentId = !string.IsNullOrWhiteSpace(agentId) ? agentId : username,
-                                    StartedAtText = createdAt != DateTime.MinValue ? createdAt.ToString("dd-MM-yyyy HH:mm:ss") : "-",
-                                    EndedAtText = "-",
-                                    BillableMinutesText = "-",
-                                    AmountRaw = amount,
-                                    AmountText = amount.ToString("N0", CultureInfo.InvariantCulture),
-                                    Status = "PENDING",
-                                    ClosedReason = "Yêu cầu nạp tiền đang chờ thu ngân duyệt",
-                                    CreatedAt = createdAt,
-                                });
-                            }
-                        }
-                    }
-                    // 3. Yêu cầu rút tiền từ Máy trạm (Client)
-                    else if (eventType == "member.withdraw.requested" && evt.Payload is JsonElement withdrawJson)
-                    {
-                        var wStatus = ReadJsonString(withdrawJson, "status")?.Trim().ToUpperInvariant() ?? "PENDING";
-                        var approvedAtStr = ReadJsonString(withdrawJson, "approvedAt");
-                        var requestedAtStr = ReadJsonString(withdrawJson, "requestedAt");
-                        var dateStr = !string.IsNullOrWhiteSpace(approvedAtStr) ? approvedAtStr : (!string.IsNullOrWhiteSpace(requestedAtStr) ? requestedAtStr : evt.CreatedAt);
-                        var createdAt = ParseDateLocal(dateStr) ?? DateTime.MinValue;
-
-                        if (createdAt >= rangeStart && createdAt < rangeEndExclusive)
-                        {
-                            var username = ReadJsonString(withdrawJson, "username");
-                            var agentId = ReadJsonString(withdrawJson, "agentId");
-                            var pcName = ReadJsonString(withdrawJson, "pcName");
-                            var amount = ReadJsonDecimal(withdrawJson, "amount");
-                            var approvedBy = ReadJsonString(withdrawJson, "approvedBy");
-                            var note = ReadJsonString(withdrawJson, "note");
-
-                            var pcTarget = !string.IsNullOrWhiteSpace(agentId) 
-                                ? $"{agentId} (Hội viên {username})" 
-                                : (!string.IsNullOrWhiteSpace(pcName) ? $"{pcName} (Hội viên {username})" : $"Hội viên {username}");
-
-                            if (wStatus == "APPROVED")
-                            {
-                                financialRows.Add(new SessionLogRow
-                                {
-                                    TransactionType = "WITHDRAW",
-                                    TypeLabel = "Rút tiền tại máy",
-                                    TypeIcon = "💸",
-                                    TypeBg = "#FEF2F2",
-                                    TypeFg = "#DC2626",
-                                    TypeBorder = "#FECACA",
-                                    PcName = pcTarget,
-                                    AgentId = !string.IsNullOrWhiteSpace(agentId) ? agentId : username,
-                                    StartedAtText = createdAt != DateTime.MinValue ? createdAt.ToString("dd-MM-yyyy HH:mm:ss") : "-",
-                                    EndedAtText = "-",
-                                    BillableMinutesText = "-",
-                                    AmountRaw = -amount,
-                                    AmountText = amount.ToString("N0", CultureInfo.InvariantCulture),
-                                    Status = "COMPLETED",
-                                    ClosedReason = string.IsNullOrWhiteSpace(note) ? $"Rút tiền tại máy (Duyệt: {approvedBy})" : note,
-                                    CreatedAt = createdAt,
-                                });
-                            }
-                        }
-                    }
-                    // 4. Điều chỉnh số dư
-                    else if (eventType == "member.balance.adjusted" && evt.Payload is JsonElement adjJson)
-                    {
-                        var atStr = ReadJsonString(adjJson, "at");
-                        var createdAt = ParseDateLocal(string.IsNullOrWhiteSpace(atStr) ? evt.CreatedAt : atStr) ?? DateTime.MinValue;
-                        if (createdAt >= rangeStart && createdAt < rangeEndExclusive)
-                        {
-                            var username = ReadJsonString(adjJson, "username");
-                            var amountDelta = ReadJsonDecimal(adjJson, "amountDelta");
-                            var note = ReadJsonString(adjJson, "note");
-                            var createdBy = ReadJsonString(adjJson, "createdBy");
-
-                            financialRows.Add(new SessionLogRow
-                            {
-                                TransactionType = "ADJUST",
-                                TypeLabel = amountDelta >= 0 ? "Cộng tiền" : "Trừ tiền",
-                                TypeIcon = amountDelta >= 0 ? "➕" : "➖",
-                                TypeBg = amountDelta >= 0 ? "#EFF6FF" : "#FEF2F2",
-                                TypeFg = amountDelta >= 0 ? "#2563EB" : "#DC2626",
-                                TypeBorder = amountDelta >= 0 ? "#BFDBFE" : "#FECACA",
-                                PcName = $"Hội viên {username}",
-                                AgentId = username,
-                                StartedAtText = createdAt != DateTime.MinValue ? createdAt.ToString("dd-MM-yyyy HH:mm:ss") : "-",
-                                EndedAtText = "-",
-                                BillableMinutesText = "-",
-                                AmountRaw = amountDelta,
-                                AmountText = Math.Abs(amountDelta).ToString("N0", CultureInfo.InvariantCulture),
-                                Status = "COMPLETED",
-                                ClosedReason = string.IsNullOrWhiteSpace(note) ? "Điều chỉnh số dư" : note,
-                                CreatedAt = createdAt,
-                            });
-                        }
-                    }
-                    // 5. Chuyển tiền hội viên
-                    else if (eventType == "member.balance.transferred" && evt.Payload is JsonElement transJson)
-                    {
-                        var transAtStr = ReadJsonString(transJson, "transferredAt");
-                        var createdAt = ParseDateLocal(string.IsNullOrWhiteSpace(transAtStr) ? evt.CreatedAt : transAtStr) ?? DateTime.MinValue;
-                        if (createdAt >= rangeStart && createdAt < rangeEndExclusive)
-                        {
-                            var sourceUsername = ReadJsonString(transJson, "sourceUsername");
-                            var targetUsername = ReadJsonString(transJson, "targetUsername");
-                            var amount = ReadJsonDecimal(transJson, "amount");
-                            var note = ReadJsonString(transJson, "note");
-
-                            financialRows.Add(new SessionLogRow
-                            {
-                                TransactionType = "TRANSFER",
-                                TypeLabel = "Chuyển tiền hội viên",
-                                TypeIcon = "🔄",
-                                TypeBg = "#F3E8FF",
-                                TypeFg = "#7E22CE",
-                                TypeBorder = "#E9D5FF",
-                                PcName = $"{sourceUsername} ➔ {targetUsername}",
-                                AgentId = sourceUsername,
-                                StartedAtText = createdAt != DateTime.MinValue ? createdAt.ToString("dd-MM-yyyy HH:mm:ss") : "-",
-                                EndedAtText = "-",
-                                BillableMinutesText = "-",
-                                AmountRaw = amount,
-                                AmountText = amount.ToString("N0", CultureInfo.InvariantCulture),
-                                Status = "COMPLETED",
-                                ClosedReason = string.IsNullOrWhiteSpace(note) ? $"Chuyển số dư sang {targetUsername}" : note,
-                                CreatedAt = createdAt,
-                            });
-                        }
-                    }
-                }
-            }
-
-            var allRows = sessionRows.Concat(financialRows)
-                .OrderByDescending(x => x.CreatedAt)
-                .ToList();
+            var items = response.Items ?? new List<TransactionReportItemDto>();
+            var rows = items.Select(ToTransactionLogRow).ToList();
 
             _sessionLogRows.Clear();
-            foreach (var row in allRows)
+            foreach (var row in rows)
             {
                 _sessionLogRows.Add(row);
             }
 
-            var totalTopupAmount = allRows.Where(x => x.TransactionType == "TOPUP").Sum(x => x.AmountRaw);
-            var totalSessionAmount = allRows.Where(x => x.TransactionType == "SESSION").Sum(x => x.AmountRaw);
-            var totalServiceAmount = revenueResponse.ServiceAmount;
-            var totalGrand = totalTopupAmount + totalSessionAmount + totalServiceAmount;
+            var periodLabel = string.IsNullOrWhiteSpace(response.PeriodLabel)
+                ? BuildFallbackPeriodLabel(period, anchorDate)
+                : response.PeriodLabel;
 
             TransactionSummaryTextBlock.Text =
-                $"{revenueResponse.PeriodLabel}: {totalGrand:N0} VND " +
-                $"(Nạp hội viên: {totalTopupAmount:N0} + Giờ chơi: {totalSessionAmount:N0} + Dịch vụ: {totalServiceAmount:N0}) - " +
-                $"Tổng: {allRows.Count} giao dịch";
+                $"{periodLabel}: {response.TotalGrand:N0} VND " +
+                $"(Nạp ròng: {response.TotalTopupAmount:N0} + Giờ chơi: {response.TotalSessionAmount:N0} + Dịch vụ: {response.TotalServiceAmount:N0}) • " +
+                $"{response.TotalCount} giao dịch";
 
-            var rangeEndDisplay = rangeEndExclusive.AddSeconds(-1);
+            var rangeStart = ParseDateLocal(response.RangeStart) ?? fallbackStart;
+            var rangeEndExclusive = ParseDateLocal(response.RangeEndExclusive) ?? fallbackEndExclusive;
+            var rangeEndDisplay = rangeEndExclusive > rangeStart ? rangeEndExclusive.AddSeconds(-1) : rangeStart;
+            var hiddenZeroSuffix = !showZero && response.HiddenZeroSessionCount > 0
+                ? $" • Đã ẩn {response.HiddenZeroSessionCount} phiên 0đ"
+                : string.Empty;
+
             TransactionsInfoTextBlock.Text =
-                $"{I18n.UpdatedAtPrefix} lúc {DateTime.Now:HH:mm:ss} (Realtime) - " +
-                $"Khoảng: {rangeStart:dd-MM-yyyy HH:mm} đến {rangeEndDisplay:dd-MM-yyyy HH:mm}";
+                $"{I18n.UpdatedAtPrefix} lúc {DateTime.Now:HH:mm:ss} (Realtime) • " +
+                $"Khoảng: {rangeStart:dd/MM/yyyy HH:mm} đến {rangeEndDisplay:dd/MM/yyyy HH:mm}{hiddenZeroSuffix}";
         }
         catch
         {
@@ -1096,30 +1178,119 @@ public partial class MainWindow : Window
         }
     }
 
-    private static SessionLogRow ToSessionLogRow(SessionItem item)
+    private static string BuildFallbackPeriodLabel(string period, DateTime anchorDate)
     {
-        var endedAt = ParseDateLocal(item.EndedAt);
-        var startedAt = ParseDateLocal(item.StartedAt);
-        var createdAt = endedAt ?? startedAt ?? DateTime.MinValue;
+        return period switch
+        {
+            "week" => $"Tuần ({anchorDate:dd/MM/yyyy})",
+            "month" => $"Tháng {anchorDate:MM/yyyy}",
+            "year" => $"Năm {anchorDate:yyyy}",
+            _ => $"Ngày {anchorDate:dd/MM/yyyy}"
+        };
+    }
+
+    private static SessionLogRow ToTransactionLogRow(TransactionReportItemDto item)
+    {
+        var typeCode = (item.TransactionType ?? "SESSION").Trim().ToUpperInvariant();
+        var (defaultLabel, icon, bg, fg, border) = ResolveTransactionTypeBadge(typeCode, item.IsNegative);
+        var typeLabel = string.IsNullOrWhiteSpace(item.TypeLabel) ? defaultLabel : item.TypeLabel.Trim();
+
+        var startedRaw = !string.IsNullOrWhiteSpace(item.StartedAt) ? item.StartedAt : item.CreatedAt;
+        var createdAt = ParseDateLocal(item.CreatedAt)
+                        ?? ParseDateLocal(item.EndedAt)
+                        ?? ParseDateLocal(item.StartedAt)
+                        ?? DateTime.MinValue;
+        var magnitude = Math.Abs(item.DisplayAmount != 0 ? item.DisplayAmount : item.Amount);
 
         return new SessionLogRow
         {
-            TransactionType = "SESSION",
-            TypeLabel = "Phiên máy",
-            TypeIcon = "🖥",
-            TypeBg = "#EFF6FF",
-            TypeFg = "#2563EB",
-            TypeBorder = "#BFDBFE",
-            PcName = string.IsNullOrWhiteSpace(item.PcName) ? item.AgentId : item.PcName,
-            AgentId = item.AgentId,
-            StartedAtText = FormatDateTime(item.StartedAt),
+            TransactionType = typeCode,
+            TypeLabel = typeLabel,
+            TypeIcon = icon,
+            TypeBg = bg,
+            TypeFg = fg,
+            TypeBorder = border,
+            PcName = string.IsNullOrWhiteSpace(item.PcName)
+                ? (string.IsNullOrWhiteSpace(item.AgentId) ? "-" : item.AgentId)
+                : item.PcName,
+            AgentId = string.IsNullOrWhiteSpace(item.AgentId) ? "-" : item.AgentId,
+            StartedAtText = FormatDateTime(startedRaw),
             EndedAtText = FormatDateTime(item.EndedAt),
             BillableMinutesText = item.BillableMinutes.HasValue ? $"{item.BillableMinutes.Value}p" : "-",
-            AmountRaw = item.Amount ?? 0,
-            AmountText = (item.Amount ?? 0).ToString("N0", CultureInfo.InvariantCulture),
-            Status = item.Status,
-            ClosedReason = string.IsNullOrWhiteSpace(item.ClosedReason) ? "-" : item.ClosedReason,
+            AmountRaw = item.Amount,
+            DisplayAmountRaw = item.DisplayAmount,
+            IsNegative = item.IsNegative,
+            IsNonRevenue = item.IsNonRevenue,
+            AmountText = magnitude.ToString("N0", CultureInfo.InvariantCulture),
+            Status = LocalizeTransactionStatus(item.StatusLabel),
+            ClosedReason = LocalizeTransactionReason(item.ReasonLabel),
             CreatedAt = createdAt,
+        };
+    }
+
+    private static (string DefaultLabel, string Icon, string Bg, string Fg, string Border) ResolveTransactionTypeBadge(
+        string typeCode,
+        bool isNegative)
+    {
+        return typeCode switch
+        {
+            "SESSION" => ("Giờ chơi", "🖥", "#EFF6FF", "#2563EB", "#BFDBFE"),
+            "TOPUP" => ("Nạp tiền", "💵", "#ECFDF5", "#047857", "#A7F3D0"),
+            "TOPUP_PENDING" => ("Chờ duyệt nạp", "⏳", "#FEF3C7", "#D97706", "#FDE68A"),
+            "TOPUP_REJECTED" => ("Từ chối nạp", "❌", "#FEF2F2", "#DC2626", "#FECACA"),
+            "SERVICE" => ("Dịch vụ", "🍜", "#FFF7ED", "#C2410C", "#FED7AA"),
+            "WITHDRAW" => ("Rút tiền", "💸", "#FEF2F2", "#DC2626", "#FECACA"),
+            "ADJUST" => isNegative
+                ? ("Trừ số dư", "➖", "#FEF2F2", "#DC2626", "#FECACA")
+                : ("Cộng số dư", "➕", "#EFF6FF", "#2563EB", "#BFDBFE"),
+            "GIFT" => ("Khuyến mãi", "🎁", "#FEF3C7", "#D97706", "#FDE68A"),
+            "TRANSFER" => ("Chuyển tiền", "🔄", "#F3E8FF", "#7E22CE", "#E9D5FF"),
+            _ => ("Giao dịch", "📝", "#F1F5F9", "#475569", "#CBD5E1")
+        };
+    }
+
+    private static string LocalizeTransactionStatus(string? rawStatus)
+    {
+        var trimmed = (rawStatus ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            return "Hoàn tất";
+        }
+
+        return trimmed.ToUpperInvariant() switch
+        {
+            "CLOSED" => "Đã đóng",
+            "ACTIVE" or "RUNNING" or "OPEN" => "Đang mở",
+            "COMPLETED" or "DONE" => "Hoàn tất",
+            "APPROVED" => "Đã duyệt",
+            "PAID" => "Đã thu",
+            "PENDING" => "Chờ duyệt",
+            "REJECTED" => "Từ chối",
+            "CANCELED" or "CANCELLED" => "Đã hủy",
+            _ => trimmed
+        };
+    }
+
+    private static string LocalizeTransactionReason(string? rawReason)
+    {
+        var trimmed = (rawReason ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(trimmed) || trimmed == "-")
+        {
+            return "-";
+        }
+
+        return trimmed.ToLowerInvariant() switch
+        {
+            "manual_lock" or "admin_lock" => "Khóa máy từ quản trị",
+            "client_logout" or "member_logout" => "Hội viên đăng xuất",
+            "guest_logout" => "Khách kết thúc phiên",
+            "auto_offline" or "offline_timeout" => "Tự đóng do mất kết nối",
+            "balance_depleted" or "out_of_balance" or "out_of_time" => "Hết giờ / hết số dư",
+            "transferred" or "pc_transfer" => "Chuyển sang máy khác",
+            "pay_all_services" => "Thanh toán toàn bộ dịch vụ",
+            "pay_selected_services" => "Thanh toán món dịch vụ đã chọn",
+            "tra lai tai quan" => "Hoàn tiền tại quầy",
+            _ => trimmed
         };
     }
 
@@ -1140,8 +1311,8 @@ public partial class MainWindow : Window
     {
         var confirm = MessageBox.Show(
             this,
-            "Ban co chac muon xoa log an toan?\nChi xoa nhom log van hanh, khong xoa log tai chinh/thanh toan.",
-            "Xoa log an toan",
+            "Bạn có chắc muốn xóa log an toàn?\nChỉ xóa nhóm log vận hành, không xóa log tài chính/thanh toán.",
+            "Xóa log an toàn",
             MessageBoxButton.YesNo,
             MessageBoxImage.Warning);
         if (confirm != MessageBoxResult.Yes)
@@ -1156,7 +1327,7 @@ public partial class MainWindow : Window
             {
                 MessageBox.Show(
                     this,
-                    $"Xoa log an toan that bai ({(int)response.StatusCode}).",
+                    $"Xóa log an toàn thất bại ({(int)response.StatusCode}).",
                     "Server Admin",
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
@@ -1168,12 +1339,12 @@ public partial class MainWindow : Window
 
             InvalidateSystemLogsCache();
             _systemLogRows.Clear();
-            SystemLogInfoTextBlock.Text = $"Da xoa {deletedCount} dong log an toan - Cap nhat luc {DateTime.Now:HH:mm:ss}";
+            SystemLogInfoTextBlock.Text = $"Đã xóa {deletedCount} dòng log an toàn - Cập nhật lúc {DateTime.Now:HH:mm:ss}";
             await RefreshSystemLogsAsync(forceRefresh: true);
 
             MessageBox.Show(
                 this,
-                $"Da xoa {deletedCount} dong log an toan.\nLog quan trong van duoc giu lai.",
+                $"Đã xóa {deletedCount} dòng log an toàn.\nLog quan trọng vẫn được giữ lại.",
                 "Server Admin",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
@@ -1182,7 +1353,7 @@ public partial class MainWindow : Window
         {
             MessageBox.Show(
                 this,
-                $"Khong the xoa log an toan: {ex.Message}",
+                $"Không thể xóa log an toàn: {ex.Message}",
                 "Server Admin",
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
@@ -1196,13 +1367,25 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (IsSystemLogsTabActive())
+        var isSystemTab = IsSystemLogsTabActive();
+        if (isSystemTab)
         {
             await RefreshSystemLogsAsync();
         }
         else if (IsTransactionLogsTabActive())
         {
             await RefreshTransactionLogsAsync();
+        }
+        else if (IsWebsiteLogsTabActive())
+        {
+            await RefreshWebsiteLogsAsync();
+        }
+
+        var hasSystemFilter = !string.IsNullOrWhiteSpace(GetSelectedSystemLogPcId()) ||
+                              !string.IsNullOrWhiteSpace(SystemLogSearchTextBox?.Text);
+        if (!isSystemTab || hasSystemFilter)
+        {
+            await PollBackgroundSystemAlertsAsync();
         }
     }
 
@@ -1216,14 +1399,36 @@ public partial class MainWindow : Window
         await RefreshSystemLogsAsync(forceRefresh: true);
     }
 
-    private void SystemLogMachineFilterComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private async void SystemLogMachineFilterComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!IsLoaded || _isUpdatingSystemLogMachineFilter)
         {
             return;
         }
 
-        ApplySystemLogMachineFilterAndTimeline();
+        await RefreshSystemLogsAsync();
+    }
+
+    private void SystemLogSearchTextBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!IsLoaded)
+        {
+            return;
+        }
+
+        _systemLogSearchDebounceTimer.Stop();
+        _systemLogSearchDebounceTimer.Start();
+    }
+
+    private async void SystemLogSearchDebounceTimer_Tick(object? sender, EventArgs e)
+    {
+        _systemLogSearchDebounceTimer.Stop();
+        if (!IsLoaded)
+        {
+            return;
+        }
+
+        await RefreshSystemLogsAsync();
     }
 
     private async void QuickRefreshAllDataButton_Click(object sender, RoutedEventArgs e)
@@ -1275,6 +1480,60 @@ public partial class MainWindow : Window
         }
 
         await RefreshTransactionLogsAsync();
+    }
+
+    private async void TransactionTypeFilterComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded || !_transactionReportInitialized)
+        {
+            return;
+        }
+
+        await RefreshTransactionLogsAsync();
+    }
+
+    private void TransactionSearchTextBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!IsLoaded || !_transactionReportInitialized)
+        {
+            return;
+        }
+
+        _transactionSearchDebounceTimer.Stop();
+        _transactionSearchDebounceTimer.Start();
+    }
+
+    private async void TransactionSearchDebounceTimer_Tick(object? sender, EventArgs e)
+    {
+        _transactionSearchDebounceTimer.Stop();
+        if (!IsLoaded || !_transactionReportInitialized)
+        {
+            return;
+        }
+
+        await RefreshTransactionLogsAsync();
+    }
+
+    private async void ShowZeroSessionsCheckBox_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded || !_transactionReportInitialized)
+        {
+            return;
+        }
+
+        await RefreshTransactionLogsAsync();
+    }
+
+    private string GetSelectedTransactionTypeFilter()
+    {
+        if (TransactionTypeFilterComboBox?.SelectedItem is ComboBoxItem item &&
+            item.Tag is string value &&
+            !string.IsNullOrWhiteSpace(value))
+        {
+            return value.Trim().ToUpperInvariant();
+        }
+
+        return "ALL";
     }
 
     private string GetSelectedRevenuePeriod()
@@ -1329,6 +1588,19 @@ public partial class MainWindow : Window
                 0,
                 DateTimeKind.Local);
             return (start, start.AddMonths(1));
+        }
+
+        if (period == "year")
+        {
+            var start = new DateTime(
+                anchorDate.Year,
+                1,
+                1,
+                0,
+                0,
+                0,
+                DateTimeKind.Local);
+            return (start, start.AddYears(1));
         }
 
         return (startOfDay, startOfDay.AddDays(1));

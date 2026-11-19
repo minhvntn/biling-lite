@@ -34,7 +34,7 @@ public partial class MainWindow : Window
 
             WebsiteLogsEnabledCheckBox.IsChecked = response.Enabled;
             WebsiteLogsStatusTextBlock.Text =
-                $"Cài đặt hiện tại: {(response.Enabled ? "Đang bật" : "Đang tắt")} - cập nhật {FormatDateTime(response.UpdatedAt)} bởi {response.UpdatedBy}.";
+                $"Cài đặt hiện tại: {(response.Enabled ? "Đang bật" : "Đang tắt")} - cập nhật {FormatDateTime(response.UpdatedAt)} bởi {FormatWebsiteLogActor(response.UpdatedBy)}.";
             WebsiteLogsStatusTextBlock.Foreground = Brushes.DarkGreen;
         }
         catch
@@ -70,8 +70,9 @@ public partial class MainWindow : Window
 
             var payload = await response.Content.ReadFromJsonAsync<WebsiteLogSettingsResponse>(JsonOptions());
             var updatedAtText = payload is null ? DateTime.Now.ToString("dd-MM-yyyy HH:mm:ss") : FormatDateTime(payload.UpdatedAt);
+            var updatedByText = FormatWebsiteLogActor(payload?.UpdatedBy);
             WebsiteLogsStatusTextBlock.Text =
-                $"Đã lưu cài đặt nhật ký website: {(enabled ? "Bật" : "Tắt")} - cập nhật {updatedAtText}.";
+                $"Đã lưu cài đặt nhật ký website: {(enabled ? "Bật" : "Tắt")} - cập nhật {updatedAtText} bởi {updatedByText}.";
             WebsiteLogsStatusTextBlock.Foreground = Brushes.DarkGreen;
         }
         catch (Exception ex)
@@ -82,6 +83,36 @@ public partial class MainWindow : Window
     }
 
     private async Task RefreshWebsiteLogsAsync(bool forceRefresh = false)
+    {
+        if (_isRefreshingWebsiteLogs)
+        {
+            _pendingWebsiteLogsRefresh = true;
+            _pendingWebsiteLogsForceRefresh |= forceRefresh;
+            return;
+        }
+
+        _isRefreshingWebsiteLogs = true;
+        try
+        {
+            var currentForce = forceRefresh;
+            do
+            {
+                _pendingWebsiteLogsRefresh = false;
+                currentForce |= _pendingWebsiteLogsForceRefresh;
+                _pendingWebsiteLogsForceRefresh = false;
+
+                await RefreshWebsiteLogsCoreAsync(currentForce);
+                currentForce = false;
+            }
+            while (_pendingWebsiteLogsRefresh);
+        }
+        finally
+        {
+            _isRefreshingWebsiteLogs = false;
+        }
+    }
+
+    private async Task RefreshWebsiteLogsCoreAsync(bool forceRefresh)
     {
         try
         {
@@ -173,8 +204,47 @@ public partial class MainWindow : Window
             Domain = string.IsNullOrWhiteSpace(item.Domain) ? "-" : item.Domain,
             Url = string.IsNullOrWhiteSpace(item.Url) ? "-" : item.Url,
             Title = string.IsNullOrWhiteSpace(item.Title) ? "-" : item.Title,
-            Browser = string.IsNullOrWhiteSpace(item.Browser) ? "-" : item.Browser,
+            Browser = FormatBrowserSource(item.Browser),
             VisitedAtText = FormatDateTime(visitedAt),
+        };
+    }
+
+    private static string FormatWebsiteLogActor(string? updatedBy)
+    {
+        var trimmed = (updatedBy ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(trimmed) ||
+            string.Equals(trimmed, "admin.desktop", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "admin", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Quản trị viên";
+        }
+
+        if (string.Equals(trimmed, "system", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Hệ thống";
+        }
+
+        return trimmed.Replace("admin.desktop", "Quản trị viên", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string FormatBrowserSource(string? browserRaw)
+    {
+        var trimmed = (browserRaw ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(trimmed) || trimmed == "-")
+        {
+            return "-";
+        }
+
+        return trimmed.ToLowerInvariant() switch
+        {
+            "edge" or "msedge" or "microsoft edge" => "Microsoft Edge",
+            "chrome" or "google chrome" => "Google Chrome",
+            "coccoc" or "coc_coc" or "cốc cốc" => "Cốc Cốc",
+            "brave" => "Brave",
+            "firefox" or "mozilla firefox" => "Firefox",
+            "opera" or "opera gx" => "Opera",
+            "window" or "window_title" or "window-title" or "active-window" => "Cửa sổ trình duyệt",
+            _ => trimmed
         };
     }
 
@@ -347,7 +417,7 @@ public partial class MainWindow : Window
     private async void ReloadWebsiteLogSettingsButton_Click(object sender, RoutedEventArgs e)
     {
         await LoadWebsiteLogSettingsAsync();
-        await RefreshWebsiteLogsAsync();
+        await RefreshWebsiteLogsAsync(forceRefresh: true);
     }
 
     private async void SaveWebsiteLogSettingsButton_Click(object sender, RoutedEventArgs e) => await SaveWebsiteLogSettingsAsync();
@@ -362,8 +432,20 @@ public partial class MainWindow : Window
         await RefreshWebsiteLogsAsync();
     }
 
-    private async void WebsiteLogSearchTextBox_TextChanged(object sender, TextChangedEventArgs e)
+    private void WebsiteLogSearchTextBox_TextChanged(object sender, TextChangedEventArgs e)
     {
+        if (!IsLoaded || !_websiteLogFiltersInitialized)
+        {
+            return;
+        }
+
+        _websiteLogSearchDebounceTimer.Stop();
+        _websiteLogSearchDebounceTimer.Start();
+    }
+
+    private async void WebsiteLogSearchDebounceTimer_Tick(object? sender, EventArgs e)
+    {
+        _websiteLogSearchDebounceTimer.Stop();
         if (!IsLoaded || !_websiteLogFiltersInitialized)
         {
             return;

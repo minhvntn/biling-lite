@@ -1,6 +1,5 @@
 import { Type } from 'class-transformer';
 import {
-  IsDateString,
   IsInt,
   IsOptional,
   IsString,
@@ -23,18 +22,18 @@ export class QueryWebsiteLogsDto {
   search?: string;
 
   @IsOptional()
-  @IsDateString()
+  @IsString()
   from?: string;
 
   @IsOptional()
-  @IsDateString()
+  @IsString()
   to?: string;
 
   @IsOptional()
   @Type(() => Number)
   @IsInt()
-  @Min(20)
-  @Max(1000)
+  @Min(1)
+  @Max(5000)
   limit?: number;
 }
 

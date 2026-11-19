@@ -38,6 +38,9 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _membersAutoRefreshTimer = new();
     private readonly DispatcherTimer _machineSearchDebounceTimer = new();
     private readonly DispatcherTimer _memberSearchDebounceTimer = new();
+    private readonly DispatcherTimer _transactionSearchDebounceTimer = new();
+    private readonly DispatcherTimer _systemLogSearchDebounceTimer = new();
+    private readonly DispatcherTimer _websiteLogSearchDebounceTimer = new();
     private readonly DispatcherTimer _memberModalAutoCloseTimer = new();
 
     private readonly ObservableCollection<MachineRow> _machineRows = new();
@@ -72,6 +75,15 @@ public partial class MainWindow : Window
     private string? _selectedServiceItemId;
     private bool _isRefreshingMachines;
     private bool _isRefreshingSystemLogs;
+    private bool _pendingSystemLogsRefresh;
+    private bool _pendingSystemLogsForceRefresh;
+    private bool _isRefreshingTransactionLogs;
+    private bool _pendingTransactionLogsRefresh;
+    private bool _isRefreshingWebsiteLogs;
+    private bool _pendingWebsiteLogsRefresh;
+    private bool _pendingWebsiteLogsForceRefresh;
+    private bool _isPollingBackgroundAlerts;
+    private DateTime _lastBackgroundAlertPollUtc = DateTime.MinValue;
     private bool _isRefreshingMembersAuto;
     private bool _fontSizeInitialized;
     private bool _fontFamilyInitialized;
@@ -91,6 +103,8 @@ public partial class MainWindow : Window
     private bool _vpnEnabled = true;
     private string _vpnLocalInstallerPath = @"D:\Games\Tools\Cloudflare_WARP_Release-x64.msi";
     private string _vpnDownloadUrl = "https://1111-releases.cloudflareclient.com/windows/Cloudflare_WARP_Release-x64.msi";
+    private bool _ramCleanerEnabled = true;
+    private bool _autoCleanRamOnLock = true;
     private string _lockScreenBackgroundMode = "none";
     private string _lockScreenBackgroundUrl = string.Empty;
     private bool _webFilterSettingsInitialized;
@@ -132,7 +146,7 @@ public partial class MainWindow : Window
     private string _membersCacheKey = string.Empty;
     private MemberListResponse? _membersCacheResponse;
     private DateTime _membersCacheAtUtc = DateTime.MinValue;
-    private int _systemLogsCacheLimit = -1;
+    private string _systemLogsCacheKey = string.Empty;
     private SystemEventsResponse? _systemLogsCacheResponse;
     private DateTime _systemLogsCacheAtUtc = DateTime.MinValue;
     private List<SystemEventItem> _latestSystemEventItems = new();
@@ -361,6 +375,15 @@ public partial class MainWindow : Window
             _memberSearchDebounceTimer.Interval = TimeSpan.FromMilliseconds(300);
             _memberSearchDebounceTimer.Tick += MemberSearchDebounceTimer_Tick;
 
+            _transactionSearchDebounceTimer.Interval = TimeSpan.FromMilliseconds(300);
+            _transactionSearchDebounceTimer.Tick += TransactionSearchDebounceTimer_Tick;
+
+            _systemLogSearchDebounceTimer.Interval = TimeSpan.FromMilliseconds(300);
+            _systemLogSearchDebounceTimer.Tick += SystemLogSearchDebounceTimer_Tick;
+
+            _websiteLogSearchDebounceTimer.Interval = TimeSpan.FromMilliseconds(300);
+            _websiteLogSearchDebounceTimer.Tick += WebsiteLogSearchDebounceTimer_Tick;
+
             _machinesTimer.Interval = TimeSpan.FromSeconds(Math.Max(2, _settings.MachineRefreshSeconds));
             _machinesTimer.Tick += MachinesTimer_Tick;
             _machinesTimer.Start();
@@ -491,6 +514,7 @@ public partial class MainWindow : Window
             if (SystemGamesMenuItem != null) SystemGamesMenuItem.Visibility = Visibility.Collapsed;
             if (SystemBlockMenuItem != null) SystemBlockMenuItem.Visibility = Visibility.Collapsed;
             if (SystemComboMenuItem != null) SystemComboMenuItem.Visibility = Visibility.Collapsed;
+            if (SystemCleanServerRamMenuItem != null) SystemCleanServerRamMenuItem.Visibility = Visibility.Collapsed;
             
             // Hide sensitive financial info
             StatTotalTopupCardBorder.Visibility = Visibility.Collapsed;
@@ -700,6 +724,7 @@ public partial class MainWindow : Window
             if (SystemGamesMenuItem != null) SystemGamesMenuItem.Visibility = Visibility.Visible;
             if (SystemBlockMenuItem != null) SystemBlockMenuItem.Visibility = Visibility.Visible;
             if (SystemComboMenuItem != null) SystemComboMenuItem.Visibility = Visibility.Visible;
+            if (SystemCleanServerRamMenuItem != null) SystemCleanServerRamMenuItem.Visibility = Visibility.Visible;
 
             // Áp dụng giới hạn vai trò nhân viên nếu có
             ApplyUserRoleRestrictions();
@@ -815,6 +840,9 @@ public partial class MainWindow : Window
         _membersAutoRefreshTimer.Stop();
         _machineSearchDebounceTimer.Stop();
         _memberSearchDebounceTimer.Stop();
+        _transactionSearchDebounceTimer.Stop();
+        _systemLogSearchDebounceTimer.Stop();
+        _websiteLogSearchDebounceTimer.Stop();
         ShutdownGuestLoginNotifications();
         ShutdownRealtimeMachineRefreshBridge();
         _httpClient.Dispose();
@@ -1168,7 +1196,7 @@ public partial class MainWindow : Window
     private void InvalidateSystemLogsCache()
     {
         _systemLogsCacheAtUtc = DateTime.MinValue;
-        _systemLogsCacheLimit = -1;
+        _systemLogsCacheKey = string.Empty;
         _systemLogsCacheResponse = null;
     }
 

@@ -426,6 +426,8 @@ public sealed class ClientRuntimeSettingsResponse
     public bool VpnEnabled { get; set; } = true;
     public string? VpnLocalInstallerPath { get; set; }
     public string? VpnDownloadUrl { get; set; }
+    public bool RamCleanerEnabled { get; set; } = true;
+    public bool AutoCleanRamOnLock { get; set; } = true;
     public bool DesktopWallpaperEnabled { get; set; }
     public string? DesktopWallpaperUrl { get; set; }
     public string? DesktopWallpaperStyle { get; set; }
@@ -708,6 +710,7 @@ public sealed class SystemEventItem
     public string Id { get; set; } = string.Empty;
     public string Source { get; set; } = string.Empty;
     public string EventType { get; set; } = string.Empty;
+    public string? PcId { get; set; }
     public string? PcName { get; set; }
     public string? AgentId { get; set; }
     public object? Payload { get; set; }
@@ -717,12 +720,21 @@ public sealed class SystemEventItem
 public sealed class SystemLogRow
 {
     public string CreatedAtText { get; set; } = "-";
+    public string SourceCode { get; set; } = string.Empty;
     public string Source { get; set; } = "-";
     public string EventType { get; set; } = "-";
     public string PcText { get; set; } = "-";
     public string PayloadText { get; set; } = "-";
 
-    public string SourceBg => Source?.ToUpperInvariant() switch
+    private string NormalizedSourceKey => (string.IsNullOrWhiteSpace(SourceCode) ? Source : SourceCode)?.Trim().ToUpperInvariant() switch
+    {
+        "SERVER" or "HỆ THỐNG" => "SERVER",
+        "CLIENT" or "MÁY TRẠM" => "CLIENT",
+        "ADMIN" or "QUẢN TRỊ" => "ADMIN",
+        _ => string.Empty
+    };
+
+    public string SourceBg => NormalizedSourceKey switch
     {
         "SERVER" => "#F5F3FF",
         "CLIENT" => "#EFF6FF",
@@ -730,7 +742,7 @@ public sealed class SystemLogRow
         _ => "#F1F5F9"
     };
 
-    public string SourceFg => Source?.ToUpperInvariant() switch
+    public string SourceFg => NormalizedSourceKey switch
     {
         "SERVER" => "#7C3AED",
         "CLIENT" => "#2563EB",
@@ -738,7 +750,7 @@ public sealed class SystemLogRow
         _ => "#475569"
     };
 
-    public string SourceBorder => Source?.ToUpperInvariant() switch
+    public string SourceBorder => NormalizedSourceKey switch
     {
         "SERVER" => "#DDD6FE",
         "CLIENT" => "#BFDBFE",
@@ -775,6 +787,7 @@ public sealed class SystemLogRow
         if (eventText.Contains("Chốt phiên", StringComparison.OrdinalIgnoreCase)) return "✅";
         if (eventText.Contains("Chuyển máy", StringComparison.OrdinalIgnoreCase)) return "🔄";
         if (eventText.Contains("dịch vụ", StringComparison.OrdinalIgnoreCase)) return "🍜";
+        if (eventText.Contains("Combo", StringComparison.OrdinalIgnoreCase)) return "🎫";
         if (eventText.Contains("nạp tiền", StringComparison.OrdinalIgnoreCase) ||
             eventText.Contains("trả trước", StringComparison.OrdinalIgnoreCase))
             return "💳";
@@ -788,6 +801,7 @@ public sealed class SystemLogRow
             eventText.Contains("Kết nối máy", StringComparison.OrdinalIgnoreCase))
             return "🖥️";
         if (eventText.Contains("Bật máy", StringComparison.OrdinalIgnoreCase)) return "🔌";
+        if (eventText.Contains("RAM", StringComparison.OrdinalIgnoreCase)) return "🧹";
         if (eventText.Contains("màn hình", StringComparison.OrdinalIgnoreCase)) return "📸";
         if (eventText.Contains("lệnh", StringComparison.OrdinalIgnoreCase)) return "⚡";
         if (eventText.Contains("web", StringComparison.OrdinalIgnoreCase)) return "🌐";
@@ -802,13 +816,50 @@ public sealed class SystemLogRow
 public sealed class MachineTimelineRow
 {
     public string TimeText { get; set; } = "-";
+    public string PcText { get; set; } = string.Empty;
     public string EventText { get; set; } = "-";
     public string DetailsText { get; set; } = "-";
 
+    public bool HasPc => !string.IsNullOrWhiteSpace(PcText) && PcText != "-";
     public string DatePart => TimeText.Contains(' ') ? TimeText.Split(' ')[0] : TimeText;
     public string TimePart => TimeText.Contains(' ') ? TimeText.Split(' ')[1] : "";
 
     public string EventIcon => SystemLogRow.ResolveEventIcon(EventText, "🔹");
+}
+
+public sealed class TransactionReportResponse
+{
+    public string Period { get; set; } = string.Empty;
+    public string AnchorDate { get; set; } = string.Empty;
+    public string PeriodLabel { get; set; } = string.Empty;
+    public string RangeStart { get; set; } = string.Empty;
+    public string RangeEndExclusive { get; set; } = string.Empty;
+    public decimal TotalTopupAmount { get; set; }
+    public decimal TotalSessionAmount { get; set; }
+    public decimal TotalServiceAmount { get; set; }
+    public decimal TotalGrand { get; set; }
+    public int TotalCount { get; set; }
+    public int HiddenZeroSessionCount { get; set; }
+    public List<TransactionReportItemDto> Items { get; set; } = new();
+}
+
+public sealed class TransactionReportItemDto
+{
+    public string Id { get; set; } = string.Empty;
+    public string TransactionType { get; set; } = string.Empty;
+    public string TypeLabel { get; set; } = string.Empty;
+    public string PcName { get; set; } = string.Empty;
+    public string AgentId { get; set; } = string.Empty;
+    public string? StartedAt { get; set; }
+    public string? EndedAt { get; set; }
+    public int? BillableMinutes { get; set; }
+    public decimal Amount { get; set; }
+    public decimal DisplayAmount { get; set; }
+    public bool IsNegative { get; set; }
+    public bool IsNonRevenue { get; set; }
+    public string StatusLabel { get; set; } = string.Empty;
+    public string ReasonLabel { get; set; } = string.Empty;
+    public string CreatedAt { get; set; } = string.Empty;
 }
 
 public sealed class SessionsListResponse
@@ -831,7 +882,7 @@ public sealed class SessionItem
 public sealed class SessionLogRow
 {
     public string TransactionType { get; set; } = "SESSION";
-    public string TypeLabel { get; set; } = "Phiên máy";
+    public string TypeLabel { get; set; } = "Giờ chơi";
     public string TypeIcon { get; set; } = "🖥";
     public string TypeBg { get; set; } = "#EFF6FF";
     public string TypeFg { get; set; } = "#2563EB";
@@ -843,45 +894,123 @@ public sealed class SessionLogRow
     public string EndedAtText { get; set; } = "-";
     public string BillableMinutesText { get; set; } = "-";
     public decimal AmountRaw { get; set; }
+    public decimal DisplayAmountRaw { get; set; }
+    public bool IsNegative { get; set; }
+    public bool IsNonRevenue { get; set; }
     public string AmountText { get; set; } = "0";
-    public string AmountDisplay => AmountRaw > 0 ? $"+{AmountText}" : AmountText;
-    public string AmountFg => TransactionType.StartsWith("TOPUP") && AmountRaw > 0 ? "#059669" : (AmountRaw < 0 ? "#DC2626" : (AmountRaw == 0 ? "#64748B" : "#2563EB"));
+
+    private decimal EffectiveMagnitude => Math.Abs(DisplayAmountRaw != 0 ? DisplayAmountRaw : AmountRaw);
+
+    public string AmountDisplay
+    {
+        get
+        {
+            var mag = EffectiveMagnitude;
+            if (mag == 0)
+            {
+                return "0";
+            }
+
+            var formatted = mag.ToString("N0", CultureInfo.InvariantCulture);
+            if (IsNegative || DisplayAmountRaw < 0 || AmountRaw < 0)
+            {
+                return $"-{formatted}";
+            }
+
+            if (string.Equals(TransactionType, "GIFT", StringComparison.OrdinalIgnoreCase) ||
+                (IsNonRevenue && (TypeLabel.Contains("Khuyến mãi", StringComparison.OrdinalIgnoreCase) ||
+                                  TypeLabel.Contains("Tặng", StringComparison.OrdinalIgnoreCase))))
+            {
+                return $"+{formatted} (KM)";
+            }
+
+            if (IsNonRevenue)
+            {
+                return formatted;
+            }
+
+            return $"+{formatted}";
+        }
+    }
+
+    public string AmountFg
+    {
+        get
+        {
+            var mag = EffectiveMagnitude;
+            if (IsNegative || DisplayAmountRaw < 0 || AmountRaw < 0)
+            {
+                return "#DC2626";
+            }
+
+            if (string.Equals(TransactionType, "GIFT", StringComparison.OrdinalIgnoreCase) || (IsNonRevenue && mag > 0))
+            {
+                return "#D97706";
+            }
+
+            if (mag == 0)
+            {
+                return "#64748B";
+            }
+
+            return "#059669";
+        }
+    }
+
     public string Status { get; set; } = "-";
     public string ClosedReason { get; set; } = "-";
     public DateTime CreatedAt { get; set; } = DateTime.MinValue;
 
-    public string StatusBg => Status?.ToUpperInvariant() switch
+    private string NormalizedStatusBucket
     {
-        "ACTIVE" => "#ECFDF5",
-        "RUNNING" => "#ECFDF5",
-        "COMPLETED" => "#ECFDF5",
-        "APPROVED" => "#ECFDF5",
-        "PENDING" => "#FEF3C7",
-        "REJECTED" => "#FEF2F2",
+        get
+        {
+            var s = (Status ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(s)) return "DEFAULT";
+            var upper = s.ToUpperInvariant();
+            if (upper is "PENDING" || s.Contains("Chờ", StringComparison.OrdinalIgnoreCase))
+                return "WARNING";
+            if (upper is "REJECTED" or "CANCELED" or "FAILED" ||
+                s.Contains("Từ chối", StringComparison.OrdinalIgnoreCase) ||
+                s.Contains("Hủy", StringComparison.OrdinalIgnoreCase) ||
+                s.Contains("Lỗi", StringComparison.OrdinalIgnoreCase))
+                return "DANGER";
+            if (upper is "ACTIVE" or "RUNNING" or "COMPLETED" or "APPROVED" or "PAID" ||
+                s.Contains("Hoàn tất", StringComparison.OrdinalIgnoreCase) ||
+                s.Contains("Đã duyệt", StringComparison.OrdinalIgnoreCase) ||
+                s.Contains("Đã thu", StringComparison.OrdinalIgnoreCase) ||
+                s.Contains("Thành công", StringComparison.OrdinalIgnoreCase) ||
+                s.Contains("Đang", StringComparison.OrdinalIgnoreCase))
+                return "SUCCESS";
+            if (upper is "CLOSED" || s.Contains("Đã đóng", StringComparison.OrdinalIgnoreCase))
+                return "CLOSED";
+            return "DEFAULT";
+        }
+    }
+
+    public string StatusBg => NormalizedStatusBucket switch
+    {
+        "SUCCESS" => "#ECFDF5",
+        "WARNING" => "#FEF3C7",
+        "DANGER" => "#FEF2F2",
         "CLOSED" => "#F8FAFC",
         _ => "#F1F5F9"
     };
 
-    public string StatusFg => Status?.ToUpperInvariant() switch
+    public string StatusFg => NormalizedStatusBucket switch
     {
-        "ACTIVE" => "#15803D",
-        "RUNNING" => "#15803D",
-        "COMPLETED" => "#059669",
-        "APPROVED" => "#059669",
-        "PENDING" => "#D97706",
-        "REJECTED" => "#DC2626",
+        "SUCCESS" => "#059669",
+        "WARNING" => "#D97706",
+        "DANGER" => "#DC2626",
         "CLOSED" => "#475569",
         _ => "#64748B"
     };
 
-    public string StatusBorder => Status?.ToUpperInvariant() switch
+    public string StatusBorder => NormalizedStatusBucket switch
     {
-        "ACTIVE" => "#A7F3D0",
-        "RUNNING" => "#A7F3D0",
-        "COMPLETED" => "#A7F3D0",
-        "APPROVED" => "#A7F3D0",
-        "PENDING" => "#FDE68A",
-        "REJECTED" => "#FECACA",
+        "SUCCESS" => "#A7F3D0",
+        "WARNING" => "#FDE68A",
+        "DANGER" => "#FECACA",
         "CLOSED" => "#E2E8F0",
         _ => "#CBD5E1"
     };
@@ -1072,6 +1201,7 @@ public sealed class PcServiceOrderDto
     public string CreatedBy { get; set; } = string.Empty;
     public string CreatedAt { get; set; } = string.Empty;
     public bool IsPaid { get; set; }
+    public bool IsAcknowledged { get; set; }
     public ServiceItemDto ServiceItem { get; set; } = new();
 }
 
@@ -1100,6 +1230,15 @@ public sealed class CaptureScreenshotRequestResponse
     public string? Reason { get; set; }
     public string? RequestId { get; set; }
     public string? SentAt { get; set; }
+}
+
+public sealed class CleanRamRequestResponse
+{
+    public bool? Ok { get; set; }
+    public string? Reason { get; set; }
+    public string? RequestId { get; set; }
+    public string? SentAt { get; set; }
+    public string? Message { get; set; }
 }
 
 public sealed class LatestPcScreenshotResponse
@@ -1876,9 +2015,15 @@ public sealed class TaxReportResponse
     public string PeriodLabel { get; set; } = "";
     public string StartDate { get; set; } = "";
     public string EndDate { get; set; } = "";
+    public string StartDateDisplay { get; set; } = "";
+    public string EndDateDisplay { get; set; } = "";
     public double TaxRatio { get; set; } = 100;
     public double VatRate { get; set; } = 5;
     public double PitRate { get; set; } = 2;
+    public double ServiceVatRate { get; set; } = 3;
+    public double ServicePitRate { get; set; } = 1.5;
+    public decimal TotalActualGuestPlaytime { get; set; }
+    public decimal TotalActualMemberTopup { get; set; }
     public decimal TotalActualPlaytime { get; set; }
     public decimal TotalActualService { get; set; }
     public decimal TotalActualRevenue { get; set; }
@@ -1897,6 +2042,8 @@ public sealed class TaxReportDailyItemResponse
     public string Date { get; set; } = "";
     public string DayOfWeek { get; set; } = "";
     public int SessionCount { get; set; }
+    public decimal ActualGuestPlaytime { get; set; }
+    public decimal ActualMemberTopup { get; set; }
     public decimal ActualPlaytime { get; set; }
     public decimal ActualService { get; set; }
     public decimal ActualTotal { get; set; }
@@ -1914,6 +2061,8 @@ public sealed class TaxReportDailyRow
     public string DateText { get; set; } = "-";
     public string DayOfWeekText { get; set; } = "-";
     public int SessionCount { get; set; }
+    public decimal ActualGuestPlaytimeRevenue { get; set; }
+    public decimal ActualMemberTopupRevenue { get; set; }
     public decimal ActualPlaytimeRevenue { get; set; }
     public decimal ActualServiceRevenue { get; set; }
     public decimal ActualTotalRevenue => ActualPlaytimeRevenue + ActualServiceRevenue;
@@ -1924,6 +2073,8 @@ public sealed class TaxReportDailyRow
     public decimal PitAmount { get; set; }
     public decimal TotalTaxAmount => VatAmount + PitAmount;
 
+    public string ActualMemberTopupText => ActualMemberTopupRevenue.ToString("N0", CultureInfo.InvariantCulture);
+    public string ActualGuestPlaytimeText => ActualGuestPlaytimeRevenue.ToString("N0", CultureInfo.InvariantCulture);
     public string ActualPlaytimeText => ActualPlaytimeRevenue.ToString("N0", CultureInfo.InvariantCulture);
     public string ActualServiceText => ActualServiceRevenue.ToString("N0", CultureInfo.InvariantCulture);
     public string ActualTotalText => ActualTotalRevenue.ToString("N0", CultureInfo.InvariantCulture);

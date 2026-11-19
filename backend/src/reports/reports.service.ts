@@ -1,8 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, OnModuleInit } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
+import { ClosedReason, EventSource, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
-type RevenuePeriod = 'day' | 'week' | 'month';
+type RevenuePeriod = 'day' | 'week' | 'month' | 'year';
 type DashboardPeriod = 'week' | 'month' | 'year';
 type PcRevenuePeriod = 'day' | 'week' | 'month' | 'year';
 
@@ -28,8 +29,52 @@ type DbStorageHistoryPoint = {
   sizeBytes: number;
 };
 
+type EffectiveClosedSession = {
+  id: string;
+  pcId: string;
+  pcName: string;
+  agentId: string;
+  startedAt: Date;
+  endedAt: Date | null;
+  durationSeconds: number | null;
+  billableMinutes: number | null;
+  rawAmount: number;
+  effectiveAmount: number;
+  closedReason: ClosedReason | null;
+  ownerKind: 'GUEST' | 'VIP' | 'MEMBER' | 'ADMIN';
+  memberUsername: string | null;
+  guestPrepaidAmount: number;
+};
+
+export type TransactionReportType =
+  | 'SESSION'
+  | 'TOPUP'
+  | 'SERVICE'
+  | 'WITHDRAW'
+  | 'ADJUST'
+  | 'GIFT'
+  | 'TRANSFER';
+
+export type TransactionReportItem = {
+  id: string;
+  transactionType: TransactionReportType;
+  typeLabel: string;
+  pcName: string;
+  agentId: string;
+  startedAt: string | null;
+  endedAt: string | null;
+  billableMinutes: number | null;
+  amount: number;
+  displayAmount: number;
+  isNegative: boolean;
+  isNonRevenue: boolean;
+  statusLabel: string;
+  reasonLabel: string;
+  createdAt: string;
+};
+
 @Injectable()
-export class ReportsService {
+export class ReportsService implements OnModuleInit {
   private static readonly WEBSITE_VISIT_EVENT_TYPE = 'website.visit';
   private static readonly WEBSITE_LOG_SETTINGS_EVENT_TYPE = 'website.log.settings';
   private static readonly WEB_FILTER_SETTINGS_EVENT_TYPE = 'web.filter.settings';
@@ -39,6 +84,8 @@ export class ReportsService {
     'backup.created',
     'backup.failed',
     'backup.restored',
+    'pc.ram.clean.requested',
+    'pc.ram.cleaned',
     'pc.registered',
     'pc.screenshot.requested',
     'pc.screenshot.captured',
@@ -49,8 +96,27 @@ export class ReportsService {
   private static readonly SAFE_DELETABLE_SYSTEM_EVENT_PREFIXES = ['command.'] as const;
   private static readonly DB_STORAGE_HISTORY_KEY = 'db.storage.history';
   private static readonly DB_STORAGE_HISTORY_MAX_DAYS = 180;
+  private static readonly UUID_REGEX =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
   constructor(private readonly prisma: PrismaService) {}
+
+  async onModuleInit(): Promise<void> {
+    const indexStatements = [
+      `CREATE INDEX IF NOT EXISTS "idx_sessions_status_ended_at" ON "sessions"("status", "ended_at");`,
+      `CREATE INDEX IF NOT EXISTS "idx_events_log_created_at" ON "events_log"("created_at");`,
+      `CREATE INDEX IF NOT EXISTS "idx_events_log_type_created_at" ON "events_log"("event_type", "created_at");`,
+      `CREATE INDEX IF NOT EXISTS "idx_events_log_pc_created_at" ON "events_log"("pc_id", "created_at");`,
+    ];
+
+    for (const sql of indexStatements) {
+      try {
+        await this.prisma.$executeRawUnsafe(sql);
+      } catch {
+        // Ignore startup index creation errors when DB is unavailable or read-only.
+      }
+    }
+  }
 
   async getDailyRevenue(date?: string) {
     const summary = await this.getRevenueSummary('day', date);
@@ -68,23 +134,12 @@ export class ReportsService {
     const range = this.getRange(period, anchorDate);
 
     const [sessions, paidServiceRecords] = await Promise.all([
-      this.prisma.session.findMany({
-        where: {
-          status: 'CLOSED',
-          endedAt: {
-            gte: range.start,
-            lt: range.endExclusive,
-          },
-        },
-        select: {
-          amount: true,
-        },
-      }),
+      this.computeEffectiveClosedSessions(range),
       this.getPaidServiceOrderRecords(range),
     ]);
 
     const sessionAmount = sessions.reduce((total, item) => {
-      return total + Number(item.amount ?? 0);
+      return total + item.effectiveAmount;
     }, 0);
     const serviceAmount = paidServiceRecords.reduce((total, item) => {
       return total + item.lineTotal;
@@ -111,25 +166,35 @@ export class ReportsService {
     const anchorDate = this.parseDate(dateRaw);
     const range = this.getPcRevenueRange(period, anchorDate);
 
-    const [paidServiceOrders, pcs] = await Promise.all([
+    const [paidServiceOrders, effectiveSessions, allPcs] = await Promise.all([
       this.getPaidServiceOrderRecords(range),
+      this.computeEffectiveClosedSessions(range),
       this.prisma.pc.findMany({
         select: {
           id: true,
           name: true,
-          sessions: {
-            where: {
-              status: 'CLOSED',
-              endedAt: { gte: range.start, lt: range.endExclusive },
-            },
-            select: {
-              durationSeconds: true,
-              amount: true,
-            },
-          },
         },
       }),
     ]);
+
+    const sessionsByPcId = new Map<
+      string,
+      Array<{ durationSeconds: number | null; amount: number }>
+    >();
+    for (const s of effectiveSessions) {
+      const list = sessionsByPcId.get(s.pcId) ?? [];
+      list.push({
+        durationSeconds: s.durationSeconds,
+        amount: s.effectiveAmount,
+      });
+      sessionsByPcId.set(s.pcId, list);
+    }
+
+    const pcs = allPcs.map((pc) => ({
+      id: pc.id,
+      name: pc.name,
+      sessions: sessionsByPcId.get(pc.id) ?? [],
+    }));
 
     const items = this.buildPcRevenueStats(pcs, paidServiceOrders);
     const totalPlayHours = items.reduce((sum, item) => sum + item.playHours, 0);
@@ -146,25 +211,116 @@ export class ReportsService {
       totalPlayHours: Math.round(totalPlayHours * 10) / 10,
       totalPlaytimeRevenue,
       totalServiceRevenue,
+      totalServiceOrders: paidServiceOrders.length,
       totalRevenue,
       items,
       serverTime: new Date().toISOString(),
     };
   }
 
-  async getSystemEvents(limitRaw?: string) {
-    const limit = this.parseLimit(limitRaw);
-    const events = await this.prisma.eventLog.findMany({
-      where: {
-        eventType: {
-          notIn: [
-            ReportsService.WEBSITE_VISIT_EVENT_TYPE,
-            ReportsService.WEBSITE_LOG_SETTINGS_EVENT_TYPE,
-          ],
+  async getSystemEvents(
+    paramsOrLimit?:
+      | string
+      | {
+          limit?: string;
+          pcId?: string;
+          agentId?: string;
+          source?: string;
+          search?: string;
         },
+  ) {
+    const params =
+      typeof paramsOrLimit === 'string'
+        ? { limit: paramsOrLimit }
+        : (paramsOrLimit ?? {});
+
+    const limit = this.parseLimit(params.limit);
+    const where: Prisma.EventLogWhereInput = {
+      eventType: {
+        notIn: [
+          ReportsService.WEBSITE_VISIT_EVENT_TYPE,
+          ReportsService.WEBSITE_LOG_SETTINGS_EVENT_TYPE,
+        ],
       },
+    };
+
+    const trimmedPcId = params.pcId?.trim();
+    if (trimmedPcId) {
+      if (!ReportsService.UUID_REGEX.test(trimmedPcId)) {
+        return {
+          items: [],
+          total: 0,
+          serverTime: new Date().toISOString(),
+        };
+      }
+      where.pcId = trimmedPcId;
+    }
+
+    const trimmedAgentId = params.agentId?.trim();
+    if (trimmedAgentId) {
+      where.pc = {
+        is: {
+          agentId: {
+            equals: trimmedAgentId,
+            mode: 'insensitive',
+          },
+        },
+      };
+    }
+
+    const trimmedSource = params.source?.trim().toUpperCase();
+    if (
+      trimmedSource &&
+      trimmedSource !== 'ALL' &&
+      (trimmedSource === EventSource.ADMIN ||
+        trimmedSource === EventSource.SERVER ||
+        trimmedSource === EventSource.CLIENT)
+    ) {
+      where.source = trimmedSource as EventSource;
+    }
+
+    const search = params.search?.trim().toLowerCase() ?? '';
+
+    if (!search) {
+      const [events, total] = await Promise.all([
+        this.prisma.eventLog.findMany({
+          where,
+          orderBy: [{ createdAt: 'desc' }],
+          take: limit,
+          include: {
+            pc: {
+              select: {
+                id: true,
+                name: true,
+                agentId: true,
+              },
+            },
+          },
+        }),
+        this.prisma.eventLog.count({ where }),
+      ]);
+
+      return {
+        items: events.map((item) => ({
+          id: item.id,
+          source: item.source,
+          eventType: item.eventType,
+          pcId: item.pcId,
+          pcName: item.pc?.name ?? null,
+          agentId: item.pc?.agentId ?? null,
+          payload: this.sanitizeSystemEventPayload(item.eventType, item.payload),
+          createdAt: item.createdAt.toISOString(),
+        })),
+        total,
+        serverTime: new Date().toISOString(),
+      };
+    }
+
+    const fetchTake = Math.max(limit * 5, 1000);
+    const events = await this.prisma.eventLog.findMany({
+      where,
       orderBy: [{ createdAt: 'desc' }],
-      take: limit,
+      take: fetchTake,
       include: {
         pc: {
           select: {
@@ -176,20 +332,80 @@ export class ReportsService {
       },
     });
 
+    const matched = events
+      .map((item) => {
+        const sanitizedPayload = this.sanitizeSystemEventPayload(
+          item.eventType,
+          item.payload,
+        );
+        return {
+          id: item.id,
+          source: item.source,
+          eventType: item.eventType,
+          pcId: item.pcId,
+          pcName: item.pc?.name ?? null,
+          agentId: item.pc?.agentId ?? null,
+          payload: sanitizedPayload,
+          createdAt: item.createdAt.toISOString(),
+        };
+      })
+      .filter((item) => {
+        const payloadText =
+          item.payload !== null && item.payload !== undefined
+            ? JSON.stringify(item.payload).toLowerCase()
+            : '';
+        return (
+          item.eventType.toLowerCase().includes(search) ||
+          (item.pcName && item.pcName.toLowerCase().includes(search)) ||
+          (item.agentId && item.agentId.toLowerCase().includes(search)) ||
+          item.source.toLowerCase().includes(search) ||
+          payloadText.includes(search)
+        );
+      });
+
     return {
-      items: events.map((item) => ({
-        id: item.id,
-        source: item.source,
-        eventType: item.eventType,
-        pcId: item.pcId,
-        pcName: item.pc?.name ?? null,
-        agentId: item.pc?.agentId ?? null,
-        payload: item.payload,
-        createdAt: item.createdAt.toISOString(),
-      })),
-      total: events.length,
+      items: matched.slice(0, limit),
+      total: matched.length,
       serverTime: new Date().toISOString(),
     };
+  }
+
+  private sanitizeSystemEventPayload(
+    eventType: string,
+    payload: Prisma.JsonValue | null,
+  ): Prisma.JsonValue | null {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      return payload;
+    }
+
+    const record = payload as Record<string, unknown>;
+
+    if (eventType === 'pc.screenshot.captured' && 'imageBase64' in record) {
+      const rest: Record<string, Prisma.JsonValue> = {};
+      for (const [k, v] of Object.entries(record)) {
+        if (k === 'imageBase64') continue;
+        rest[k] = (v as Prisma.JsonValue) ?? null;
+      }
+      return rest;
+    }
+
+    if (
+      eventType === ReportsService.WEB_FILTER_SETTINGS_EVENT_TYPE &&
+      (Array.isArray(record.domains) || Array.isArray(record.blockedDomains))
+    ) {
+      const domainArray = Array.isArray(record.domains)
+        ? record.domains
+        : (record.blockedDomains as unknown[]);
+      const rest: Record<string, Prisma.JsonValue> = {};
+      for (const [k, v] of Object.entries(record)) {
+        if (k === 'domains' || k === 'blockedDomains') continue;
+        rest[k] = (v as Prisma.JsonValue) ?? null;
+      }
+      rest.domainCount = domainArray.length;
+      return rest;
+    }
+
+    return payload;
   }
 
   async clearSystemEvents() {
@@ -320,7 +536,7 @@ export class ReportsService {
 
   private parsePeriod(rawPeriod?: string): RevenuePeriod {
     const value = rawPeriod?.trim().toLowerCase();
-    if (value === 'week' || value === 'month') {
+    if (value === 'week' || value === 'month' || value === 'year') {
       return value;
     }
 
@@ -455,15 +671,27 @@ export class ReportsService {
   }
 
   private parseDate(rawDate?: string): Date {
-    if (!rawDate) {
+    const trimmed = rawDate?.trim();
+    if (!trimmed) {
       return new Date();
     }
 
-    const parsed = new Date(rawDate);
+    const ymdMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+    if (ymdMatch) {
+      const y = Number(ymdMatch[1]);
+      const m = Number(ymdMatch[2]);
+      const d = Number(ymdMatch[3]);
+      const localDate = new Date(y, m - 1, d, 0, 0, 0, 0);
+      if (!Number.isNaN(localDate.getTime())) {
+        return localDate;
+      }
+    }
+
+    const parsed = new Date(trimmed);
     return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
   }
 
-  private getRange(period: RevenuePeriod, anchorDate: Date) {
+  private getRange(period: RevenuePeriod, anchorDate: Date): TimeRange {
     const dayStart = new Date(
       anchorDate.getFullYear(),
       anchorDate.getMonth(),
@@ -496,6 +724,15 @@ export class ReportsService {
       };
     }
 
+    if (period === 'year') {
+      const yearStart = new Date(dayStart.getFullYear(), 0, 1, 0, 0, 0, 0);
+      const yearEnd = new Date(dayStart.getFullYear() + 1, 0, 1, 0, 0, 0, 0);
+      return {
+        start: yearStart,
+        endExclusive: yearEnd,
+      };
+    }
+
     const monthStart = new Date(
       dayStart.getFullYear(),
       dayStart.getMonth(),
@@ -521,15 +758,6 @@ export class ReportsService {
   }
 
   private getPcRevenueRange(period: PcRevenuePeriod, anchorDate: Date): TimeRange {
-    if (period === 'year') {
-      const yearStart = new Date(anchorDate.getFullYear(), 0, 1, 0, 0, 0, 0);
-      const yearEnd = new Date(anchorDate.getFullYear() + 1, 0, 1, 0, 0, 0, 0);
-      return {
-        start: yearStart,
-        endExclusive: yearEnd,
-      };
-    }
-
     return this.getRange(period, anchorDate);
   }
 
@@ -553,17 +781,21 @@ export class ReportsService {
     };
 
     if (period === 'day') {
-      return `Ngay ${toDisplayDate(start)}`;
+      return `Ngày ${toDisplayDate(start)}`;
     }
 
     if (period === 'week') {
       const end = new Date(endExclusive);
       end.setDate(end.getDate() - 1);
-      return `Tuan ${toDisplayDate(start)} den ${toDisplayDate(end)}`;
+      return `Tuần ${toDisplayDate(start)} đến ${toDisplayDate(end)}`;
     }
 
-    const month = `${start.getMonth() + 1}`.padStart(2, '0');
-    return `Thang ${month}-${start.getFullYear()}`;
+    if (period === 'month') {
+      const month = `${start.getMonth() + 1}`.padStart(2, '0');
+      return `Tháng ${month}-${start.getFullYear()}`;
+    }
+
+    return `Năm ${start.getFullYear()}`;
   }
 
   private buildPcRevenuePeriodLabel(
@@ -603,12 +835,12 @@ export class ReportsService {
     const previousRange = this.getPreviousComparableRange(currentRange);
 
     const [
-      currentSessions,
-      previousSessions,
+      currentEffectiveSessions,
+      previousEffectiveSessions,
       currentPaidServiceOrders,
       previousPaidServiceOrders,
       topMemberUsageRows,
-      pcs,
+      allPcs,
       totalMembers,
       vipMembers,
       currentPeriodMembers,
@@ -616,30 +848,8 @@ export class ReportsService {
       currentPeriodVipMembers,
       previousPeriodVipMembers,
     ] = await Promise.all([
-      this.prisma.session.findMany({
-        where: {
-          status: 'CLOSED',
-          endedAt: { gte: currentRange.start, lt: currentRange.endExclusive },
-        },
-        select: {
-          amount: true,
-          durationSeconds: true,
-          startedAt: true,
-          endedAt: true,
-        },
-      }),
-      this.prisma.session.findMany({
-        where: {
-          status: 'CLOSED',
-          endedAt: { gte: previousRange.start, lt: previousRange.endExclusive },
-        },
-        select: {
-          amount: true,
-          durationSeconds: true,
-          startedAt: true,
-          endedAt: true,
-        },
-      }),
+      this.computeEffectiveClosedSessions(currentRange),
+      this.computeEffectiveClosedSessions(previousRange),
       this.getPaidServiceOrderRecords(currentRange),
       this.getPaidServiceOrderRecords(previousRange),
       this.getTopMemberUsageInRange(currentRange),
@@ -647,16 +857,6 @@ export class ReportsService {
         select: {
           id: true,
           name: true,
-          sessions: {
-            where: {
-              status: 'CLOSED',
-              endedAt: { gte: currentRange.start, lt: currentRange.endExclusive },
-            },
-            select: {
-              durationSeconds: true,
-              amount: true,
-            },
-          },
         },
       }),
       this.prisma.member.count(),
@@ -666,6 +866,37 @@ export class ReportsService {
       this.prisma.member.count({ where: { memberType: 'VIP', createdAt: { gte: currentRange.start, lt: currentRange.endExclusive } } }),
       this.prisma.member.count({ where: { memberType: 'VIP', createdAt: { gte: previousRange.start, lt: previousRange.endExclusive } } }),
     ]);
+
+    const currentSessions = currentEffectiveSessions.map((s) => ({
+      amount: s.effectiveAmount,
+      durationSeconds: s.durationSeconds,
+      startedAt: s.startedAt,
+      endedAt: s.endedAt,
+    }));
+    const previousSessions = previousEffectiveSessions.map((s) => ({
+      amount: s.effectiveAmount,
+      durationSeconds: s.durationSeconds,
+      startedAt: s.startedAt,
+      endedAt: s.endedAt,
+    }));
+
+    const currentSessionsByPcId = new Map<
+      string,
+      Array<{ durationSeconds: number | null; amount: number }>
+    >();
+    for (const s of currentEffectiveSessions) {
+      const list = currentSessionsByPcId.get(s.pcId) ?? [];
+      list.push({
+        durationSeconds: s.durationSeconds,
+        amount: s.effectiveAmount,
+      });
+      currentSessionsByPcId.set(s.pcId, list);
+    }
+    const pcs = allPcs.map((pc) => ({
+      id: pc.id,
+      name: pc.name,
+      sessions: currentSessionsByPcId.get(pc.id) ?? [],
+    }));
 
     const playtimeRevenue = currentSessions.reduce(
       (sum, session) => sum + Number(session.amount ?? 0),
@@ -1126,48 +1357,7 @@ export class ReportsService {
         );
     }
 
-    // Fallback for old deployments/data where service.order.paid was not logged.
-    const fallbackOrders = await this.prisma.pcServiceOrder.findMany({
-      where: {
-        createdAt: {
-          gte: range.start,
-          lt: range.endExclusive,
-        },
-      },
-      select: {
-        id: true,
-        createdAt: true,
-        pcId: true,
-        serviceItemId: true,
-        quantity: true,
-        lineTotal: true,
-        pc: {
-          select: {
-            name: true,
-          },
-        },
-        serviceItem: {
-          select: {
-            name: true,
-            category: true,
-          },
-        },
-      },
-    });
-
-    return fallbackOrders
-      .map((order) => ({
-        orderId: order.id,
-        paidAt: order.createdAt,
-        pcId: order.pcId,
-        pcName: order.pc?.name ?? null,
-        serviceItemId: order.serviceItemId,
-        serviceItemName: order.serviceItem.name,
-        serviceItemCategory: order.serviceItem.category,
-        quantity: Math.max(0, order.quantity),
-        lineTotal: Number(order.lineTotal ?? 0),
-      }))
-      .filter((item) => item.quantity > 0 && item.lineTotal > 0);
+    return [];
   }
 
   private buildPcRevenueStats(
@@ -1292,7 +1482,7 @@ export class ReportsService {
       return 200;
     }
 
-    return Math.min(500, Math.max(20, Math.floor(parsed)));
+    return Math.min(1000, Math.max(20, Math.floor(parsed)));
   }
 
   async getPcAnalytics(periodRaw?: string) {
@@ -1357,6 +1547,8 @@ export class ReportsService {
     ratio?: number;
     vatRate?: number;
     pitRate?: number;
+    serviceVatRate?: number;
+    servicePitRate?: number;
   }) {
     const type = (params.type || 'month').toLowerCase();
     const now = new Date();
@@ -1366,65 +1558,91 @@ export class ReportsService {
     const ratio = Math.max(1, Math.min(100, typeof params.ratio === 'number' && !isNaN(params.ratio) ? params.ratio : 100));
     const vatRate = typeof params.vatRate === 'number' && !isNaN(params.vatRate) ? Math.max(0, params.vatRate) : 5;
     const pitRate = typeof params.pitRate === 'number' && !isNaN(params.pitRate) ? Math.max(0, params.pitRate) : 2;
+    const serviceVatRate =
+      typeof params.serviceVatRate === 'number' && !isNaN(params.serviceVatRate)
+        ? Math.max(0, params.serviceVatRate)
+        : 3;
+    const servicePitRate =
+      typeof params.servicePitRate === 'number' && !isNaN(params.servicePitRate)
+        ? Math.max(0, params.servicePitRate)
+        : 1.5;
+
+    const formatDisplayVn = (d: Date) => {
+      const dd = `${d.getDate()}`.padStart(2, '0');
+      const mm = `${d.getMonth() + 1}`.padStart(2, '0');
+      return `${dd}/${mm}/${d.getFullYear()}`;
+    };
 
     let start: Date;
     let endExclusive: Date;
     let periodLabel: string;
 
     if (type === 'quarter') {
-      start = new Date(Date.UTC(year, (quarter - 1) * 3, 1, 0, 0, 0, 0));
-      endExclusive = new Date(Date.UTC(year, quarter * 3, 1, 0, 0, 0, 0));
+      start = new Date(year, (quarter - 1) * 3, 1, 0, 0, 0, 0);
+      endExclusive = new Date(year, quarter * 3, 1, 0, 0, 0, 0);
       periodLabel = `Quý ${quarter}/${year}`;
     } else if (type === 'year') {
-      start = new Date(Date.UTC(year, 0, 1, 0, 0, 0, 0));
-      endExclusive = new Date(Date.UTC(year + 1, 0, 1, 0, 0, 0, 0));
+      start = new Date(year, 0, 1, 0, 0, 0, 0);
+      endExclusive = new Date(year + 1, 0, 1, 0, 0, 0, 0);
       periodLabel = `Năm ${year}`;
     } else if (type === 'custom' && params.startDate && params.endDate) {
-      start = new Date(params.startDate + 'T00:00:00.000Z');
-      const end = new Date(params.endDate + 'T00:00:00.000Z');
-      end.setUTCDate(end.getUTCDate() + 1);
-      endExclusive = end;
-      periodLabel = `${params.startDate} đến ${params.endDate}`;
+      let parsedStart = this.parseDate(params.startDate);
+      let parsedEnd = this.parseDate(params.endDate);
+      if (parsedStart > parsedEnd) {
+        const tmp = parsedStart;
+        parsedStart = parsedEnd;
+        parsedEnd = tmp;
+      }
+      start = new Date(
+        parsedStart.getFullYear(),
+        parsedStart.getMonth(),
+        parsedStart.getDate(),
+        0,
+        0,
+        0,
+        0,
+      );
+      endExclusive = new Date(
+        parsedEnd.getFullYear(),
+        parsedEnd.getMonth(),
+        parsedEnd.getDate() + 1,
+        0,
+        0,
+        0,
+        0,
+      );
+      periodLabel = `${formatDisplayVn(start)} đến ${formatDisplayVn(parsedEnd)}`;
     } else {
       // month default
-      start = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0, 0));
-      endExclusive = new Date(Date.UTC(year, month, 1, 0, 0, 0, 0));
-      periodLabel = `Tháng ${month}/${year}`;
+      start = new Date(year, month - 1, 1, 0, 0, 0, 0);
+      endExclusive = new Date(year, month, 1, 0, 0, 0, 0);
+      periodLabel = `Tháng ${String(month).padStart(2, '0')}/${year}`;
     }
 
     const range = { start, endExclusive };
 
-    const [sessions, paidServiceRecords] = await Promise.all([
-      this.prisma.session.findMany({
-        where: {
-          status: 'CLOSED',
-          endedAt: {
-            gte: range.start,
-            lt: range.endExclusive,
-          },
-        },
-        select: {
-          amount: true,
-          endedAt: true,
-        },
-      }),
+    const [sessions, paidServiceRecords, memberCashByDay] = await Promise.all([
+      this.computeEffectiveClosedSessions(range),
       this.getPaidServiceOrderRecords(range),
+      this.getMemberNetCashByDay(range),
     ]);
 
     const sessionsByDay = new Map<string, { count: number; amount: number }>();
     for (const session of sessions) {
       if (!session.endedAt) continue;
-      const dayKey = session.endedAt.toISOString().slice(0, 10);
+      const dayKey = this.formatDate(session.endedAt);
       const curr = sessionsByDay.get(dayKey) || { count: 0, amount: 0 };
-      curr.count += 1;
-      curr.amount += Number(session.amount ?? 0);
+      if (session.effectiveAmount > 0) {
+        curr.count += 1;
+      }
+      curr.amount += session.effectiveAmount;
       sessionsByDay.set(dayKey, curr);
     }
 
     const servicesByDay = new Map<string, number>();
     for (const record of paidServiceRecords) {
       if (!record.paidAt) continue;
-      const dayKey = record.paidAt.toISOString().slice(0, 10);
+      const dayKey = this.formatDate(record.paidAt);
       const curr = servicesByDay.get(dayKey) || 0;
       servicesByDay.set(dayKey, curr + Number(record.lineTotal ?? 0));
     }
@@ -1433,32 +1651,55 @@ export class ReportsService {
     const dailyBreakdown = [];
     const iter = new Date(start);
 
+    let totalActualGuestPlaytime = 0;
+    let totalActualMemberTopup = 0;
     let totalActualPlaytime = 0;
     let totalActualService = 0;
+    let totalTaxablePlaytime = 0;
+    let totalTaxableService = 0;
+    let totalVatAmount = 0;
+    let totalPitAmount = 0;
 
     while (iter < endExclusive) {
-      const dayKey = iter.toISOString().slice(0, 10);
-      const dayOfWeek = dayOfWeekNames[iter.getUTCDay()];
+      const dayKey = this.formatDate(iter);
+      const dayOfWeek = dayOfWeekNames[iter.getDay()];
       const sData = sessionsByDay.get(dayKey) || { count: 0, amount: 0 };
-      const srvAmount = servicesByDay.get(dayKey) || 0;
-      const actualTotal = sData.amount + srvAmount;
+      const mData = memberCashByDay.get(dayKey) || { count: 0, netAmount: 0 };
+      const srvAmount = Math.round(servicesByDay.get(dayKey) || 0);
 
-      const taxablePlaytime = Math.round(sData.amount * (ratio / 100));
+      const guestPlaytime = Math.round(sData.amount);
+      const memberTopup = Math.round(mData.netAmount);
+      const combinedPlaytime = Math.max(0, guestPlaytime + memberTopup);
+      const actualTotal = combinedPlaytime + srvAmount;
+
+      const taxablePlaytime = Math.round(combinedPlaytime * (ratio / 100));
       const taxableService = Math.round(srvAmount * (ratio / 100));
       const taxableTotal = taxablePlaytime + taxableService;
 
-      const vatAmount = Math.round(taxableTotal * (vatRate / 100));
-      const pitAmount = Math.round(taxableTotal * (pitRate / 100));
+      const vatAmount = Math.round(
+        taxablePlaytime * (vatRate / 100) + taxableService * (serviceVatRate / 100),
+      );
+      const pitAmount = Math.round(
+        taxablePlaytime * (pitRate / 100) + taxableService * (servicePitRate / 100),
+      );
       const totalTax = vatAmount + pitAmount;
 
-      totalActualPlaytime += sData.amount;
+      totalActualGuestPlaytime += guestPlaytime;
+      totalActualMemberTopup += memberTopup;
+      totalActualPlaytime += combinedPlaytime;
       totalActualService += srvAmount;
+      totalTaxablePlaytime += taxablePlaytime;
+      totalTaxableService += taxableService;
+      totalVatAmount += vatAmount;
+      totalPitAmount += pitAmount;
 
       dailyBreakdown.push({
         date: dayKey,
         dayOfWeek,
-        sessionCount: sData.count,
-        actualPlaytime: sData.amount,
+        sessionCount: sData.count + mData.count,
+        actualGuestPlaytime: guestPlaytime,
+        actualMemberTopup: memberTopup,
+        actualPlaytime: combinedPlaytime,
         actualService: srvAmount,
         actualTotal,
         taxablePlaytime,
@@ -1469,25 +1710,30 @@ export class ReportsService {
         totalTax,
       });
 
-      iter.setUTCDate(iter.getUTCDate() + 1);
+      iter.setDate(iter.getDate() + 1);
     }
 
     const totalActualRevenue = totalActualPlaytime + totalActualService;
-    const totalTaxablePlaytime = Math.round(totalActualPlaytime * (ratio / 100));
-    const totalTaxableService = Math.round(totalActualService * (ratio / 100));
     const totalTaxableRevenue = totalTaxablePlaytime + totalTaxableService;
-    const totalVatAmount = Math.round(totalTaxableRevenue * (vatRate / 100));
-    const totalPitAmount = Math.round(totalTaxableRevenue * (pitRate / 100));
     const totalTaxAmount = totalVatAmount + totalPitAmount;
+
+    const inclusiveEnd = new Date(endExclusive.getTime() - 24 * 60 * 60 * 1000);
+    const safeInclusiveEnd = inclusiveEnd < start ? start : inclusiveEnd;
 
     return {
       periodType: type,
       periodLabel,
       startDate: start.toISOString(),
       endDate: endExclusive.toISOString(),
+      startDateDisplay: formatDisplayVn(start),
+      endDateDisplay: formatDisplayVn(safeInclusiveEnd),
       taxRatio: ratio,
       vatRate,
       pitRate,
+      serviceVatRate,
+      servicePitRate,
+      totalActualGuestPlaytime,
+      totalActualMemberTopup,
       totalActualPlaytime,
       totalActualService,
       totalActualRevenue,
@@ -1500,6 +1746,977 @@ export class ReportsService {
       dailyBreakdown,
       serverTime: new Date().toISOString(),
     };
+  }
+
+  private async getMemberNetCashByDay(
+    range: TimeRange,
+  ): Promise<Map<string, { count: number; netAmount: number }>> {
+    const requestLookbackStart = new Date(
+      range.start.getTime() - 7 * 24 * 60 * 60 * 1000,
+    );
+
+    const [directEvents, requestEvents] = await Promise.all([
+      this.prisma.eventLog.findMany({
+        where: {
+          eventType: {
+            in: ['member.topup', 'member.balance.adjusted'],
+          },
+          createdAt: {
+            gte: range.start,
+            lt: range.endExclusive,
+          },
+        },
+        select: {
+          eventType: true,
+          payload: true,
+          createdAt: true,
+        },
+      }),
+      this.prisma.eventLog.findMany({
+        where: {
+          eventType: {
+            in: ['member.topup.requested', 'member.withdraw.requested'],
+          },
+          createdAt: {
+            gte: requestLookbackStart,
+            lt: range.endExclusive,
+          },
+        },
+        select: {
+          eventType: true,
+          payload: true,
+          createdAt: true,
+        },
+      }),
+    ]);
+
+    const byDay = new Map<string, { count: number; netAmount: number }>();
+
+    for (const ev of directEvents) {
+      const p = this.asRecord(ev.payload) ?? {};
+      const dayKey = this.formatDate(ev.createdAt);
+
+      if (ev.eventType === 'member.topup') {
+        const faceAmount = Math.max(0, Number(p.amount ?? 0));
+        if (faceAmount <= 0) continue;
+        const curr = byDay.get(dayKey) || { count: 0, netAmount: 0 };
+        curr.count += 1;
+        curr.netAmount += faceAmount;
+        byDay.set(dayKey, curr);
+      } else if (ev.eventType === 'member.balance.adjusted') {
+        const delta = Math.round(Number(p.amountDelta ?? 0) * 100) / 100;
+        if (delta === 0) continue;
+        const rawNote = typeof p.note === 'string' ? p.note : '';
+        const isGift =
+          p.isGift === true ||
+          (delta > 0 && /tặng|tang tien|khuyến mãi|khuyen mai/i.test(rawNote));
+        if (isGift) continue;
+
+        const curr = byDay.get(dayKey) || { count: 0, netAmount: 0 };
+        if (delta > 0) {
+          curr.count += 1;
+        }
+        curr.netAmount += delta;
+        byDay.set(dayKey, curr);
+      }
+    }
+
+    for (const ev of requestEvents) {
+      const p = this.asRecord(ev.payload) ?? {};
+      const status = typeof p.status === 'string' ? p.status.toUpperCase() : 'PENDING';
+      if (status !== 'APPROVED') continue;
+
+      const effectiveTimeStr =
+        (typeof p.approvedAt === 'string' && p.approvedAt) ||
+        (typeof p.requestedAt === 'string' && p.requestedAt) ||
+        ev.createdAt.toISOString();
+      const effectiveDate = new Date(effectiveTimeStr);
+      const safeDate = Number.isNaN(effectiveDate.getTime())
+        ? ev.createdAt
+        : effectiveDate;
+
+      if (safeDate < range.start || safeDate >= range.endExclusive) {
+        continue;
+      }
+
+      const faceAmount = Math.max(
+        0,
+        Number(p.processedAmount ?? p.amount ?? 0),
+      );
+      if (faceAmount <= 0) continue;
+
+      const dayKey = this.formatDate(safeDate);
+      const curr = byDay.get(dayKey) || { count: 0, netAmount: 0 };
+      if (ev.eventType === 'member.topup.requested') {
+        curr.count += 1;
+        curr.netAmount += faceAmount;
+      } else if (ev.eventType === 'member.withdraw.requested') {
+        curr.netAmount -= faceAmount;
+      }
+      byDay.set(dayKey, curr);
+    }
+
+    return byDay;
+  }
+
+  private async computeEffectiveClosedSessions(
+    range: TimeRange,
+  ): Promise<EffectiveClosedSession[]> {
+    const sessions = await this.prisma.session.findMany({
+      where: {
+        status: 'CLOSED',
+        endedAt: {
+          gte: range.start,
+          lt: range.endExclusive,
+        },
+      },
+      include: {
+        pc: {
+          select: {
+            id: true,
+            name: true,
+            agentId: true,
+          },
+        },
+      },
+      orderBy: [{ endedAt: 'desc' }],
+    });
+
+    if (sessions.length === 0) {
+      return [];
+    }
+
+    let minStartedAtMs = sessions[0].startedAt.getTime();
+    const pcIdSet = new Set<string>();
+    for (const s of sessions) {
+      pcIdSet.add(s.pcId);
+      const ms = s.startedAt.getTime();
+      if (ms < minStartedAtMs) {
+        minStartedAtMs = ms;
+      }
+    }
+
+    const lookbackStart = new Date(minStartedAtMs - 7 * 24 * 60 * 60 * 1000);
+    const lookaheadEnd = new Date(range.endExclusive.getTime() + 60 * 1000);
+
+    const presenceEvents = await this.prisma.eventLog.findMany({
+      where: {
+        pcId: { in: Array.from(pcIdSet) },
+        eventType: {
+          in: ['member.pc.presence', 'guest.pc.presence', 'admin.pc.presence'],
+        },
+        createdAt: {
+          gte: lookbackStart,
+          lte: lookaheadEnd,
+        },
+      },
+      select: {
+        pcId: true,
+        eventType: true,
+        payload: true,
+        createdAt: true,
+      },
+      orderBy: [{ createdAt: 'asc' }],
+    });
+
+    const eventsByPcId = new Map<
+      string,
+      Array<{
+        eventType: string;
+        payload: Prisma.JsonValue | null;
+        createdAt: Date;
+      }>
+    >();
+    const memberIds = new Set<string>();
+
+    for (const ev of presenceEvents) {
+      if (!ev.pcId) continue;
+      const list = eventsByPcId.get(ev.pcId) ?? [];
+      list.push(ev);
+      eventsByPcId.set(ev.pcId, list);
+
+      if (ev.eventType === 'member.pc.presence') {
+        const obj = this.asRecord(ev.payload);
+        const mId = typeof obj?.memberId === 'string' ? obj.memberId.trim() : '';
+        if (mId && ReportsService.UUID_REGEX.test(mId)) {
+          memberIds.add(mId);
+        }
+      }
+    }
+
+    const memberMap = new Map<
+      string,
+      { id: string; username: string; fullName: string; memberType: string }
+    >();
+    if (memberIds.size > 0) {
+      const members = await this.prisma.member.findMany({
+        where: { id: { in: Array.from(memberIds) } },
+        select: {
+          id: true,
+          username: true,
+          fullName: true,
+          memberType: true,
+        },
+      });
+      for (const m of members) {
+        memberMap.set(m.id, m);
+      }
+    }
+
+    return sessions.map((session) => {
+      const rawAmount = Math.max(0, Number(session.amount ?? 0));
+      const pcEvents = eventsByPcId.get(session.pcId) ?? [];
+      const startWindowMs = session.startedAt.getTime() - 60_000;
+      const endWindowMs = (session.endedAt ?? session.startedAt).getTime() + 5_000;
+
+      let matchedPresence: {
+        eventType: string;
+        payload: Record<string, unknown>;
+      } | null = null;
+
+      // 1. Check active presence events created within [startedAt - 60s, endedAt + 5s]
+      for (const ev of pcEvents) {
+        const evMs = ev.createdAt.getTime();
+        if (evMs > endWindowMs) {
+          break;
+        }
+        if (evMs >= startWindowMs) {
+          const obj = this.asRecord(ev.payload);
+          if (obj && obj.isActive === true) {
+            matchedPresence = { eventType: ev.eventType, payload: obj };
+          }
+        }
+      }
+
+      // 2. Fallback: check if a user was already active right before startWindowMs (e.g. resumed session)
+      if (!matchedPresence) {
+        let lastBeforeStart: {
+          eventType: string;
+          payload: Record<string, unknown>;
+        } | null = null;
+        for (const ev of pcEvents) {
+          if (ev.createdAt.getTime() >= startWindowMs) {
+            break;
+          }
+          const obj = this.asRecord(ev.payload);
+          if (obj) {
+            lastBeforeStart = { eventType: ev.eventType, payload: obj };
+          }
+        }
+        if (lastBeforeStart && lastBeforeStart.payload.isActive === true) {
+          matchedPresence = lastBeforeStart;
+        }
+      }
+
+      let ownerKind: 'GUEST' | 'VIP' | 'MEMBER' | 'ADMIN' = 'GUEST';
+      let memberUsername: string | null = null;
+      let guestPrepaidAmount = 0;
+
+      if (matchedPresence?.eventType === 'admin.pc.presence') {
+        ownerKind = 'ADMIN';
+      } else if (matchedPresence?.eventType === 'member.pc.presence') {
+        const mId =
+          typeof matchedPresence.payload.memberId === 'string'
+            ? matchedPresence.payload.memberId.trim()
+            : '';
+        const memberRecord = mId ? memberMap.get(mId) : undefined;
+        memberUsername =
+          memberRecord?.username ??
+          (typeof matchedPresence.payload.username === 'string'
+            ? matchedPresence.payload.username.trim()
+            : null);
+        const isVip = memberRecord
+          ? memberRecord.memberType === 'VIP'
+          : matchedPresence.payload.memberType === 'VIP';
+        ownerKind = isVip ? 'VIP' : 'MEMBER';
+      } else if (matchedPresence?.eventType === 'guest.pc.presence') {
+        ownerKind = 'GUEST';
+        guestPrepaidAmount = Math.max(
+          0,
+          Number(matchedPresence.payload.prepaidAmount ?? 0),
+        );
+      }
+
+      const effectiveAmount =
+        ownerKind === 'ADMIN' || ownerKind === 'MEMBER' ? 0 : rawAmount;
+
+      return {
+        id: session.id,
+        pcId: session.pcId,
+        pcName: session.pc?.name ?? 'Máy trạm',
+        agentId: session.pc?.agentId ?? '-',
+        startedAt: session.startedAt,
+        endedAt: session.endedAt,
+        durationSeconds: session.durationSeconds,
+        billableMinutes: session.billableMinutes,
+        rawAmount,
+        effectiveAmount,
+        closedReason: session.closedReason,
+        ownerKind,
+        memberUsername,
+        guestPrepaidAmount,
+      };
+    });
+  }
+
+  async getTransactionsReport(params: {
+    period?: string;
+    date?: string;
+    includeZeroSessions?: string;
+    type?: string;
+    search?: string;
+  }) {
+    const period = this.parsePeriod(params.period);
+    const anchorDate = this.parseDate(params.date);
+    const range = this.getRange(period, anchorDate);
+    const requestLookbackStart = new Date(
+      range.start.getTime() - 7 * 24 * 60 * 60 * 1000,
+    );
+
+    const [effectiveSessions, directEvents, requestEvents] = await Promise.all([
+      this.computeEffectiveClosedSessions(range),
+      this.prisma.eventLog.findMany({
+        where: {
+          eventType: {
+            in: [
+              'member.topup',
+              'member.balance.adjusted',
+              'member.gift.playtime',
+              'member.balance.transferred',
+              'service.order.paid',
+              'guest.prepaid.converted',
+              'guest.prepaid.deducted',
+            ],
+          },
+          createdAt: {
+            gte: range.start,
+            lt: range.endExclusive,
+          },
+        },
+        include: {
+          pc: {
+            select: {
+              id: true,
+              name: true,
+              agentId: true,
+            },
+          },
+        },
+        orderBy: [{ createdAt: 'desc' }],
+      }),
+      this.prisma.eventLog.findMany({
+        where: {
+          eventType: {
+            in: ['member.topup.requested', 'member.withdraw.requested'],
+          },
+          createdAt: {
+            gte: requestLookbackStart,
+            lt: range.endExclusive,
+          },
+        },
+        include: {
+          pc: {
+            select: {
+              id: true,
+              name: true,
+              agentId: true,
+            },
+          },
+        },
+        orderBy: [{ createdAt: 'desc' }],
+      }),
+    ]);
+
+    // Batch-fetch service orders referenced in service.order.paid events for clean item summaries
+    const serviceOrderIdSet = new Set<string>();
+    for (const ev of directEvents) {
+      if (ev.eventType === 'service.order.paid') {
+        for (const id of this.extractOrderIdsFromPayload(ev.payload)) {
+          if (ReportsService.UUID_REGEX.test(id)) {
+            serviceOrderIdSet.add(id);
+          }
+        }
+      }
+    }
+
+    const serviceOrderMap = new Map<
+      string,
+      { name: string; quantity: number; lineTotal: number }
+    >();
+    if (serviceOrderIdSet.size > 0) {
+      const orders = await this.prisma.pcServiceOrder.findMany({
+        where: { id: { in: Array.from(serviceOrderIdSet) } },
+        select: {
+          id: true,
+          quantity: true,
+          lineTotal: true,
+          serviceItem: {
+            select: { name: true },
+          },
+        },
+      });
+      for (const order of orders) {
+        serviceOrderMap.set(order.id, {
+          name: order.serviceItem?.name ?? 'Món',
+          quantity: Math.max(1, order.quantity),
+          lineTotal: Number(order.lineTotal ?? 0),
+        });
+      }
+    }
+
+    const allItems: TransactionReportItem[] = [];
+
+    // 1. Map closed sessions
+    for (const s of effectiveSessions) {
+      let typeLabel = 'Giờ chơi khách';
+      let pcName = s.pcName;
+      if (s.ownerKind === 'VIP') {
+        typeLabel = 'Giờ chơi VIP';
+        pcName = s.memberUsername
+          ? `${s.pcName} (VIP ${s.memberUsername})`
+          : `${s.pcName} (VIP)`;
+      } else if (s.ownerKind === 'MEMBER') {
+        typeLabel = 'Phiên hội viên';
+        pcName = s.memberUsername
+          ? `${s.pcName} (Hội viên ${s.memberUsername})`
+          : s.pcName;
+      } else if (s.ownerKind === 'ADMIN') {
+        typeLabel = 'Phiên hội viên';
+        pcName = `${s.pcName} (Admin)`;
+      } else if (s.guestPrepaidAmount > 0) {
+        typeLabel = 'Khách trả trước';
+      }
+
+      const computedDurationSeconds =
+        s.durationSeconds ??
+        (s.endedAt
+          ? Math.max(
+              0,
+              Math.floor((s.endedAt.getTime() - s.startedAt.getTime()) / 1000),
+            )
+          : 0);
+      const billableMinutes =
+        s.billableMinutes !== null && s.billableMinutes !== undefined
+          ? s.billableMinutes
+          : Math.max(0, Math.ceil(computedDurationSeconds / 60));
+
+      const statusLabel =
+        s.effectiveAmount > 0
+          ? 'Đã thu tiền'
+          : s.closedReason === 'AUTO_OFFLINE'
+            ? 'Đóng tự động'
+            : 'Đã kết thúc';
+
+      allItems.push({
+        id: s.id,
+        transactionType: 'SESSION',
+        typeLabel,
+        pcName,
+        agentId: s.agentId,
+        startedAt: s.startedAt.toISOString(),
+        endedAt: s.endedAt ? s.endedAt.toISOString() : null,
+        billableMinutes,
+        amount: s.effectiveAmount,
+        displayAmount: s.effectiveAmount,
+        isNegative: false,
+        isNonRevenue: s.effectiveAmount === 0,
+        statusLabel,
+        reasonLabel: this.translateClosedReason(s.closedReason),
+        createdAt: (s.endedAt ?? s.startedAt).toISOString(),
+      });
+    }
+
+    // 2. Map direct financial events
+    for (const ev of directEvents) {
+      const p = this.asRecord(ev.payload) ?? {};
+      const evCreatedIso = ev.createdAt.toISOString();
+
+      if (ev.eventType === 'member.topup') {
+        const faceAmount = Math.max(0, Number(p.amount ?? 0));
+        const username = typeof p.username === 'string' ? p.username.trim() : '';
+        const comboName = typeof p.comboName === 'string' ? p.comboName.trim() : '';
+        const rawNote = typeof p.note === 'string' ? p.note : '';
+        const isCombo =
+          p.isComboPurchase === true || rawNote.startsWith('Bán thẻ Combo');
+
+        const pcName = isCombo
+          ? username
+            ? `Combo ${username}`
+            : comboName
+              ? `Combo ${comboName}`
+              : 'Thẻ Combo'
+          : ev.pc?.name
+            ? `${ev.pc.name} (Hội viên ${username || '?'})`
+            : username
+              ? `Hội viên ${username}`
+              : 'Hội viên';
+
+        allItems.push({
+          id: ev.id,
+          transactionType: 'TOPUP',
+          typeLabel: isCombo ? 'Bán gói Combo' : 'Nạp hội viên',
+          pcName,
+          agentId: ev.pc?.agentId ?? '-',
+          startedAt: null,
+          endedAt: null,
+          billableMinutes: null,
+          amount: faceAmount,
+          displayAmount: faceAmount,
+          isNegative: false,
+          isNonRevenue: faceAmount === 0,
+          statusLabel: 'Đã thu tiền',
+          reasonLabel: this.cleanVietnameseReason(
+            rawNote,
+            typeof p.createdBy === 'string' ? p.createdBy : undefined,
+            isCombo ? 'Bán gói Combo' : 'Nạp tiền tại quầy',
+          ),
+          createdAt: evCreatedIso,
+        });
+      } else if (ev.eventType === 'member.gift.playtime') {
+        const faceAmount = Math.max(0, Number(p.amount ?? 0));
+        const username = typeof p.username === 'string' ? p.username.trim() : '';
+        allItems.push({
+          id: ev.id,
+          transactionType: 'GIFT',
+          typeLabel: 'Tặng khuyến mãi',
+          pcName: username ? `Hội viên ${username}` : 'Hội viên',
+          agentId: ev.pc?.agentId ?? '-',
+          startedAt: null,
+          endedAt: null,
+          billableMinutes: null,
+          amount: 0,
+          displayAmount: faceAmount,
+          isNegative: false,
+          isNonRevenue: true,
+          statusLabel: 'Hoàn tất',
+          reasonLabel: this.cleanVietnameseReason(
+            typeof p.note === 'string' ? p.note : undefined,
+            typeof p.createdBy === 'string' ? p.createdBy : undefined,
+            'Tặng giờ chơi khuyến mãi',
+          ),
+          createdAt: evCreatedIso,
+        });
+      } else if (ev.eventType === 'member.balance.adjusted') {
+        const delta = Math.round(Number(p.amountDelta ?? 0) * 100) / 100;
+        const username = typeof p.username === 'string' ? p.username.trim() : '';
+        const rawNote = typeof p.note === 'string' ? p.note : '';
+        const isGift =
+          p.isGift === true ||
+          (delta > 0 && /tặng|tang tien|khuyến mãi|khuyen mai/i.test(rawNote));
+
+        if (isGift) {
+          allItems.push({
+            id: ev.id,
+            transactionType: 'GIFT',
+            typeLabel: 'Tặng khuyến mãi',
+            pcName: username ? `Hội viên ${username}` : 'Hội viên',
+            agentId: ev.pc?.agentId ?? '-',
+            startedAt: null,
+            endedAt: null,
+            billableMinutes: null,
+            amount: 0,
+            displayAmount: Math.abs(delta),
+            isNegative: false,
+            isNonRevenue: true,
+            statusLabel: 'Hoàn tất',
+            reasonLabel: this.cleanVietnameseReason(
+              rawNote,
+              typeof p.createdBy === 'string' ? p.createdBy : undefined,
+              'Tặng khuyến mãi',
+            ),
+            createdAt: evCreatedIso,
+          });
+        } else {
+          allItems.push({
+            id: ev.id,
+            transactionType: 'ADJUST',
+            typeLabel: 'Điều chỉnh số dư',
+            pcName: username ? `Hội viên ${username}` : 'Hội viên',
+            agentId: ev.pc?.agentId ?? '-',
+            startedAt: null,
+            endedAt: null,
+            billableMinutes: null,
+            amount: delta,
+            displayAmount: delta,
+            isNegative: delta < 0,
+            isNonRevenue: delta === 0,
+            statusLabel: delta > 0 ? 'Đã thu tiền' : 'Hoàn tất',
+            reasonLabel: this.cleanVietnameseReason(
+              rawNote,
+              typeof p.createdBy === 'string' ? p.createdBy : undefined,
+              'Điều chỉnh số dư',
+            ),
+            createdAt: evCreatedIso,
+          });
+        }
+      } else if (ev.eventType === 'member.balance.transferred') {
+        const faceAmount = Math.max(0, Number(p.amount ?? 0));
+        const srcUser =
+          typeof p.sourceUsername === 'string' ? p.sourceUsername.trim() : '?';
+        const dstUser =
+          typeof p.targetUsername === 'string' ? p.targetUsername.trim() : '?';
+        const agentId =
+          (typeof p.agentId === 'string' && p.agentId.trim()) ||
+          ev.pc?.agentId ||
+          '-';
+        allItems.push({
+          id: ev.id,
+          transactionType: 'TRANSFER',
+          typeLabel: 'Chuyển tiền',
+          pcName: `${srcUser} ➔ ${dstUser}`,
+          agentId,
+          startedAt: null,
+          endedAt: null,
+          billableMinutes: null,
+          amount: 0,
+          displayAmount: faceAmount,
+          isNegative: false,
+          isNonRevenue: true,
+          statusLabel: 'Hoàn tất',
+          reasonLabel: this.cleanVietnameseReason(
+            typeof p.note === 'string' ? p.note : undefined,
+            typeof p.createdBy === 'string' ? p.createdBy : undefined,
+            `Chuyển từ ${srcUser} sang ${dstUser}`,
+          ),
+          createdAt: evCreatedIso,
+        });
+      } else if (ev.eventType === 'service.order.paid') {
+        const orderIds = this.extractOrderIdsFromPayload(ev.payload);
+        const aggregatedByItem = new Map<string, number>();
+        let fallbackTotal = 0;
+        for (const oid of orderIds) {
+          const orderInfo = serviceOrderMap.get(oid);
+          if (orderInfo) {
+            aggregatedByItem.set(
+              orderInfo.name,
+              (aggregatedByItem.get(orderInfo.name) ?? 0) + orderInfo.quantity,
+            );
+            fallbackTotal += orderInfo.lineTotal;
+          }
+        }
+        const paidAmount = Math.max(
+          0,
+          Number(p.paidAmount ?? fallbackTotal ?? 0),
+        );
+        const itemSummary = Array.from(aggregatedByItem.entries())
+          .map(([name, qty]) => `${name} x${qty}`)
+          .join(', ');
+        const rawNote = typeof p.note === 'string' ? p.note.trim() : '';
+        const isAutoPaid = rawNote === 'Auto-paid on session close';
+        const customNote =
+          rawNote && !isAutoPaid
+            ? this.cleanVietnameseReason(rawNote, undefined, '')
+            : '';
+
+        let reasonLabel = itemSummary;
+        if (reasonLabel && customNote) {
+          reasonLabel = `${reasonLabel} — ${customNote}`;
+        } else if (!reasonLabel) {
+          reasonLabel =
+            customNote ||
+            (isAutoPaid
+              ? 'Tự động thu khi chốt phiên'
+              : `Thanh toán ${Number(p.paidOrderCount || orderIds.length || 1)} món dịch vụ`);
+        }
+
+        allItems.push({
+          id: ev.id,
+          transactionType: 'SERVICE',
+          typeLabel: 'Dịch vụ',
+          pcName: ev.pc?.name ?? 'Tại quầy',
+          agentId: ev.pc?.agentId ?? '-',
+          startedAt: null,
+          endedAt: null,
+          billableMinutes: null,
+          amount: paidAmount,
+          displayAmount: paidAmount,
+          isNegative: false,
+          isNonRevenue: paidAmount === 0,
+          statusLabel: 'Đã thu tiền',
+          reasonLabel,
+          createdAt: evCreatedIso,
+        });
+      } else if (
+        ev.eventType === 'guest.prepaid.converted' ||
+        ev.eventType === 'guest.prepaid.deducted'
+      ) {
+        const rawVal = Number(p.amount ?? 0);
+        const signedVal =
+          ev.eventType === 'guest.prepaid.deducted'
+            ? -Math.abs(rawVal)
+            : Math.abs(rawVal);
+        const totalPrepaid = Number(p.totalPrepaid ?? 0);
+        const pcLabel =
+          ev.pc?.name ||
+          (typeof p.pcName === 'string' && p.pcName.trim()) ||
+          'Khách trả trước';
+        allItems.push({
+          id: ev.id,
+          transactionType: 'ADJUST',
+          typeLabel: 'Khách trả trước',
+          pcName: pcLabel,
+          agentId: ev.pc?.agentId ?? '-',
+          startedAt: null,
+          endedAt: null,
+          billableMinutes: null,
+          amount: 0,
+          displayAmount: signedVal,
+          isNegative: signedVal < 0,
+          isNonRevenue: true,
+          statusLabel: 'Hoàn tất',
+          reasonLabel:
+            signedVal >= 0
+              ? `Nạp thêm trả trước (Tổng: ${totalPrepaid.toLocaleString('vi-VN')}đ)`
+              : `Trừ tiền trả trước (Còn: ${totalPrepaid.toLocaleString('vi-VN')}đ)`,
+          createdAt: evCreatedIso,
+        });
+      }
+    }
+
+    // 3. Map client topup & withdraw request events (using effective timestamp in range)
+    for (const ev of requestEvents) {
+      const p = this.asRecord(ev.payload) ?? {};
+      const status = typeof p.status === 'string' ? p.status.toUpperCase() : 'PENDING';
+      const effectiveTimeStr =
+        (status === 'APPROVED' && typeof p.approvedAt === 'string' && p.approvedAt) ||
+        (status === 'REJECTED' && typeof p.rejectedAt === 'string' && p.rejectedAt) ||
+        (typeof p.requestedAt === 'string' && p.requestedAt) ||
+        ev.createdAt.toISOString();
+      const effectiveDate = new Date(effectiveTimeStr);
+      const safeDate = Number.isNaN(effectiveDate.getTime())
+        ? ev.createdAt
+        : effectiveDate;
+
+      if (safeDate < range.start || safeDate >= range.endExclusive) {
+        continue;
+      }
+
+      const faceAmount = Math.max(
+        0,
+        Number(p.processedAmount ?? p.amount ?? 0),
+      );
+      const username = typeof p.username === 'string' ? p.username.trim() : '';
+      const pcLabel =
+        (typeof p.pcName === 'string' && p.pcName.trim()) ||
+        ev.pc?.name ||
+        null;
+      const pcName = pcLabel
+        ? `${pcLabel} (Hội viên ${username || '?'})`
+        : username
+          ? `Hội viên ${username}`
+          : 'Hội viên';
+      const agentId =
+        (typeof p.agentId === 'string' && p.agentId.trim()) ||
+        ev.pc?.agentId ||
+        '-';
+      const isApproved = status === 'APPROVED';
+      const isRejected = status === 'REJECTED';
+      const rejectNote =
+        typeof p.rejectNote === 'string' ? p.rejectNote.trim() : '';
+
+      if (ev.eventType === 'member.topup.requested') {
+        allItems.push({
+          id: ev.id,
+          transactionType: 'TOPUP',
+          typeLabel: 'Nạp tại máy',
+          pcName,
+          agentId,
+          startedAt: null,
+          endedAt: null,
+          billableMinutes: null,
+          amount: isApproved ? faceAmount : 0,
+          displayAmount: faceAmount,
+          isNegative: false,
+          isNonRevenue: !isApproved,
+          statusLabel: isApproved
+            ? 'Đã thu tiền'
+            : isRejected
+              ? 'Từ chối'
+              : 'Chờ duyệt',
+          reasonLabel: isRejected
+            ? rejectNote
+              ? `Từ chối: ${rejectNote}`
+              : 'Từ chối yêu cầu nạp tại máy'
+            : this.cleanVietnameseReason(
+                typeof p.note === 'string' ? p.note : undefined,
+                typeof p.approvedBy === 'string' ? p.approvedBy : undefined,
+                'Nạp tiền từ máy trạm',
+              ),
+          createdAt: safeDate.toISOString(),
+        });
+      } else if (ev.eventType === 'member.withdraw.requested') {
+        allItems.push({
+          id: ev.id,
+          transactionType: 'WITHDRAW',
+          typeLabel: 'Rút tiền',
+          pcName,
+          agentId,
+          startedAt: null,
+          endedAt: null,
+          billableMinutes: null,
+          amount: isApproved ? -faceAmount : 0,
+          displayAmount: -faceAmount,
+          isNegative: true,
+          isNonRevenue: !isApproved,
+          statusLabel: isApproved
+            ? 'Hoàn tất'
+            : isRejected
+              ? 'Từ chối'
+              : 'Chờ duyệt',
+          reasonLabel: isRejected
+            ? rejectNote
+              ? `Từ chối: ${rejectNote}`
+              : 'Từ chối yêu cầu rút tiền'
+            : this.cleanVietnameseReason(
+                typeof p.note === 'string' ? p.note : undefined,
+                typeof p.approvedBy === 'string' ? p.approvedBy : undefined,
+                'Hoàn tiền / Rút tiền hội viên',
+              ),
+          createdAt: safeDate.toISOString(),
+        });
+      }
+    }
+
+    // Sort all items descending by createdAt
+    allItems.sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+    );
+
+    // Compute period summary totals BEFORE optional UI filters
+    let totalTopupAmount = 0;
+    let totalSessionAmount = 0;
+    let totalServiceAmount = 0;
+    let hiddenZeroSessionCount = 0;
+
+    for (const item of allItems) {
+      if (item.transactionType === 'SESSION') {
+        totalSessionAmount += item.amount;
+        if (item.amount === 0) {
+          hiddenZeroSessionCount += 1;
+        }
+      } else if (item.transactionType === 'SERVICE') {
+        totalServiceAmount += item.amount;
+      } else if (
+        item.transactionType === 'TOPUP' ||
+        item.transactionType === 'WITHDRAW' ||
+        item.transactionType === 'ADJUST'
+      ) {
+        totalTopupAmount += item.amount;
+      }
+    }
+
+    totalTopupAmount = Math.round(totalTopupAmount * 100) / 100;
+    totalSessionAmount = Math.round(totalSessionAmount * 100) / 100;
+    totalServiceAmount = Math.round(totalServiceAmount * 100) / 100;
+    const totalGrand =
+      Math.round(
+        (totalTopupAmount + totalSessionAmount + totalServiceAmount) * 100,
+      ) / 100;
+
+    const includeZero =
+      params.includeZeroSessions?.trim().toLowerCase() === 'true';
+    const normalizedType = params.type?.trim().toUpperCase() || 'ALL';
+    const normalizedSearch = params.search?.trim().toLowerCase() || '';
+
+    const filteredItems = allItems.filter((item) => {
+      if (!includeZero && item.transactionType === 'SESSION' && item.amount === 0) {
+        return false;
+      }
+      if (normalizedType !== 'ALL' && item.transactionType !== normalizedType) {
+        return false;
+      }
+      if (normalizedSearch) {
+        const haystack =
+          `${item.pcName} ${item.agentId} ${item.typeLabel} ${item.reasonLabel} ${item.statusLabel}`.toLowerCase();
+        if (!haystack.includes(normalizedSearch)) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    return {
+      period,
+      anchorDate: this.formatDate(anchorDate),
+      periodLabel: this.buildPeriodLabel(period, range.start, range.endExclusive),
+      rangeStart: range.start.toISOString(),
+      rangeEndExclusive: range.endExclusive.toISOString(),
+      totalTopupAmount,
+      totalSessionAmount,
+      totalServiceAmount,
+      totalGrand,
+      totalCount: filteredItems.length,
+      hiddenZeroSessionCount,
+      items: filteredItems,
+      serverTime: new Date().toISOString(),
+    };
+  }
+
+  private asRecord(
+    value: Prisma.JsonValue | null | undefined,
+  ): Record<string, unknown> | null {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      return null;
+    }
+    return value as Record<string, unknown>;
+  }
+
+  private translateClosedReason(reason: ClosedReason | null): string {
+    if (reason === 'ADMIN_LOCK') {
+      return 'Chốt phiên / Khóa tại quầy';
+    }
+    if (reason === 'AUTO_OFFLINE') {
+      return 'Đóng tự động (Mất kết nối)';
+    }
+    if (reason === 'SYSTEM') {
+      return 'Hệ thống tự đóng';
+    }
+    return 'Đã kết thúc phiên';
+  }
+
+  private cleanVietnameseReason(
+    rawNote: string | undefined | null,
+    actor: string | undefined | null,
+    fallback: string,
+  ): string {
+    let text = (rawNote ?? '').trim();
+
+    if (text) {
+      text = text
+        .replace(/^Nap tien\b/i, 'Nạp tiền')
+        .replace(/^Dieu chinh so du\b/i, 'Điều chỉnh số dư')
+        .replace(/^Tra lai tai quan\b/i, 'Hoàn tiền tại quầy')
+        .replace(/^Cap nhat thong tin hoi vien\b/i, 'Cập nhật thông tin hội viên')
+        .replace(/^Chuyen tien cho\b/i, 'Chuyển tiền cho')
+        .replace(/^Nhan tien tu\b/i, 'Nhận tiền từ')
+        .replace(/Auto-paid on session close/gi, 'Tự động thu khi chốt phiên')
+        .replace(/\(admin\.desktop\)/gi, '(Quầy)')
+        .replace(/\(admin\.web\)/gi, '(Quầy)')
+        .replace(/\(admin\.local\)/gi, '(Quầy)')
+        .replace(/\(client\.[^)]*\)/gi, '')
+        .replace(/\(system\.[^)]*\)/gi, '')
+        .trim();
+    }
+
+    if (!text) {
+      text = fallback;
+    }
+
+    const cleanActor = (actor ?? '').trim();
+    if (
+      cleanActor &&
+      cleanActor !== 'admin.desktop' &&
+      cleanActor !== 'admin.web' &&
+      cleanActor !== 'admin.local' &&
+      cleanActor !== 'ADMIN' &&
+      !cleanActor.startsWith('client.') &&
+      !cleanActor.startsWith('system.') &&
+      !text.includes(cleanActor)
+    ) {
+      text = `${text} (${cleanActor})`;
+    }
+
+    return text;
   }
 }
 

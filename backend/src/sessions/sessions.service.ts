@@ -8,6 +8,7 @@ import {
   SessionStatus,
 } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { RealtimeService } from '../realtime/realtime.service';
 import { QuerySessionsDto } from './dto/query-sessions.dto';
 import {
   calculateSessionAmountByPromotions,
@@ -18,6 +19,7 @@ export class SessionsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly configService: ConfigService,
+    private readonly realtime: RealtimeService,
   ) {}
 
   async getSessions(query: QuerySessionsDto) {
@@ -45,13 +47,22 @@ export class SessionsService {
       };
     }
 
+    const parsedLimit = Number(query.limit ?? '500');
+    const take = Number.isFinite(parsedLimit)
+      ? Math.min(2000, Math.max(1, Math.floor(parsedLimit)))
+      : 500;
+    const orderBy: Prisma.SessionOrderByWithRelationInput[] =
+      query.endedFrom || query.endedTo
+        ? [{ endedAt: 'desc' }]
+        : [{ startedAt: 'desc' }];
+
     const sessions = await this.prisma.session.findMany({
       where,
       include: {
         pc: true,
       },
-      orderBy: [{ startedAt: 'desc' }],
-      take: 200,
+      orderBy,
+      take,
     });
 
     return {
@@ -339,7 +350,29 @@ export class SessionsService {
         continue;
       }
 
-      await this.closeSessionAsAutoOffline(session, 'offline.close_stale');
+      const closed = await this.closeSessionAsAutoOffline(session, 'offline.close_stale');
+      this.realtime.emitToAll('session.closed', {
+        pcId: session.pcId,
+        sessionId: closed.sessionId,
+        amount: closed.amount,
+        billableMinutes: closed.billableMinutes,
+        closedReason: 'AUTO_OFFLINE',
+        sourceEvent: 'offline.close_stale',
+      });
+      this.realtime.emitToAll('pc.status.changed', {
+        pcId: session.pcId,
+        agentId: session.pc.agentId,
+        previousStatus: session.pc.status,
+        status: session.pc.status,
+        at: new Date().toISOString(),
+        sourceEvent: 'offline.close_stale',
+      });
+      if (closed.amount > 0) {
+        this.realtime.emitToAll('finance.changed', {
+          reason: 'SESSION_AUTO_OFFLINE',
+          pcId: session.pcId,
+        });
+      }
     }
   }
 
@@ -453,29 +486,95 @@ export class SessionsService {
       Math.floor((endedAt.getTime() - effectiveStartedAt.getTime()) / 1000),
     );
     const billableMinutes = Math.max(0, Math.ceil(durationSeconds / 60));
-    const baseHourlyRate = await this.resolveBaseHourlyRateForPc(session.pcId);
-    const activePromotions = await this.prisma.timeBasedPromotion.findMany({
-      where: { isActive: true },
+
+    const latestPresence = await this.prisma.eventLog.findFirst({
+      where: {
+        pcId: session.pcId,
+        eventType: {
+          in: ['member.pc.presence', 'guest.pc.presence', 'admin.pc.presence'],
+        },
+      },
+      orderBy: { createdAt: 'desc' },
       select: {
-        daysOfWeek: true,
-        annualDates: true,
-        startTime: true,
-        endTime: true,
-        discountPercent: true,
-        isActive: true,
+        eventType: true,
+        payload: true,
+        createdAt: true,
       },
     });
-    const isUsingPromoPlayTime = await this.isMemberUsingPromoPlayTimeForPc(session.pcId);
-    const rawAmount = isUsingPromoPlayTime
-      ? 0
-      : calculateSessionAmountByPromotions({
-          startedAt: effectiveStartedAt,
-          endedAt,
-          baseHourlyRate,
-          promotions: activePromotions,
-          mode: 'PER_SECOND',
-        });
-    const amount = Math.round(rawAmount * 100) / 100;
+
+    let effectivePresence =
+      latestPresence && this.isActivePresencePayload(latestPresence.payload)
+        ? latestPresence
+        : null;
+
+    if (
+      !effectivePresence &&
+      latestPresence &&
+      latestPresence.createdAt.getTime() >= session.startedAt.getTime()
+    ) {
+      const sessionActivePresence = await this.prisma.eventLog.findFirst({
+        where: {
+          pcId: session.pcId,
+          eventType: {
+            in: ['member.pc.presence', 'guest.pc.presence', 'admin.pc.presence'],
+          },
+          createdAt: {
+            gte: new Date(session.startedAt.getTime() - 5 * 60_000),
+            lte: endedAt,
+          },
+        },
+        orderBy: { createdAt: 'desc' },
+        select: {
+          eventType: true,
+          payload: true,
+          createdAt: true,
+        },
+      });
+      if (sessionActivePresence && this.isActivePresencePayload(sessionActivePresence.payload)) {
+        effectivePresence = sessionActivePresence;
+      }
+    }
+
+    let shouldZeroAmount = false;
+    if (effectivePresence?.eventType === 'admin.pc.presence') {
+      shouldZeroAmount = true;
+    } else if (effectivePresence?.eventType === 'member.pc.presence') {
+      const payloadObj = (effectivePresence.payload ?? {}) as Record<string, unknown>;
+      const memberId = typeof payloadObj.memberId === 'string' ? payloadObj.memberId : null;
+      const member = memberId
+        ? await this.prisma.member.findUnique({
+            where: { id: memberId },
+            select: { memberType: true },
+          })
+        : null;
+      if (!member || member.memberType !== 'VIP') {
+        shouldZeroAmount = true;
+      }
+    }
+
+    let amount = 0;
+    if (!shouldZeroAmount) {
+      const baseHourlyRate = await this.resolveBaseHourlyRateForPc(session.pcId);
+      const activePromotions = await this.prisma.timeBasedPromotion.findMany({
+        where: { isActive: true },
+        select: {
+          daysOfWeek: true,
+          annualDates: true,
+          startTime: true,
+          endTime: true,
+          discountPercent: true,
+          isActive: true,
+        },
+      });
+      const rawAmount = calculateSessionAmountByPromotions({
+        startedAt: effectiveStartedAt,
+        endedAt,
+        baseHourlyRate,
+        promotions: activePromotions,
+        mode: 'PER_SECOND',
+      });
+      amount = Math.round(rawAmount * 100) / 100;
+    }
 
     await this.prisma.session.update({
       where: { id: session.id },
@@ -488,6 +587,24 @@ export class SessionsService {
         closedReason: 'AUTO_OFFLINE',
       },
     });
+
+    // Giải phóng presence đang mở (đối với admin hoặc hội viên thường/combo đã đóng phiên)
+    if (latestPresence && this.isActivePresencePayload(latestPresence.payload)) {
+      const prev = (latestPresence.payload ?? {}) as Record<string, unknown>;
+      await this.logEvent(latestPresence.eventType, session.pcId, {
+        ...(typeof prev.memberId === 'string' ? { memberId: prev.memberId } : {}),
+        ...(typeof prev.username === 'string' ? { username: prev.username } : {}),
+        ...(typeof prev.fullName === 'string' ? { fullName: prev.fullName } : {}),
+        ...(latestPresence.eventType === 'guest.pc.presence'
+          ? {
+              displayName: typeof prev.displayName === 'string' ? prev.displayName : 'Khách vãng lai',
+              prepaidAmount: 0,
+            }
+          : {}),
+        isActive: false,
+        at: endedAt.toISOString(),
+      });
+    }
 
     await this.prisma.supportMessage.deleteMany({
       where: { pcId: session.pcId },
@@ -518,22 +635,45 @@ export class SessionsService {
       return 0;
     }
 
+    const latestPresence = await this.prisma.eventLog.findFirst({
+      where: {
+        pcId,
+        eventType: {
+          in: ['member.pc.presence', 'guest.pc.presence', 'admin.pc.presence'],
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+      select: { eventType: true, payload: true },
+    });
+    const isMemberActive = Boolean(
+      latestPresence &&
+      latestPresence.eventType === 'member.pc.presence' &&
+      latestPresence.payload &&
+      typeof latestPresence.payload === 'object' &&
+      !Array.isArray(latestPresence.payload) &&
+      (latestPresence.payload as Record<string, unknown>).isActive === true,
+    );
+
     if (pc.groupId) {
       const group = await this.prisma.pcGroup.findUnique({
         where: { id: pc.groupId },
-        select: { hourlyRate: true },
+        select: { hourlyRate: true, memberHourlyRate: true },
       });
       if (group) {
-        return Number(group.hourlyRate);
+        return isMemberActive
+          ? Number(group.memberHourlyRate ?? group.hourlyRate)
+          : Number(group.hourlyRate);
       }
     }
 
     const defaultGroup = await this.prisma.pcGroup.findFirst({
       where: { isDefault: true },
-      select: { hourlyRate: true },
+      select: { hourlyRate: true, memberHourlyRate: true },
     });
 
-    return Number(defaultGroup?.hourlyRate ?? 0);
+    return isMemberActive
+      ? Number(defaultGroup?.memberHourlyRate ?? defaultGroup?.hourlyRate ?? 0)
+      : Number(defaultGroup?.hourlyRate ?? 0);
   }
 
   private async isMemberUsingPromoPlayTimeForPc(

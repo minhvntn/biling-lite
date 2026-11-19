@@ -211,8 +211,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        var qtyLog = input.Quantity == "Không giới hạn" ? "Không giới hạn" : $"{input.Quantity} chiếc";
-        AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Đã thêm dịch vụ: {input.Name} ({input.UnitPrice:N0} VND, Số lượng: {qtyLog})");
+        AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Đã thêm dịch vụ: {input.Name} ({input.UnitPrice:N0} VND)");
         await RefreshServiceItemsAsync();
     }
 
@@ -222,7 +221,7 @@ public partial class MainWindow : Window
         {
             Title = "Thêm dịch vụ mới",
             Width = 540,
-            Height = 520,
+            Height = 460,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ResizeMode = ResizeMode.NoResize,
             WindowStyle = WindowStyle.SingleBorderWindow,
@@ -280,32 +279,7 @@ public partial class MainWindow : Window
 
         content.Children.Add(gridFields);
 
-        // 3. Số lượng
-        content.Children.Add(new TextBlock { Text = "Số lượng trong kho:", Margin = new Thickness(0, 0, 0, 4) });
-        var quantityPanel = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 12) };
-        
-        var unlimitedCheckBox = new CheckBox
-        {
-            Content = "Không giới hạn (mặc định)",
-            IsChecked = true,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 16, 0),
-        };
-        quantityPanel.Children.Add(unlimitedCheckBox);
-
-        var quantityTextBox = new TextBox
-        {
-            Width = 80,
-            Height = 28,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            Text = "∞",
-            IsEnabled = false,
-        };
-        quantityPanel.Children.Add(quantityTextBox);
-        content.Children.Add(quantityPanel);
-
-        // 4. Hình ảnh dịch vụ
+        // 3. Hình ảnh dịch vụ
         string? imageDataUrl = null;
         content.Children.Add(new TextBlock { Text = "Hình ảnh dịch vụ:", Margin = new Thickness(0, 0, 0, 4) });
 
@@ -418,17 +392,6 @@ public partial class MainWindow : Window
         root.Children.Add(buttonPanel);
 
         // Interaction logic
-        unlimitedCheckBox.Checked += (s, e) =>
-        {
-            quantityTextBox.IsEnabled = false;
-            quantityTextBox.Text = "∞";
-        };
-        unlimitedCheckBox.Unchecked += (s, e) =>
-        {
-            quantityTextBox.IsEnabled = true;
-            quantityTextBox.Text = "1";
-        };
-
         browseImageButton.Click += (_, _) =>
         {
             var picker = new OpenFileDialog
@@ -510,24 +473,12 @@ public partial class MainWindow : Window
                 return;
             }
 
-            string quantityText = "Không giới hạn";
-            if (unlimitedCheckBox.IsChecked == false)
-            {
-                var qRaw = quantityTextBox.Text.Trim();
-                if (!int.TryParse(qRaw, out var qty) || qty <= 0)
-                {
-                    errorTextBlock.Text = "Số lượng không hợp lệ (phải là số nguyên dương).";
-                    return;
-                }
-                quantityText = qty.ToString();
-            }
-
             result = new CreateServiceItemInput
             {
                 Name = name,
                 Category = string.IsNullOrWhiteSpace(category) ? null : category,
                 UnitPrice = unitPrice,
-                Quantity = quantityText,
+                Quantity = "Không giới hạn",
                 ImageDataUrl = imageDataUrl,
             };
 
@@ -1013,7 +964,7 @@ public partial class MainWindow : Window
 
         if (!IsServiceOrderEligibleMachine(selectedMachine))
         {
-            MessageBox.Show("Tính năng chọn dịch vụ chỉ dành cho khách vãng lai và hội viên VIP.", "Server Admin", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show("Tính năng chọn dịch vụ chỉ dành cho khách trả sau và hội viên VIP.", "Server Admin", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
@@ -1042,7 +993,7 @@ public partial class MainWindow : Window
         var existingOrdersByServiceId = BuildUnpaidServiceOrderSummary(unpaidOrders);
         var pendingClientOrders = unpaidOrders
             .Where(x => IsClientServiceRequester(x.CreatedBy))
-            .Where(x => !IsClientServiceOrderAcknowledged(x.Id))
+            .Where(x => !x.IsAcknowledged && !IsClientServiceOrderAcknowledged(x.Id))
             .OrderBy(x => ParseDateLocal(x.CreatedAt) ?? DateTime.MaxValue)
             .ToList();
 
@@ -1073,6 +1024,7 @@ public partial class MainWindow : Window
         if (acknowledgedPendingOrderIds.Count > 0)
         {
             AcknowledgeClientServiceOrders(acknowledgedPendingOrderIds);
+            await PostAcknowledgeServiceOrdersAsync(selectedMachine.Id, acknowledgedPendingOrderIds, sessionId);
             AppendServiceLog(
                 $"[{DateTime.Now:HH:mm:ss}] {selectedMachine.Name}: đã xác nhận {acknowledgedPendingOrderIds.Count} order dịch vụ chờ từ máy trạm.");
         }
@@ -1526,6 +1478,17 @@ public partial class MainWindow : Window
                     dialog.StatusTextBlock.Text = "Không có món hợp lệ để thanh toán (có thể đã được thanh toán trước đó).";
                     dialog.StatusTextBlock.Foreground = Brushes.DarkGoldenrod;
                     return;
+                }
+
+                InvalidateServiceAmountCacheForMachine(machine);
+                InvalidateSystemLogsCache();
+                if (IsTransactionLogsTabActive())
+                {
+                    _ = RefreshTransactionLogsAsync();
+                }
+                if (IsSystemLogsTabActive())
+                {
+                    _ = RefreshSystemLogsAsync(forceRefresh: true);
                 }
 
                 if (orderRows.Count == 0)

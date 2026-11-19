@@ -3,6 +3,7 @@ import {
   CommandStatus,
   CommandType,
   EventSource,
+  MemberTransactionType,
   Pc,
   PcStatus,
   Prisma,
@@ -11,6 +12,7 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'crypto';
 import * as dgram from 'dgram';
+import * as os from 'os';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import { PcsService } from '../pcs/pcs.service';
@@ -18,6 +20,7 @@ import { CommandAckPayload } from './types/command-ack.type';
 import { UploadPcScreenshotDto } from './dto/upload-pc-screenshot.dto';
 import { UploadPcLiveFrameDto } from './dto/upload-pc-live-frame.dto';
 import { RemoteInputDto } from './dto/remote-input.dto';
+import { ReportCleanRamResultDto } from './dto/report-clean-ram-result.dto';
 import {
   calculateSessionAmountByPromotions,
 } from '../pricing/time-based-billing.util';
@@ -116,6 +119,115 @@ export class CommandsService {
     return { ok: true };
   }
 
+  async requestPcCleanRam(pcId: string, requestedBy?: string) {
+    const ramCleanerSetting = await this.prisma.appSetting.findUnique({
+      where: { key: 'client_ram_cleaner_enabled' },
+    });
+    if ((ramCleanerSetting?.value ?? '').trim().toLowerCase() === 'false') {
+      return { ok: false, reason: 'FEATURE_DISABLED' as const };
+    }
+
+    const pc = await this.findPcById(pcId);
+    if (!pc) {
+      throw new NotFoundException('PC not found');
+    }
+
+    if (this.realtime.countAgentSockets(pc.agentId) <= 0) {
+      return { ok: false, reason: 'AGENT_OFFLINE' as const };
+    }
+
+    const requestId = randomUUID();
+    const normalizedRequestedBy = requestedBy?.trim() || 'admin.desktop';
+    const sentAt = new Date().toISOString();
+
+    this.realtime.emitToAgent(pc.agentId, 'command.clean_ram', {
+      requestId,
+      pcId: pc.id,
+      requestedBy: normalizedRequestedBy,
+      sentAt,
+    });
+
+    await this.logEvent(EventSource.ADMIN, 'pc.ram.clean.requested', pc.id, {
+      requestId,
+      requestedBy: normalizedRequestedBy,
+    });
+
+    return { ok: true, requestId, pcId: pc.id };
+  }
+
+  async reportPcCleanRamResult(pcId: string, body: ReportCleanRamResultDto) {
+    const pc = await this.findPcById(pcId);
+    if (!pc) {
+      throw new NotFoundException('PC not found');
+    }
+    return this.handlePcCleanRamResult(pc, body);
+  }
+
+  async reportPcCleanRamResultByAgent(agentId: string, body: ReportCleanRamResultDto) {
+    const trimmedAgentId = agentId?.trim();
+    if (!trimmedAgentId) {
+      throw new BadRequestException('agentId is required');
+    }
+
+    const pc = await this.prisma.pc.findFirst({
+      where: {
+        agentId: {
+          equals: trimmedAgentId,
+          mode: 'insensitive',
+        },
+      },
+    });
+    if (!pc) {
+      throw new NotFoundException('PC not found');
+    }
+    return this.handlePcCleanRamResult(pc, body);
+  }
+
+  private async handlePcCleanRamResult(pc: Pc, body: ReportCleanRamResultDto) {
+    const source = (body.source?.trim() || 'admin').toLowerCase();
+    const requestId = body.requestId?.trim() || null;
+    const freedMb = Math.max(0, Math.round(body.freedMb));
+    const totalMb = Math.max(0, Math.round(body.totalMb));
+    const availableMb = Math.max(0, Math.round(body.availableMb));
+    const usedPercentBefore = Math.min(100, Math.max(0, Math.round(body.usedPercentBefore)));
+    const usedPercentAfter = Math.min(100, Math.max(0, Math.round(body.usedPercentAfter)));
+    const trimmedProcesses = Math.max(0, Math.round(body.trimmedProcesses ?? 0));
+    const at = new Date().toISOString();
+
+    if (source === 'admin' || source === 'client') {
+      await this.logEvent(EventSource.CLIENT, 'pc.ram.cleaned', pc.id, {
+        requestId,
+        source,
+        freedMb,
+        totalMb,
+        availableMb,
+        usedPercentBefore,
+        usedPercentAfter,
+        trimmedProcesses,
+        at,
+      });
+    }
+
+    if (source !== 'auto_lock') {
+      this.realtime.emitToAll('pc.ram.cleaned', {
+        pcId: pc.id,
+        pcName: pc.name,
+        agentId: pc.agentId,
+        requestId,
+        source,
+        freedMb,
+        totalMb,
+        availableMb,
+        usedPercentBefore,
+        usedPercentAfter,
+        trimmedProcesses,
+        at,
+      });
+    }
+
+    return { ok: true };
+  }
+
   async createOpenCommand(pcId: string, requestedBy?: CommandRequestedBy) {
     return this.createAndDispatch(pcId, CommandType.OPEN, requestedBy);
   }
@@ -183,19 +295,27 @@ export class CommandsService {
       throw new NotFoundException('PC not found');
     }
 
-    const normalizedAmount = this.roundMoney(amount);
+    if (!Number.isFinite(amount) || amount === 0) {
+      throw new BadRequestException('Số tiền khách vãng lai không hợp lệ');
+    }
+    const normalizedAmount = Math.round(amount * 100) / 100;
 
-    const latestGuestPresence = await this.prisma.eventLog.findFirst({
+    const latestPresence = await this.prisma.eventLog.findFirst({
       where: {
         pcId: targetPc.id,
-        eventType: 'guest.pc.presence',
+        eventType: {
+          in: ['member.pc.presence', 'guest.pc.presence', 'admin.pc.presence'],
+        },
       },
       orderBy: { createdAt: 'desc' },
     });
 
-    const parsedLatest = latestGuestPresence
-      ? (latestGuestPresence.payload as any)
-      : null;
+    const parsedLatest =
+      latestPresence &&
+      latestPresence.eventType === 'guest.pc.presence' &&
+      this.isActivePresencePayload(latestPresence.payload)
+        ? (latestPresence.payload as Record<string, unknown>)
+        : null;
     const currentPrepaid = parsedLatest ? Number(parsedLatest.prepaidAmount || 0) : 0;
     const totalPrepaid = currentPrepaid + normalizedAmount;
     if (totalPrepaid < 0) {
@@ -206,7 +326,7 @@ export class CommandsService {
 
     await this.logEvent(EventSource.ADMIN, 'guest.pc.presence', targetPc.id, {
       isActive: true,
-      displayName: parsedLatest?.displayName || 'Khách vãng lai',
+      displayName: (typeof parsedLatest?.displayName === 'string' && parsedLatest.displayName) || 'Khách vãng lai',
       prepaidAmount: totalPrepaid,
       requestedBy: requestedBy?.trim() || 'admin.desktop',
       at: new Date().toISOString(),
@@ -234,6 +354,11 @@ export class CommandsService {
       agentId: targetPc.agentId,
       status: targetPc.status,
     });
+    this.realtime.emitToAll('finance.changed', {
+      reason: eventName,
+      pcId: targetPc.id,
+      amount: normalizedAmount,
+    });
 
     return {
       ok: true,
@@ -257,7 +382,7 @@ export class CommandsService {
 
   async wakePc(
     pcId: string,
-    macAddressRaw: string,
+    macAddressRaw?: string,
     broadcastAddressRaw?: string,
     requestedBy?: CommandRequestedBy,
   ) {
@@ -266,7 +391,11 @@ export class CommandsService {
       throw new NotFoundException('PC not found');
     }
 
-    const normalizedMacHex = this.normalizeMacAddress(macAddressRaw);
+    const effectiveMacRaw =
+      macAddressRaw?.trim() ||
+      PcsService.macAddressByAgentId.get(pc.agentId.toUpperCase()) ||
+      '';
+    const normalizedMacHex = this.normalizeMacAddress(effectiveMacRaw);
     if (!normalizedMacHex) {
       throw new BadRequestException('MAC address is invalid');
     }
@@ -280,6 +409,7 @@ export class CommandsService {
     await this.sendWakePacket(packet, broadcastAddress, 9);
 
     const formattedMac = this.formatMacAddress(normalizedMacHex);
+    await PcsService.rememberMacAddress(this.prisma, pc.agentId, formattedMac);
     PcsService.wakingPcIds.set(pc.id, Date.now());
 
     this.realtime.emitToAll('pc.status.changed', {
@@ -929,6 +1059,19 @@ export class CommandsService {
         amount: result.sessionEvent.amount ?? null,
         billableMinutes: result.sessionEvent.billableMinutes ?? null,
       });
+      if (result.sessionEvent.type === 'session.closed') {
+        this.realtime.emitToAll('session.closed', {
+          pcId: command.pcId,
+          sessionId: result.sessionEvent.sessionId,
+          amount: result.sessionEvent.amount ?? 0,
+          billableMinutes: result.sessionEvent.billableMinutes ?? 0,
+          sourceEvent: 'command.ack',
+        });
+        this.realtime.emitToAll('finance.changed', {
+          reason: 'SESSION_CLOSED',
+          pcId: command.pcId,
+        });
+      }
     }
 
     if (
@@ -938,19 +1081,7 @@ export class CommandsService {
         command.type === CommandType.RESTART) &&
       !result.preserveSessionForRestart
     ) {
-      await this.logEvent(EventSource.SERVER, 'guest.pc.presence', command.pcId, {
-        isActive: false,
-        prepaidAmount: 0,
-        at: new Date().toISOString(),
-      });
-      await this.logEvent(EventSource.SERVER, 'admin.pc.presence', command.pcId, {
-        isActive: false,
-        at: new Date().toISOString(),
-      });
-      await this.logEvent(EventSource.SERVER, 'member.pc.presence', command.pcId, {
-        isActive: false,
-        at: new Date().toISOString(),
-      });
+      await this.clearActivePresenceIfAny(command.pcId, EventSource.SERVER);
     }
 
     return { ok: true, command: result.updatedCommand };
@@ -1049,10 +1180,15 @@ export class CommandsService {
 
           const member = await this.prisma.member.findUnique({
             where: { id: memberId },
-            select: { id: true, memberType: true, balance: true, playSeconds: true, comboExpiresAt: true, isLimitedCombo: true },
+            select: { id: true, isActive: true, memberType: true, balance: true, playSeconds: true, comboExpiresAt: true, isLimitedCombo: true },
           });
 
-          if (!member || member.memberType === 'VIP') continue;
+          if (!member) continue;
+          if (!member.isActive) {
+            await this.lockExpiredSession(session.pc, session.id, 'MEMBER', 0, member.id);
+            continue;
+          }
+          if (member.memberType === 'VIP') continue;
 
           let isExpired = false;
 
@@ -1063,8 +1199,8 @@ export class CommandsService {
               isExpired = Number(member.playSeconds) <= 0 && Number(member.balance) <= 0;
             }
           } else {
-            // Hội viên thường
-            if (Number(member.balance) <= 0 && Number(member.playSeconds) <= 0) {
+            // Hội viên thường: playSeconds chỉ được đổi thủ công sang balance qua hộp thoại Đổi giờ KM
+            if (Number(member.balance) <= 0) {
               isExpired = true;
             }
           }
@@ -1090,12 +1226,65 @@ export class CommandsService {
     const session = await this.prisma.session.findUnique({ where: { id: sessionId } });
     if (!session || session.status !== 'ACTIVE') return;
 
-    const durationSeconds = Math.max(0, Math.floor((endedAt.getTime() - session.startedAt.getTime()) / 1000));
+    const effectiveStartedAt = new Date(
+      Math.max(session.startedAt.getTime(), session.createdAt.getTime()),
+    );
+    const durationSeconds = Math.max(0, Math.floor((endedAt.getTime() - effectiveStartedAt.getTime()) / 1000));
     const billableMinutes = Math.max(1, Math.ceil(durationSeconds / 60));
-    const pricePerMinute = Number(session.pricePerMinute ?? 0);
-    let amount = billableMinutes * pricePerMinute;
-    if (type === 'GUEST' && guestPrepaidAmount > 0) {
-      amount = Math.max(amount, guestPrepaidAmount);
+
+    const latestPresence = await this.prisma.eventLog.findFirst({
+      where: {
+        pcId: pc.id,
+        eventType: {
+          in: ['member.pc.presence', 'guest.pc.presence', 'admin.pc.presence'],
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+      select: { eventType: true, payload: true },
+    });
+
+    const isLatestActive = this.isActivePresencePayload(latestPresence?.payload);
+    const isAdminOrNonVipMember =
+      type === 'MEMBER' ||
+      (isLatestActive &&
+        (latestPresence?.eventType === 'admin.pc.presence' ||
+          latestPresence?.eventType === 'member.pc.presence'));
+
+    let amount = 0;
+    if (!isAdminOrNonVipMember) {
+      const pricingStepSetting = await this.prisma.appSetting.findUnique({ where: { key: 'PRICING_STEP' } });
+      const minimumChargeSetting = await this.prisma.appSetting.findUnique({ where: { key: 'MINIMUM_CHARGE' } });
+      const pricingStep = pricingStepSetting ? Number(pricingStepSetting.value) : 1000;
+      const minimumCharge = minimumChargeSetting ? Number(minimumChargeSetting.value) : 1000;
+      const baseHourlyRate = await this.resolveHourlyRateForPc(pc.id, false);
+      const activePromotions = await this.prisma.timeBasedPromotion.findMany({
+        where: { isActive: true },
+        select: {
+          daysOfWeek: true,
+          annualDates: true,
+          startTime: true,
+          endTime: true,
+          discountPercent: true,
+          isActive: true,
+        },
+      });
+
+      amount = calculateSessionAmountByPromotions({
+        startedAt: effectiveStartedAt,
+        endedAt,
+        baseHourlyRate,
+        promotions: activePromotions,
+        mode: 'PER_MINUTE_STARTED',
+      });
+      if (pricingStep > 0) {
+        amount = Math.ceil(amount / pricingStep) * pricingStep;
+      }
+      if (amount < minimumCharge) {
+        amount = minimumCharge;
+      }
+      if (type === 'GUEST' && guestPrepaidAmount > 0 && isLatestActive && latestPresence?.eventType === 'guest.pc.presence') {
+        amount = Math.max(amount, guestPrepaidAmount);
+      }
     }
 
     await this.prisma.session.update({
@@ -1116,18 +1305,27 @@ export class CommandsService {
       data: { status: PcStatus.ONLINE },
     });
 
-    if (type === 'GUEST') {
-      await this.logEvent(EventSource.SERVER, 'guest.pc.presence', pc.id, {
-        isActive: false,
-        displayName: 'Khách vãng lai',
-        prepaidAmount: 0,
-        at: endedAt.toISOString(),
-      });
-    } else if (type === 'MEMBER' && memberId) {
-      await this.logEvent(EventSource.SERVER, 'member.pc.presence', pc.id, {
-        memberId,
-        isActive: false,
-        at: endedAt.toISOString(),
+    await this.clearActivePresenceIfAny(pc.id, EventSource.SERVER, endedAt, memberId);
+
+    const sourceEvent = type === 'GUEST' ? 'guest.session.expired' : 'member.session.expired';
+    await this.logEvent(EventSource.SERVER, 'session.closed', pc.id, {
+      sessionId,
+      amount,
+      billableMinutes,
+      sourceEvent,
+    });
+    this.realtime.emitToAll('session.closed', {
+      pcId: pc.id,
+      sessionId,
+      amount,
+      billableMinutes,
+      closedReason: 'SYSTEM',
+      sourceEvent,
+    });
+    if (amount > 0) {
+      this.realtime.emitToAll('finance.changed', {
+        reason: 'SESSION_EXPIRED',
+        pcId: pc.id,
       });
     }
 
@@ -1146,9 +1344,20 @@ export class CommandsService {
       sourceEvent: type === 'GUEST' ? 'guest.session.expired' : 'member.session.expired',
     });
 
-    // Gửi lệnh khóa máy tới Client Agent
+    // Tạo bản ghi Command LOCK và phát command.execute chuẩn cho Client Agent
+    const lockCommand = await this.prisma.command.create({
+      data: {
+        pcId: pc.id,
+        type: CommandType.LOCK,
+        status: CommandStatus.SENT,
+        requestedBy: 'system.expired',
+        sentAt: endedAt,
+      },
+    });
+    await this.emitCommandExecute(pc.id, pc.agentId, lockCommand);
     this.realtime.emitToAgent(pc.agentId, 'command.lock', {
-      id: randomUUID(),
+      id: lockCommand.id,
+      commandId: lockCommand.id,
       type: CommandType.LOCK,
       pcId: pc.id,
       agentId: pc.agentId,
@@ -1316,15 +1525,7 @@ export class CommandsService {
           targetPcId,
         },
       );
-      await this.logEvent(EventSource.SERVER, 'guest.pc.presence', targetPcId, {
-        isActive: false,
-        prepaidAmount: 0,
-        at: new Date().toISOString(),
-      });
-      await this.logEvent(EventSource.SERVER, 'admin.pc.presence', targetPcId, {
-        isActive: false,
-        at: new Date().toISOString(),
-      });
+      await this.clearActivePresenceIfAny(targetPcId, EventSource.SERVER);
       return noOp;
     }
 
@@ -1412,21 +1613,21 @@ export class CommandsService {
           billableMinutes: offlineCheckout.closedSession.billableMinutes,
           sourceEvent: 'command.lock.offline_checkout',
         });
+        this.realtime.emitToAll('session.closed', {
+          pcId: targetPcId,
+          sessionId: offlineCheckout.closedSession.sessionId,
+          amount: offlineCheckout.closedSession.amount,
+          billableMinutes: offlineCheckout.closedSession.billableMinutes,
+          closedReason: 'ADMIN_LOCK',
+          sourceEvent: 'command.lock.offline_checkout',
+        });
+        this.realtime.emitToAll('finance.changed', {
+          reason: 'SESSION_CLOSED',
+          pcId: targetPcId,
+        });
       }
 
-      await this.logEvent(EventSource.SERVER, 'guest.pc.presence', targetPcId, {
-        isActive: false,
-        prepaidAmount: 0,
-        at: new Date().toISOString(),
-      });
-      await this.logEvent(EventSource.SERVER, 'admin.pc.presence', targetPcId, {
-        isActive: false,
-        at: new Date().toISOString(),
-      });
-      await this.logEvent(EventSource.SERVER, 'member.pc.presence', targetPcId, {
-        isActive: false,
-        at: new Date().toISOString(),
-      });
+      await this.clearActivePresenceIfAny(targetPcId, EventSource.SERVER);
       return offlineCheckout.command;
     }
 
@@ -1548,6 +1749,18 @@ export class CommandsService {
           billableMinutes: immediateTransition.sessionClosed.billableMinutes,
           sourceEvent: 'command.dispatched.power',
         });
+        this.realtime.emitToAll('session.closed', {
+          pcId: targetPcId,
+          sessionId: immediateTransition.sessionClosed.sessionId,
+          amount: immediateTransition.sessionClosed.amount,
+          billableMinutes: immediateTransition.sessionClosed.billableMinutes,
+          closedReason: 'SYSTEM',
+          sourceEvent: 'command.dispatched.power',
+        });
+        this.realtime.emitToAll('finance.changed', {
+          reason: 'SESSION_CLOSED',
+          pcId: targetPcId,
+        });
       }
 
       if (immediateTransition.statusTransition) {
@@ -1564,18 +1777,7 @@ export class CommandsService {
       }
 
       if (!immediateTransition.preserveSessionForRestart) {
-        await this.logEvent(EventSource.SERVER, 'guest.pc.presence', targetPcId, {
-          isActive: false,
-          at: new Date().toISOString(),
-        });
-        await this.logEvent(EventSource.SERVER, 'admin.pc.presence', targetPcId, {
-          isActive: false,
-          at: new Date().toISOString(),
-        });
-        await this.logEvent(EventSource.SERVER, 'member.pc.presence', targetPcId, {
-          isActive: false,
-          at: new Date().toISOString(),
-        });
+        await this.clearActivePresenceIfAny(targetPcId, EventSource.SERVER);
       }
     }
 
@@ -1736,6 +1938,7 @@ export class CommandsService {
     command: {
       id: string;
       type: CommandType;
+      requestedBy?: string | null;
     },
   ): Promise<void> {
     this.realtime.emitToAgent(agentId, 'command.execute', {
@@ -1744,6 +1947,7 @@ export class CommandsService {
       pcId,
       agentId,
       issuedAt: new Date().toISOString(),
+      isAdmin: this.hasAdminLoginMarker(command.requestedBy),
       hourlyRate:
         command.type === CommandType.OPEN ||
           command.type === CommandType.RESUME
@@ -1858,7 +2062,7 @@ export class CommandsService {
     };
   }
 
-  private async resolveHourlyRateForPc(pcId: string): Promise<number> {
+  private async resolveHourlyRateForPc(pcId: string, forceMemberRate?: boolean): Promise<number> {
     const pc = await this.prisma.pc.findUnique({
       where: { id: pcId },
       include: { group: true },
@@ -1868,12 +2072,13 @@ export class CommandsService {
       throw new NotFoundException('PC not found');
     }
 
-    if (pc.group) {
-      return Number(pc.group.hourlyRate);
+    const useMemberRate = forceMemberRate ?? (await this.hasActiveMemberPresenceTx(this.prisma, pcId));
+    const effectiveGroup = pc.group ?? (await this.ensureDefaultGroup(this.prisma));
+    if (useMemberRate) {
+      return Number(effectiveGroup.memberHourlyRate ?? effectiveGroup.hourlyRate);
     }
 
-    const defaultGroup = await this.ensureDefaultGroup(this.prisma);
-    return Number(defaultGroup.hourlyRate);
+    return Number(effectiveGroup.hourlyRate);
   }
 
   private async resolveHourlyRateForPcTx(
@@ -1889,12 +2094,35 @@ export class CommandsService {
       throw new NotFoundException('PC not found');
     }
 
-    if (pc.group) {
-      return Number(pc.group.hourlyRate);
+    const useMemberRate = await this.hasActiveMemberPresenceTx(tx, pcId);
+    const effectiveGroup = pc.group ?? (await this.ensureDefaultGroup(tx));
+    if (useMemberRate) {
+      return Number(effectiveGroup.memberHourlyRate ?? effectiveGroup.hourlyRate);
     }
 
-    const defaultGroup = await this.ensureDefaultGroup(tx);
-    return Number(defaultGroup.hourlyRate);
+    return Number(effectiveGroup.hourlyRate);
+  }
+
+  private async hasActiveMemberPresenceTx(
+    client: PrismaService | Prisma.TransactionClient,
+    pcId: string,
+  ): Promise<boolean> {
+    const latestPresence = await client.eventLog.findFirst({
+      where: {
+        pcId,
+        eventType: {
+          in: ['member.pc.presence', 'guest.pc.presence', 'admin.pc.presence'],
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+      select: { eventType: true, payload: true },
+    });
+
+    return Boolean(
+      latestPresence &&
+      latestPresence.eventType === 'member.pc.presence' &&
+      this.isActivePresencePayload(latestPresence.payload),
+    );
   }
 
   private async closeActiveSessionTx(
@@ -1955,60 +2183,163 @@ export class CommandsService {
       where: { isActive: true },
       select: {
         daysOfWeek: true,
+        annualDates: true,
         startTime: true,
         endTime: true,
         discountPercent: true,
         isActive: true,
       },
     });
-    const isUsingPromoPlayTime = await this.isMemberUsingPromoPlayTimeForPcTx(tx, pcId);
 
-    let amount = isUsingPromoPlayTime
-      ? 0
-      : calculateSessionAmountByPromotions({
+    // Xác định danh tính người chơi của phiên từ presence gần nhất trên cả 3 loại
+    const latestPresence = await tx.eventLog.findFirst({
+      where: {
+        pcId,
+        eventType: {
+          in: ['member.pc.presence', 'guest.pc.presence', 'admin.pc.presence'],
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        eventType: true,
+        payload: true,
+        createdAt: true,
+      },
+    });
+
+    let effectivePresence =
+      latestPresence && this.isActivePresencePayload(latestPresence.payload)
+        ? latestPresence
+        : null;
+
+    if (
+      !effectivePresence &&
+      latestPresence &&
+      latestPresence.createdAt.getTime() >= activeSession.startedAt.getTime()
+    ) {
+      const sessionActivePresence = await tx.eventLog.findFirst({
+        where: {
+          pcId,
+          eventType: {
+            in: ['member.pc.presence', 'guest.pc.presence', 'admin.pc.presence'],
+          },
+          createdAt: {
+            gte: new Date(activeSession.startedAt.getTime() - 5 * 60_000),
+            lte: endedAt,
+          },
+        },
+        orderBy: { createdAt: 'desc' },
+        select: {
+          eventType: true,
+          payload: true,
+          createdAt: true,
+        },
+      });
+      if (sessionActivePresence && this.isActivePresencePayload(sessionActivePresence.payload)) {
+        effectivePresence = sessionActivePresence;
+      }
+    }
+
+    const computePlayAmount = (): number => {
+      let val = calculateSessionAmountByPromotions({
         startedAt: effectiveStartedAt,
         endedAt,
         baseHourlyRate,
         promotions: activePromotions,
         mode: applySettlementRules ? 'PER_MINUTE_STARTED' : 'PER_SECOND',
       });
-
-    if (applySettlementRules && !isUsingPromoPlayTime) {
-      if (pricingStep > 0) {
-        amount = Math.ceil(amount / pricingStep) * pricingStep;
+      if (applySettlementRules) {
+        if (pricingStep > 0) {
+          val = Math.ceil(val / pricingStep) * pricingStep;
+        }
+        if (val < minimumCharge) {
+          val = minimumCharge;
+        }
+      } else {
+        val = Math.round(val * 100) / 100;
       }
+      return val;
+    };
 
-      if (amount < minimumCharge) {
-        amount = minimumCharge;
+    let amount = 0;
+
+    if (effectivePresence?.eventType === 'admin.pc.presence') {
+      amount = 0;
+    } else if (effectivePresence?.eventType === 'member.pc.presence') {
+      const payloadObj = (effectivePresence.payload ?? {}) as Record<string, unknown>;
+      const memberId = typeof payloadObj.memberId === 'string' ? payloadObj.memberId : null;
+      const member = memberId
+        ? await tx.member.findUnique({
+            where: { id: memberId },
+            select: { id: true, memberType: true, balance: true },
+          })
+        : null;
+
+      if (!member || member.memberType !== 'VIP') {
+        // REGULAR & COMBO (kể cả không giới hạn) đã thu tiền qua nạp tiền / mua thẻ Combo -> Session.amount = 0
+        amount = 0;
+      } else {
+        const playAmount = computePlayAmount();
+        amount = playAmount;
+
+        if (closedReason === 'ADMIN_LOCK') {
+          const vipBalance = Number(member.balance);
+          if (vipBalance > 0) {
+            const covered = Math.round(Math.min(vipBalance, playAmount) * 100) / 100;
+            if (covered > 0) {
+              await tx.member.update({
+                where: { id: member.id },
+                data: {
+                  balance: {
+                    decrement: covered,
+                  },
+                },
+              });
+              await tx.memberTransaction.create({
+                data: {
+                  memberId: member.id,
+                  type: MemberTransactionType.ADJUSTMENT,
+                  amountDelta: -covered,
+                  playSecondsDelta: 0,
+                  note: 'Trừ tiền giờ chơi VIP',
+                  createdBy: 'admin.desktop',
+                },
+              });
+            }
+            amount = Math.max(0, Math.round((playAmount - covered) * 100) / 100);
+          } else if (vipBalance < 0) {
+            const debtSettled = Math.round(Math.abs(vipBalance) * 100) / 100;
+            await tx.member.update({
+              where: { id: member.id },
+              data: { balance: 0 },
+            });
+            await tx.memberTransaction.create({
+              data: {
+                memberId: member.id,
+                type: MemberTransactionType.ADJUSTMENT,
+                amountDelta: debtSettled,
+                playSecondsDelta: 0,
+                note: 'Thu nợ cũ hội viên VIP',
+                createdBy: 'admin.desktop',
+              },
+            });
+            amount = Math.round((playAmount + debtSettled) * 100) / 100;
+          }
+        }
       }
-    } else if (!applySettlementRules) {
-      amount = Math.round(amount * 100) / 100;
-    }
-
-    // Kiểm tra nếu là phiên khách vãng lai nạp tiền trước
-    const latestGuestPresence = await tx.eventLog.findFirst({
-      where: {
-        pcId,
-        eventType: 'guest.pc.presence',
-      },
-      orderBy: { createdAt: 'desc' },
-      select: { payload: true },
-    });
-    const isGuestActive = this.isActivePresencePayload(latestGuestPresence?.payload);
-    let guestPrepaidAmount = 0;
-    if (
-      isGuestActive &&
-      latestGuestPresence?.payload &&
-      typeof latestGuestPresence.payload === 'object' &&
-      !Array.isArray(latestGuestPresence.payload)
-    ) {
-      const payloadObj = latestGuestPresence.payload as Record<string, unknown>;
-      guestPrepaidAmount = Number(payloadObj.prepaidAmount || 0);
-    }
-
-    if (closedReason === 'ADMIN_LOCK' && guestPrepaidAmount > 0) {
-      // Khi admin khóa máy khách vãng lai nạp tiền trước, trừ hết toàn bộ tiền trả trước vào doanh thu phiên
-      amount = Math.max(amount, guestPrepaidAmount);
+    } else {
+      amount = computePlayAmount();
+      if (
+        applySettlementRules &&
+        effectivePresence?.eventType === 'guest.pc.presence' &&
+        effectivePresence.createdAt.getTime() >= activeSession.startedAt.getTime() - 5 * 60_000
+      ) {
+        const payloadObj = (effectivePresence.payload ?? {}) as Record<string, unknown>;
+        const guestPrepaidAmount = Number(payloadObj.prepaidAmount || 0);
+        if (guestPrepaidAmount > 0) {
+          amount = Math.max(amount, guestPrepaidAmount);
+        }
+      }
     }
 
     const closedSession = await tx.session.update({
@@ -2027,75 +2358,77 @@ export class CommandsService {
       where: { pcId },
     });
 
-    // Auto-pay unpaid service orders associated with this session on close
-    try {
-      const sessionOrders = await tx.pcServiceOrder.findMany({
-        where: {
-          pcId,
-          sessionId: activeSession.id,
-        },
-      });
-
-      if (sessionOrders.length > 0) {
-        const paidEvents = await tx.eventLog.findMany({
+    // Chỉ tự động tất toán đơn dịch vụ và xóa hóa đơn gộp khi Admin chủ động chốt/khóa máy (ADMIN_LOCK)
+    if (closedReason === 'ADMIN_LOCK') {
+      try {
+        const sessionOrders = await tx.pcServiceOrder.findMany({
           where: {
             pcId,
-            eventType: 'service.order.paid',
+            sessionId: activeSession.id,
           },
-          select: { payload: true },
-          orderBy: [{ createdAt: 'desc' }],
-          take: 500,
         });
 
-        const paidOrderIds = new Set<string>();
-        for (const event of paidEvents) {
-          if (event.payload && typeof event.payload === 'object' && !Array.isArray(event.payload)) {
-            const payloadObj = event.payload as Record<string, unknown>;
-            const orderIdsRaw = payloadObj.orderIds;
-            if (Array.isArray(orderIdsRaw)) {
-              for (const id of orderIdsRaw) {
-                if (typeof id === 'string') {
-                  paidOrderIds.add(id.trim());
+        if (sessionOrders.length > 0) {
+          const paidEvents = await tx.eventLog.findMany({
+            where: {
+              pcId,
+              eventType: 'service.order.paid',
+            },
+            select: { payload: true },
+            orderBy: [{ createdAt: 'desc' }],
+            take: 500,
+          });
+
+          const paidOrderIds = new Set<string>();
+          for (const event of paidEvents) {
+            if (event.payload && typeof event.payload === 'object' && !Array.isArray(event.payload)) {
+              const payloadObj = event.payload as Record<string, unknown>;
+              const orderIdsRaw = payloadObj.orderIds;
+              if (Array.isArray(orderIdsRaw)) {
+                for (const id of orderIdsRaw) {
+                  if (typeof id === 'string') {
+                    paidOrderIds.add(id.trim());
+                  }
                 }
               }
             }
           }
-        }
 
-        const unpaidOrders = sessionOrders.filter((item) => !paidOrderIds.has(item.id));
-        if (unpaidOrders.length > 0) {
-          const paidAmount = unpaidOrders.reduce(
-            (sum, item) => sum + Number(item.lineTotal ?? 0),
-            0,
-          );
+          const unpaidOrders = sessionOrders.filter((item) => !paidOrderIds.has(item.id));
+          if (unpaidOrders.length > 0) {
+            const paidAmount = unpaidOrders.reduce(
+              (sum, item) => sum + Number(item.lineTotal ?? 0),
+              0,
+            );
 
-          await tx.eventLog.create({
-            data: {
-              source: EventSource.SERVER,
-              eventType: 'service.order.paid',
-              pcId,
-              payload: {
-                sessionId: activeSession.id,
-                orderIds: unpaidOrders.map((x) => x.id),
-                paidOrderCount: unpaidOrders.length,
-                paidAmount,
-                requestedBy: 'system.session_checkout',
-                note: 'Auto-paid on session close',
+            await tx.eventLog.create({
+              data: {
+                source: EventSource.SERVER,
+                eventType: 'service.order.paid',
+                pcId,
+                payload: {
+                  sessionId: activeSession.id,
+                  orderIds: unpaidOrders.map((x) => x.id),
+                  paidOrderCount: unpaidOrders.length,
+                  paidAmount,
+                  requestedBy: 'system.session_checkout',
+                  note: 'Auto-paid on session close',
+                },
               },
-            },
-          });
+            });
+          }
         }
+      } catch (err) {
+        console.error('Error auto-paying service orders on session close:', err);
       }
-    } catch (err) {
-      console.error('Error auto-paying service orders on session close:', err);
-    }
 
-    try {
-      await tx.appSetting.deleteMany({
-        where: { key: `__TRANSFERRED_BILLS_${pcId}__` },
-      });
-    } catch {
-      // Ignore
+      try {
+        await tx.appSetting.deleteMany({
+          where: { key: `__TRANSFERRED_BILLS_${pcId}__` },
+        });
+      } catch {
+        // Ignore
+      }
     }
 
     return {
@@ -2181,10 +2514,15 @@ export class CommandsService {
         usePromoPlayTime: true,
         playSeconds: true,
         memberType: true,
+        isLimitedCombo: true,
       },
     });
 
-    return Boolean(member && member.memberType === 'COMBO' && Number(member.playSeconds) > 0);
+    return Boolean(
+      member &&
+      member.memberType === 'COMBO' &&
+      (!member.isLimitedCombo || Number(member.playSeconds) > 0),
+    );
   }
 
   private isActivePresencePayload(payload?: Prisma.JsonValue | null): boolean {
@@ -2194,6 +2532,60 @@ export class CommandsService {
 
     const value = payload as Record<string, unknown>;
     return value.isActive === true;
+  }
+
+  private async clearActivePresenceIfAny(
+    pcId: string,
+    source: EventSource = EventSource.SERVER,
+    atDate: Date = new Date(),
+    fallbackMemberId?: string,
+  ): Promise<void> {
+    const latestPresence = await this.prisma.eventLog.findFirst({
+      where: {
+        pcId,
+        eventType: {
+          in: ['member.pc.presence', 'guest.pc.presence', 'admin.pc.presence'],
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        eventType: true,
+        payload: true,
+      },
+    });
+
+    if (!latestPresence || !this.isActivePresencePayload(latestPresence.payload)) {
+      return;
+    }
+
+    const prev = (latestPresence.payload ?? {}) as Record<string, unknown>;
+    const at = atDate.toISOString();
+
+    if (latestPresence.eventType === 'guest.pc.presence') {
+      await this.logEvent(source, 'guest.pc.presence', pcId, {
+        isActive: false,
+        displayName: typeof prev.displayName === 'string' ? prev.displayName : 'Khách vãng lai',
+        prepaidAmount: 0,
+        at,
+      });
+    } else if (latestPresence.eventType === 'member.pc.presence') {
+      const memberId =
+        typeof prev.memberId === 'string' ? prev.memberId : fallbackMemberId;
+      await this.logEvent(source, 'member.pc.presence', pcId, {
+        ...(memberId ? { memberId } : {}),
+        ...(typeof prev.username === 'string' ? { username: prev.username } : {}),
+        ...(typeof prev.fullName === 'string' ? { fullName: prev.fullName } : {}),
+        isActive: false,
+        at,
+      });
+    } else if (latestPresence.eventType === 'admin.pc.presence') {
+      await this.logEvent(source, 'admin.pc.presence', pcId, {
+        ...(typeof prev.username === 'string' ? { username: prev.username } : {}),
+        ...(typeof prev.fullName === 'string' ? { fullName: prev.fullName } : {}),
+        isActive: false,
+        at,
+      });
+    }
   }
 
   private async hasAnyActivePresence(pcId: string): Promise<boolean> {
@@ -2270,27 +2662,105 @@ export class CommandsService {
     return packet;
   }
 
+  private computeSubnetBroadcast(ip: string, netmask: string): string | null {
+    if (!this.isValidIpv4(ip) || !this.isValidIpv4(netmask)) {
+      return null;
+    }
+    const ipParts = ip.split('.').map(Number);
+    const maskParts = netmask.split('.').map(Number);
+    return ipParts.map((octet, idx) => (octet | (~maskParts[idx] & 0xff)) & 0xff).join('.');
+  }
+
+  private async sendWakePacketOnInterface(
+    packet: Buffer,
+    localAddress: string | null,
+    targets: string[],
+    ports: number[],
+  ): Promise<number> {
+    const socket = dgram.createSocket('udp4');
+    let sent = 0;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        socket.once('error', reject);
+        if (localAddress) {
+          socket.bind(0, localAddress, () => {
+            socket.removeListener('error', reject);
+            resolve();
+          });
+        } else {
+          socket.bind(0, () => {
+            socket.removeListener('error', reject);
+            resolve();
+          });
+        }
+      });
+      socket.setBroadcast(true);
+
+      for (const target of targets) {
+        for (const port of ports) {
+          await new Promise<void>((resolve) => {
+            socket.send(packet, port, target, (error) => {
+              if (!error) {
+                sent++;
+              }
+              resolve();
+            });
+          });
+        }
+      }
+    } catch {
+      // Ignore interface bind failures on transient/virtual adapters
+    } finally {
+      try {
+        socket.close();
+      } catch {
+        // Ignore close error
+      }
+    }
+    return sent;
+  }
+
   private async sendWakePacket(
     packet: Buffer,
     broadcastAddress: string,
     port: number,
   ): Promise<void> {
-    const socket = dgram.createSocket('udp4');
-    try {
-      socket.setBroadcast(true);
+    const ports = Array.from(new Set([port, 9, 7]));
+    const defaultTargets = Array.from(new Set([broadcastAddress, '255.255.255.255']));
+    let totalSent = await this.sendWakePacketOnInterface(packet, null, defaultTargets, ports);
 
-      await new Promise<void>((resolve, reject) => {
-        socket.send(packet, port, broadcastAddress, (error) => {
-          if (error) {
-            reject(error);
-            return;
+    // Also broadcast explicitly out of each active IPv4 NIC on the server so multi-NIC hosts
+    // (WSL / Hyper-V / VPN / dual-LAN) always transmit the Magic Packet onto the physical LAN switch.
+    const interfaces = os.networkInterfaces();
+    for (const entries of Object.values(interfaces)) {
+      if (!entries) continue;
+      for (const iface of entries) {
+        if (iface.family !== 'IPv4' || iface.internal || !this.isValidIpv4(iface.address)) {
+          continue;
+        }
+        const subnetBroadcast = this.computeSubnetBroadcast(iface.address, iface.netmask);
+        const nicTargets = new Set<string>(['255.255.255.255']);
+        if (subnetBroadcast) {
+          nicTargets.add(subnetBroadcast);
+        }
+        if (broadcastAddress && broadcastAddress !== '255.255.255.255') {
+          const requestedPrefix = broadcastAddress.split('.').slice(0, 3).join('.');
+          const localPrefix = iface.address.split('.').slice(0, 3).join('.');
+          if (requestedPrefix === localPrefix || broadcastAddress === subnetBroadcast) {
+            nicTargets.add(broadcastAddress);
           }
+        }
+        totalSent += await this.sendWakePacketOnInterface(
+          packet,
+          iface.address,
+          Array.from(nicTargets),
+          ports,
+        );
+      }
+    }
 
-          resolve();
-        });
-      });
-    } finally {
-      socket.close();
+    if (totalSent <= 0) {
+      throw new BadRequestException('Failed to broadcast Wake-on-LAN packet on any network interface');
     }
   }
 

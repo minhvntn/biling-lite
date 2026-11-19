@@ -111,4 +111,14 @@ export class SetClientRuntimeSettingsDto {
   @IsOptional()
   @IsIn(['fill', 'fit', 'stretch'])
   desktopWallpaperStyle?: 'fill' | 'fit' | 'stretch';
+
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  ramCleanerEnabled?: boolean;
+
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  autoCleanRamOnLock?: boolean;
 }

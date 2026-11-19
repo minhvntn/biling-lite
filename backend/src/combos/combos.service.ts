@@ -5,8 +5,9 @@ import { GenerateComboDto } from './dto/generate-combo.dto';
 import { findComboPackageForMember, isWithinComboTimeWindow } from './combo-window.util';
 import { CommandsService } from '../commands/commands.service';
 import { PcsService } from '../pcs/pcs.service';
+import { RealtimeService } from '../realtime/realtime.service';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { CommandType, MemberTransactionType } from '@prisma/client';
+import { CommandType, EventSource, MemberTransactionType } from '@prisma/client';
 import * as crypto from 'crypto';
 import * as bcrypt from 'bcrypt';
 
@@ -17,7 +18,8 @@ export class CombosService {
   constructor(
     private prisma: PrismaService,
     private commandsService: CommandsService,
-    private pcsService: PcsService
+    private pcsService: PcsService,
+    private realtime: RealtimeService,
   ) {}
 
   async findAll() {
@@ -103,6 +105,23 @@ export class CombosService {
             note: 'Bán thẻ Combo: ' + combo.name,
           },
         });
+        await this.prisma.eventLog.create({
+          data: {
+            source: EventSource.ADMIN,
+            eventType: 'member.topup',
+            pcId: null,
+            payload: {
+              memberId: member.id,
+              username,
+              amount: Number(combo.price),
+              isComboPurchase: true,
+              comboName: combo.name,
+              note: 'Bán thẻ Combo: ' + combo.name,
+              createdBy: 'admin.desktop',
+              at: new Date().toISOString(),
+            },
+          },
+        });
       }
 
       generated.push({ 
@@ -117,6 +136,16 @@ export class CombosService {
         validityDays: combo.validityDays
       });
       currentIdx++;
+    }
+
+    if (generated.length > 0 && Number(combo.price) > 0) {
+      this.realtime.emitToAll('finance.changed', {
+        reason: 'COMBO_SOLD',
+        comboId: combo.id,
+        comboName: combo.name,
+        quantity: generated.length,
+        totalAmount: Number(combo.price) * generated.length,
+      });
     }
 
     return generated;

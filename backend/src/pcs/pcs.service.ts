@@ -2,9 +2,10 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  OnModuleInit,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
-import { EventSource, Pc, PcGroup, PcStatus, Prisma } from '@prisma/client';
+import { CommandStatus, CommandType, EventSource, Pc, PcGroup, PcStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import { AgentHeartbeatPayload, AgentHelloPayload } from './types/agent-events.type';
@@ -77,14 +78,87 @@ export type PcListItem = {
 };
 
 @Injectable()
-export class PcsService {
+export class PcsService implements OnModuleInit {
+  public static readonly MAC_SETTINGS_KEY = 'pc_mac_addresses';
   public static readonly wakingPcIds = new Map<string, number>();
-  private readonly macAddressByAgentId = new Map<string, string>();
+  public static readonly macAddressByAgentId = new Map<string, string>();
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly realtime: RealtimeService,
   ) {}
+
+  async onModuleInit(): Promise<void> {
+    try {
+      const stored = await this.prisma.appSetting.findUnique({
+        where: { key: PcsService.MAC_SETTINGS_KEY },
+      });
+      if (stored?.value) {
+        const parsed = JSON.parse(stored.value) as Record<string, unknown>;
+        for (const [key, val] of Object.entries(parsed)) {
+          if (typeof val === 'string') {
+            const normalized = this.normalizeMacAddress(val);
+            if (normalized) {
+              PcsService.macAddressByAgentId.set(key.trim().toUpperCase(), normalized);
+            }
+          }
+        }
+      }
+
+      // Backfill from historical wake logs if any PC was woken before app_settings persistence existed
+      const wakeLogs = await this.prisma.eventLog.findMany({
+        where: { eventType: 'pc.wake.sent', pcId: { not: null } },
+        include: { pc: { select: { agentId: true } } },
+        orderBy: { createdAt: 'asc' },
+        take: 500,
+      });
+      let backfilled = false;
+      for (const log of wakeLogs) {
+        const agentKey = log.pc?.agentId?.trim().toUpperCase();
+        const payloadObj = log.payload as Record<string, unknown> | null;
+        const rawMac = typeof payloadObj?.macAddress === 'string' ? payloadObj.macAddress : undefined;
+        const normalized = this.normalizeMacAddress(rawMac);
+        if (agentKey && normalized && !PcsService.macAddressByAgentId.has(agentKey)) {
+          PcsService.macAddressByAgentId.set(agentKey, normalized);
+          backfilled = true;
+        }
+      }
+      if (backfilled) {
+        await PcsService.persistMacMap(this.prisma);
+      }
+    } catch {
+      // Non-fatal: continue startup even if settings parse fails
+    }
+  }
+
+  public static async rememberMacAddress(
+    prisma: PrismaService,
+    agentId: string,
+    formattedMac: string,
+  ): Promise<void> {
+    const key = agentId?.trim().toUpperCase();
+    if (!key || !formattedMac) {
+      return;
+    }
+    if (PcsService.macAddressByAgentId.get(key) === formattedMac) {
+      return;
+    }
+    PcsService.macAddressByAgentId.set(key, formattedMac);
+    await PcsService.persistMacMap(prisma);
+  }
+
+  private static async persistMacMap(prisma: PrismaService): Promise<void> {
+    try {
+      const serialized = JSON.stringify(Object.fromEntries(PcsService.macAddressByAgentId));
+      await prisma.appSetting.upsert({
+        where: { key: PcsService.MAC_SETTINGS_KEY },
+        create: { key: PcsService.MAC_SETTINGS_KEY, value: serialized },
+        update: { value: serialized },
+      });
+    } catch {
+      // Ignore concurrent upsert race; in-memory map remains authoritative
+    }
+  }
 
   async getPcList(): Promise<PcListItem[]> {
     const defaultGroup = await this.ensureDefaultGroup();
@@ -293,7 +367,7 @@ export class PcsService {
           hostname: pc.hostname,
           ipAddress: pc.ipAddress,
           macAddress:
-            this.macAddressByAgentId.get(pc.agentId.toUpperCase()) ?? null,
+            PcsService.macAddressByAgentId.get(pc.agentId.toUpperCase()) ?? null,
           connectedSockets,
           isConnected: connectedSockets > 0,
           status,
@@ -480,7 +554,7 @@ export class PcsService {
     const hostname = this.parseOptional(payload.hostname);
     const macAddress = this.normalizeMacAddress(payload.macAddress);
     if (macAddress) {
-      this.macAddressByAgentId.set(agentId.toUpperCase(), macAddress);
+      void PcsService.rememberMacAddress(this.prisma, agentId, macAddress);
     }
     const existing = await this.prisma.pc.findUnique({
       where: { agentId },
@@ -955,18 +1029,20 @@ export class PcsService {
 
   async getActiveMemberForPc(
     pcId: string,
-  ): Promise<{ memberId: string; username: string; fullName: string; memberType: string; rank: string; balance: number } | null> {
+  ): Promise<{ memberId: string; username: string; fullName: string; memberType: string; rank: string; balance: number; playSeconds: number; isLimitedCombo: boolean } | null> {
     const latestPresence = await this.prisma.eventLog.findFirst({
       where: {
         pcId,
-        eventType: 'member.pc.presence',
+        eventType: {
+          in: ['member.pc.presence', 'guest.pc.presence', 'admin.pc.presence'],
+        },
       },
       orderBy: {
         createdAt: 'desc',
       },
     });
 
-    if (!latestPresence) {
+    if (!latestPresence || latestPresence.eventType !== 'member.pc.presence') {
       return null;
     }
 
@@ -984,6 +1060,8 @@ export class PcsService {
         memberType: true,
         totalTopup: true,
         balance: true,
+        playSeconds: true,
+        isLimitedCombo: true,
       },
     });
 
@@ -1009,6 +1087,8 @@ export class PcsService {
       fullName: member.fullName,
       memberType: member.memberType,
       balance: Number(member.balance),
+      playSeconds: Number(member.playSeconds ?? 0),
+      isLimitedCombo: Boolean(member.isLimitedCombo),
       rank,
     };
   }
@@ -1019,14 +1099,16 @@ export class PcsService {
     const latestPresence = await this.prisma.eventLog.findFirst({
       where: {
         pcId,
-        eventType: 'guest.pc.presence',
+        eventType: {
+          in: ['member.pc.presence', 'guest.pc.presence', 'admin.pc.presence'],
+        },
       },
       orderBy: {
         createdAt: 'desc',
       },
     });
 
-    if (!latestPresence) {
+    if (!latestPresence || latestPresence.eventType !== 'guest.pc.presence') {
       return null;
     }
 
@@ -1068,7 +1150,7 @@ export class PcsService {
     const isUsingPromoPlayTime = Boolean(
       activeMember &&
         activeMember.memberType === 'COMBO' &&
-        ((activeMember as any).playSeconds ?? 0) > 0,
+        (!activeMember.isLimitedCombo || activeMember.playSeconds > 0),
     );
 
     const activePromotions = await this.prisma.timeBasedPromotion.findMany({
@@ -1726,10 +1808,67 @@ export class PcsService {
       data: { status: PcStatus.ONLINE },
     });
 
-    // 7. Emit lock command and realtime events
-    this.realtime.emitToAgent(fromPc.agentId, 'command.dispatch', {
-      type: 'LOCK',
+    // 7. Create real LOCK command, clear active presence on source PC, and emit command.execute
+    const endedIso = new Date().toISOString();
+    const latestSourcePresence = await this.prisma.eventLog.findFirst({
+      where: {
+        pcId: fromPcId,
+        eventType: {
+          in: ['member.pc.presence', 'guest.pc.presence', 'admin.pc.presence'],
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+      select: { eventType: true, payload: true },
+    });
+    if (
+      latestSourcePresence &&
+      latestSourcePresence.payload &&
+      typeof latestSourcePresence.payload === 'object' &&
+      !Array.isArray(latestSourcePresence.payload) &&
+      (latestSourcePresence.payload as Record<string, unknown>).isActive === true
+    ) {
+      const prev = latestSourcePresence.payload as Record<string, unknown>;
+      const clearPayload =
+        latestSourcePresence.eventType === 'guest.pc.presence'
+          ? {
+              isActive: false,
+              displayName: typeof prev.displayName === 'string' ? prev.displayName : 'Khách vãng lai',
+              prepaidAmount: 0,
+              at: endedIso,
+            }
+          : {
+              ...(typeof prev.memberId === 'string' ? { memberId: prev.memberId } : {}),
+              ...(typeof prev.username === 'string' ? { username: prev.username } : {}),
+              ...(typeof prev.fullName === 'string' ? { fullName: prev.fullName } : {}),
+              isActive: false,
+              at: endedIso,
+            };
+      await this.prisma.eventLog.create({
+        data: {
+          source: EventSource.ADMIN,
+          eventType: latestSourcePresence.eventType,
+          pcId: fromPcId,
+          payload: clearPayload,
+        },
+      });
+    }
+
+    const lockCommand = await this.prisma.command.create({
+      data: {
+        pcId: fromPcId,
+        type: CommandType.LOCK,
+        status: CommandStatus.SENT,
+        requestedBy: requestedBy || 'admin.transfer_billing',
+        sentAt: new Date(),
+      },
+    });
+
+    this.realtime.emitToAgent(fromPc.agentId, 'command.execute', {
+      commandId: lockCommand.id,
+      type: CommandType.LOCK,
       pcId: fromPcId,
+      agentId: fromPc.agentId,
+      issuedAt: endedIso,
     });
 
     this.realtime.emitToAll('pc.status.changed', {

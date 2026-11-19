@@ -3,6 +3,10 @@ import { ArrayMaxSize, IsArray, IsOptional, IsString, IsUUID, MaxLength } from '
 
 export class PayPcServiceOrdersDto {
   @IsOptional()
+  @IsUUID()
+  sessionId?: string;
+
+  @IsOptional()
   @IsString()
   @MaxLength(100)
   requestedBy?: string;

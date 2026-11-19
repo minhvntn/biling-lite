@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
+import { Cron, CronExpression } from '@nestjs/schedule';
 import { EventSource, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { RealtimeService } from '../realtime/realtime.service';
 import {
   IngestWebsiteLogsDto,
   WebsiteLogEntryDto,
@@ -15,14 +17,59 @@ type WebsiteLogSettings = {
 };
 
 const WEBSITE_VISIT_EVENT_TYPE = 'website.visit';
+const WEBSITE_LOG_SETTINGS_KEY = 'website.log.settings';
 const WEBSITE_LOG_SETTINGS_EVENT_TYPE = 'website.log.settings';
+const WEBSITE_LOG_SETTINGS_UPDATED_EVENT_TYPE = 'website.log.settings.updated';
 const DEFAULT_UPDATED_BY = 'admin.desktop';
+const WEBSITE_LOG_RETENTION_DAYS = 30;
+const DEDUP_WINDOW_MS = 15_000;
+
+const NOISE_DOMAINS = [
+  'ntp.msn.com',
+  'edgeservices.bing.com',
+  'msftconnecttest.com',
+  'msftncsi.com',
+  'gstatic.com',
+  'googleapis.com',
+  'googleusercontent.com',
+  'doubleclick.net',
+  'googlesyndication.com',
+  'cloudflareinsights.com',
+  'fbcdn.net',
+  'ytimg.com',
+  'ggpht.com',
+] as const;
 
 @Injectable()
 export class WebsiteLogsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly realtime: RealtimeService,
+  ) {}
 
   async getSettings(): Promise<WebsiteLogSettings> {
+    const settingRow = await this.prisma.appSetting.findUnique({
+      where: { key: WEBSITE_LOG_SETTINGS_KEY },
+    });
+
+    if (settingRow?.value) {
+      try {
+        const parsed = JSON.parse(settingRow.value) as Record<string, unknown>;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return {
+            enabled: this.readBool(parsed, 'enabled', false),
+            updatedAt:
+              this.readString(parsed, 'updatedAt') ??
+              settingRow.updatedAt.toISOString(),
+            updatedBy:
+              this.readString(parsed, 'updatedBy') ?? DEFAULT_UPDATED_BY,
+          };
+        }
+      } catch {
+        // Fallback to historical eventLog below if JSON is malformed.
+      }
+    }
+
     const latest = await this.prisma.eventLog.findFirst({
       where: {
         eventType: WEBSITE_LOG_SETTINGS_EVENT_TYPE,
@@ -33,7 +80,11 @@ export class WebsiteLogsService {
     });
 
     if (!latest) {
-      return this.persistSettings(false, DEFAULT_UPDATED_BY);
+      return {
+        enabled: false,
+        updatedAt: new Date(0).toISOString(),
+        updatedBy: 'system.default',
+      };
     }
 
     const payload = this.readPayloadObject(latest.payload);
@@ -55,7 +106,40 @@ export class WebsiteLogsService {
     const current = await this.getSettings();
     const enabled = payload.enabled ?? current.enabled;
     const updatedBy = payload.updatedBy?.trim() || DEFAULT_UPDATED_BY;
-    return this.persistSettings(enabled, updatedBy);
+    const updatedAt = new Date().toISOString();
+
+    const settings: WebsiteLogSettings = {
+      enabled,
+      updatedAt,
+      updatedBy,
+    };
+
+    await this.prisma.appSetting.upsert({
+      where: { key: WEBSITE_LOG_SETTINGS_KEY },
+      create: {
+        key: WEBSITE_LOG_SETTINGS_KEY,
+        value: JSON.stringify(settings),
+      },
+      update: {
+        value: JSON.stringify(settings),
+      },
+    });
+
+    await this.prisma.eventLog.create({
+      data: {
+        source: EventSource.ADMIN,
+        eventType: WEBSITE_LOG_SETTINGS_UPDATED_EVENT_TYPE,
+        payload: {
+          enabled,
+          updatedBy,
+          at: updatedAt,
+        },
+      },
+    });
+
+    this.realtime.emitToAll('website.log.settings.changed', settings);
+
+    return settings;
   }
 
   async ingestLogs(payload: IngestWebsiteLogsDto) {
@@ -70,8 +154,13 @@ export class WebsiteLogsService {
     }
 
     const agentId = payload.agentId.trim();
-    const pc = await this.prisma.pc.findUnique({
-      where: { agentId },
+    const pc = await this.prisma.pc.findFirst({
+      where: {
+        agentId: {
+          equals: agentId,
+          mode: 'insensitive',
+        },
+      },
       select: { id: true, name: true, agentId: true },
     });
 
@@ -84,23 +173,11 @@ export class WebsiteLogsService {
       };
     }
 
-    const rows = payload.entries
+    const normalizedCandidates = payload.entries
       .map((entry) => this.normalizeEntry(entry))
-      .filter((item): item is NonNullable<typeof item> => item !== null)
-      .map((entry) => ({
-        source: EventSource.CLIENT,
-        eventType: WEBSITE_VISIT_EVENT_TYPE,
-        pcId: pc.id,
-        payload: {
-          domain: entry.domain,
-          url: entry.url,
-          title: entry.title,
-          browser: entry.browser,
-          visitedAt: entry.visitedAt,
-        } as Prisma.InputJsonValue,
-      }));
+      .filter((item): item is NonNullable<typeof item> => item !== null);
 
-    if (rows.length === 0) {
+    if (normalizedCandidates.length === 0) {
       return {
         accepted: 0,
         ignored: true,
@@ -108,6 +185,96 @@ export class WebsiteLogsService {
         serverTime: new Date().toISOString(),
       };
     }
+
+    const recentEvents = await this.prisma.eventLog.findMany({
+      where: {
+        pcId: pc.id,
+        eventType: WEBSITE_VISIT_EVENT_TYPE,
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+      select: {
+        payload: true,
+        createdAt: true,
+      },
+    });
+
+    const knownEntries: Array<{
+      domain: string;
+      url: string;
+      visitedAt: string;
+      visitedAtMs: number;
+    }> = [];
+
+    for (const recent of recentEvents) {
+      const obj = this.readPayloadObject(recent.payload);
+      if (!obj) continue;
+      const domain = (this.readString(obj, 'domain') ?? '').toLowerCase();
+      const url = this.readString(obj, 'url') ?? '';
+      const visitedAt =
+        this.readString(obj, 'visitedAt') ?? recent.createdAt.toISOString();
+      const visitedAtMs = new Date(visitedAt).getTime();
+      if (domain && url && !Number.isNaN(visitedAtMs)) {
+        knownEntries.push({ domain, url, visitedAt, visitedAtMs });
+      }
+    }
+
+    const acceptedEntries: Array<NonNullable<ReturnType<WebsiteLogsService['normalizeEntry']>>> = [];
+
+    for (const candidate of normalizedCandidates) {
+      const candidateMs = new Date(candidate.visitedAt).getTime();
+      const isDuplicate = knownEntries.some((existing) => {
+        if (
+          existing.url === candidate.url &&
+          existing.visitedAt === candidate.visitedAt
+        ) {
+          return true;
+        }
+        if (
+          existing.domain === candidate.domain &&
+          existing.url === candidate.url &&
+          !Number.isNaN(candidateMs) &&
+          Math.abs(existing.visitedAtMs - candidateMs) <= DEDUP_WINDOW_MS
+        ) {
+          return true;
+        }
+        return false;
+      });
+
+      if (isDuplicate) {
+        continue;
+      }
+
+      acceptedEntries.push(candidate);
+      knownEntries.push({
+        domain: candidate.domain,
+        url: candidate.url,
+        visitedAt: candidate.visitedAt,
+        visitedAtMs: candidateMs,
+      });
+    }
+
+    if (acceptedEntries.length === 0) {
+      return {
+        accepted: 0,
+        ignored: true,
+        reason: 'DUPLICATE_ENTRIES',
+        serverTime: new Date().toISOString(),
+      };
+    }
+
+    const rows = acceptedEntries.map((entry) => ({
+      source: EventSource.CLIENT,
+      eventType: WEBSITE_VISIT_EVENT_TYPE,
+      pcId: pc.id,
+      payload: {
+        domain: entry.domain,
+        url: entry.url,
+        title: entry.title,
+        browser: entry.browser,
+        visitedAt: entry.visitedAt,
+      } as Prisma.InputJsonValue,
+    }));
 
     await this.prisma.eventLog.createMany({
       data: rows,
@@ -125,14 +292,43 @@ export class WebsiteLogsService {
 
   async getLogs(query: QueryWebsiteLogsDto) {
     const limit = this.parseLimit(query.limit);
-    let targetPcId = query.pcId;
-    if (!targetPcId && query.agentId?.trim()) {
+    let targetPcId: string | undefined;
+
+    if (query.pcId?.trim()) {
       const pc = await this.prisma.pc.findUnique({
-        where: { agentId: query.agentId.trim() },
+        where: { id: query.pcId.trim() },
         select: { id: true },
       });
-      targetPcId = pc?.id;
+      if (!pc) {
+        return {
+          items: [],
+          total: 0,
+          serverTime: new Date().toISOString(),
+        };
+      }
+      targetPcId = pc.id;
+    } else if (query.agentId?.trim()) {
+      const pc = await this.prisma.pc.findFirst({
+        where: {
+          agentId: {
+            equals: query.agentId.trim(),
+            mode: 'insensitive',
+          },
+        },
+        select: { id: true },
+      });
+      if (!pc) {
+        return {
+          items: [],
+          total: 0,
+          serverTime: new Date().toISOString(),
+        };
+      }
+      targetPcId = pc.id;
     }
+
+    const fromDate = this.parseQueryDate(query.from, false);
+    const toDate = this.parseQueryDate(query.to, true, fromDate);
 
     const where: Prisma.EventLogWhereInput = {
       eventType: WEBSITE_VISIT_EVENT_TYPE,
@@ -141,45 +337,84 @@ export class WebsiteLogsService {
       where.pcId = targetPcId;
     }
 
-    if (query.from || query.to) {
+    if (fromDate || toDate) {
       where.createdAt = {
-        gte: query.from ? new Date(query.from) : undefined,
-        lt: query.to ? new Date(query.to) : undefined,
+        gte: fromDate
+          ? new Date(fromDate.getTime() - 3 * 60 * 60 * 1000)
+          : undefined,
+        lte: toDate
+          ? new Date(toDate.getTime() + 3 * 60 * 60 * 1000)
+          : undefined,
       };
     }
 
-    const events = await this.prisma.eventLog.findMany({
-      where,
-      include: {
-        pc: {
-          select: {
-            id: true,
-            name: true,
-            agentId: true,
+    const search = query.search?.trim().toLowerCase() ?? '';
+    const fetchTake =
+      search || fromDate || toDate
+        ? Math.max(limit * 10, 5000)
+        : Math.max(limit * 2, 1000);
+
+    const [events, rawTotalCount] = await Promise.all([
+      this.prisma.eventLog.findMany({
+        where,
+        include: {
+          pc: {
+            select: {
+              id: true,
+              name: true,
+              agentId: true,
+            },
           },
         },
-      },
-      orderBy: {
-        createdAt: 'desc',
-      },
-      take: limit,
-    });
+        orderBy: {
+          createdAt: 'desc',
+        },
+        take: fetchTake,
+      }),
+      !search && !fromDate && !toDate
+        ? this.prisma.eventLog.count({ where })
+        : Promise.resolve(-1),
+    ]);
 
-    const search = query.search?.trim().toLowerCase();
-    const mapped = events
+    const fromMs = fromDate ? fromDate.getTime() : null;
+    const toMs = toDate ? toDate.getTime() : null;
+
+    const matched = events
       .map((item) => this.mapLogItem(item))
       .filter((item) => {
-        if (!search) {
-          return true;
+        if (fromMs !== null || toMs !== null) {
+          const visitedMs = new Date(item.visitedAt).getTime();
+          if (Number.isNaN(visitedMs)) {
+            return false;
+          }
+          if (fromMs !== null && visitedMs < fromMs) {
+            return false;
+          }
+          if (toMs !== null && visitedMs >= toMs) {
+            return false;
+          }
         }
 
-        const haystack = `${item.domain} ${item.url} ${item.title} ${item.browser}`.toLowerCase();
-        return haystack.includes(search);
-      });
+        if (search) {
+          const haystack =
+            `${item.domain} ${item.url} ${item.title} ${item.browser} ${item.pcName ?? ''} ${item.agentId ?? ''}`.toLowerCase();
+          if (!haystack.includes(search)) {
+            return false;
+          }
+        }
+
+        return true;
+      })
+      .sort(
+        (a, b) =>
+          new Date(b.visitedAt).getTime() - new Date(a.visitedAt).getTime(),
+      );
+
+    const total = rawTotalCount >= 0 ? rawTotalCount : matched.length;
 
     return {
-      items: mapped,
-      total: mapped.length,
+      items: matched.slice(0, limit),
+      total,
       serverTime: new Date().toISOString(),
     };
   }
@@ -191,40 +426,98 @@ export class WebsiteLogsService {
       },
     });
 
-    return {
+    const clearedAt = new Date().toISOString();
+    this.realtime.emitToAll('website.logs.cleared', {
       deletedCount: result.count,
-      serverTime: new Date().toISOString(),
-    };
-  }
-
-  private async persistSettings(
-    enabled: boolean,
-    updatedBy: string,
-  ): Promise<WebsiteLogSettings> {
-    const created = await this.prisma.eventLog.create({
-      data: {
-        source: EventSource.ADMIN,
-        eventType: WEBSITE_LOG_SETTINGS_EVENT_TYPE,
-        payload: {
-          enabled,
-          updatedBy,
-          at: new Date().toISOString(),
-        },
-      },
+      clearedAt,
     });
 
     return {
-      enabled,
-      updatedAt: created.createdAt.toISOString(),
-      updatedBy,
+      deletedCount: result.count,
+      clearedAt,
+      serverTime: clearedAt,
     };
+  }
+
+  @Cron(CronExpression.EVERY_DAY_AT_3AM)
+  async cleanupOldWebsiteLogsDaily(): Promise<void> {
+    try {
+      const cutoff = new Date(
+        Date.now() - WEBSITE_LOG_RETENTION_DAYS * 24 * 60 * 60 * 1000,
+      );
+      await this.prisma.eventLog.deleteMany({
+        where: {
+          eventType: WEBSITE_VISIT_EVENT_TYPE,
+          createdAt: {
+            lt: cutoff,
+          },
+        },
+      });
+    } catch {
+      // Ignore scheduler errors to avoid crashing the process.
+    }
+  }
+
+  private parseQueryDate(
+    raw: string | undefined,
+    isEndBoundary: boolean,
+    fromDate?: Date | null,
+  ): Date | null {
+    const trimmed = raw?.trim();
+    if (!trimmed) {
+      return null;
+    }
+
+    // YYYY-MM-DD (date-only string -> local calendar day)
+    const ymdMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+    if (ymdMatch) {
+      const y = Number(ymdMatch[1]);
+      const m = Number(ymdMatch[2]);
+      const d = Number(ymdMatch[3]);
+      const date = new Date(y, m - 1, isEndBoundary ? d + 1 : d, 0, 0, 0, 0);
+      return Number.isNaN(date.getTime()) ? null : date;
+    }
+
+    // Local ISO date-time without timezone suffix (e.g. yyyy-MM-ddTHH:mm:ss)
+    const localIsoMatch =
+      /^(\d{4})-(\d{2})-(\d{2})[T\s](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/.exec(
+        trimmed,
+      );
+    if (localIsoMatch) {
+      const y = Number(localIsoMatch[1]);
+      const m = Number(localIsoMatch[2]);
+      const d = Number(localIsoMatch[3]);
+      const hh = Number(localIsoMatch[4]);
+      const mm = Number(localIsoMatch[5]);
+      const ss = Number(localIsoMatch[6] ?? '0');
+      const ms = Number((localIsoMatch[7] ?? '0').padEnd(3, '0'));
+      const date = new Date(y, m - 1, d, hh, mm, ss, ms);
+      if (Number.isNaN(date.getTime())) {
+        return null;
+      }
+      if (isEndBoundary && fromDate && date.getTime() === fromDate.getTime()) {
+        date.setDate(date.getDate() + 1);
+      }
+      return date;
+    }
+
+    const parsed = new Date(trimmed);
+    if (Number.isNaN(parsed.getTime())) {
+      return null;
+    }
+    if (isEndBoundary && fromDate && parsed.getTime() === fromDate.getTime()) {
+      const next = new Date(parsed);
+      next.setDate(next.getDate() + 1);
+      return next;
+    }
+    return parsed;
   }
 
   private normalizeEntry(entry: WebsiteLogEntryDto) {
     const domain =
       this.normalizeDomain(entry.domain) ??
       this.normalizeDomain(this.extractDomainFromUrl(entry.url));
-    if (!domain) {
+    if (!domain || this.isNoiseOrPrivateDomain(domain)) {
       return null;
     }
 
@@ -240,6 +533,38 @@ export class WebsiteLogsService {
       browser,
       visitedAt,
     };
+  }
+
+  private isNoiseOrPrivateDomain(domain: string): boolean {
+    if (domain === 'localhost') {
+      return true;
+    }
+
+    for (const noise of NOISE_DOMAINS) {
+      if (domain === noise || domain.endsWith(`.${noise}`)) {
+        return true;
+      }
+    }
+
+    const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(
+      domain,
+    );
+    if (ipv4Match) {
+      const a = Number(ipv4Match[1]);
+      const b = Number(ipv4Match[2]);
+      if (
+        a === 0 ||
+        a === 10 ||
+        a === 127 ||
+        (a === 169 && b === 254) ||
+        (a === 172 && b >= 16 && b <= 31) ||
+        (a === 192 && b === 168)
+      ) {
+        return true;
+      }
+    }
+
+    return false;
   }
 
   private normalizeVisitedAt(value?: string): string {

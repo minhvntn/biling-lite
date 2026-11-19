@@ -68,14 +68,18 @@ function isPromotionActiveAt(
   }
 
   const minuteOfDay = at.getHours() * 60 + at.getMinutes();
+  const isEndOfDay = promotion.endTime.trim() === '23:59';
 
-  // Same-day range, e.g. 07:00 -> 17:00.
+  // Same-day range, e.g. 08:00 -> 16:00.
   if (start <= end) {
-    return minuteOfDay >= start && minuteOfDay <= end;
+    return (
+      minuteOfDay >= start &&
+      (isEndOfDay || start === end ? minuteOfDay <= end : minuteOfDay < end)
+    );
   }
 
   // Overnight range, e.g. 22:00 -> 06:00.
-  return minuteOfDay >= start || minuteOfDay <= end;
+  return minuteOfDay >= start || (isEndOfDay ? minuteOfDay <= end : minuteOfDay < end);
 }
 
 export function getEffectiveHourlyRateAt(
@@ -128,7 +132,36 @@ export function calculateSessionAmountByPromotions(params: {
 }): number {
   const startMs = params.startedAt.getTime();
   const endMs = params.endedAt.getTime();
-  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) {
+    return 0;
+  }
+
+  if (params.mode === 'PER_MINUTE_STARTED') {
+    if (endMs === startMs) {
+      const effectiveHourlyRate = getEffectiveHourlyRateAt(
+        params.baseHourlyRate,
+        new Date(startMs),
+        params.promotions,
+      );
+      return effectiveHourlyRate / 60;
+    }
+
+    let total = 0;
+    let cursorMs = startMs;
+    while (cursorMs < endMs) {
+      const nextMs = Math.min(endMs, cursorMs + 60_000);
+      const effectiveHourlyRate = getEffectiveHourlyRateAt(
+        params.baseHourlyRate,
+        new Date(cursorMs),
+        params.promotions,
+      );
+      total += effectiveHourlyRate / 60;
+      cursorMs = nextMs;
+    }
+    return total;
+  }
+
+  if (endMs <= startMs) {
     return 0;
   }
 
@@ -142,12 +175,6 @@ export function calculateSessionAmountByPromotions(params: {
       at,
       params.promotions,
     );
-
-    if (params.mode === 'PER_MINUTE_STARTED') {
-      total += hourlyRate / 60;
-      cursorMs = Math.min(endMs, nextMinuteBoundaryMs(cursorMs));
-      continue;
-    }
 
     const sliceEndMs = Math.min(endMs, nextMinuteBoundaryMs(cursorMs));
     const sliceSeconds = (sliceEndMs - cursorMs) / 1000;

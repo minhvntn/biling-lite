@@ -7,6 +7,7 @@ import { UploadPcScreenshotDto } from './dto/upload-pc-screenshot.dto';
 import { UploadPcLiveFrameDto } from './dto/upload-pc-live-frame.dto';
 import { RemoteInputDto } from './dto/remote-input.dto';
 import { WakePcDto } from './dto/wake-pc.dto';
+import { ReportCleanRamResultDto } from './dto/report-clean-ram-result.dto';
 
 @Controller()
 export class CommandsController {
@@ -180,6 +181,30 @@ export class CommandsController {
     @Body() body: { pid: number; name: string },
   ) {
     return this.commandsService.killProcess(pcId, body);
+  }
+
+  @Post('pcs/:pcId/clean-ram')
+  async requestCleanRam(
+    @Param('pcId') pcId: string,
+    @Body() body: RequestCommandDto,
+  ) {
+    return this.commandsService.requestPcCleanRam(pcId, body?.requestedBy);
+  }
+
+  @Post('pcs/agent/:agentId/clean-ram-result')
+  async reportCleanRamResultByAgent(
+    @Param('agentId') agentId: string,
+    @Body() body: ReportCleanRamResultDto,
+  ) {
+    return this.commandsService.reportPcCleanRamResultByAgent(agentId, body);
+  }
+
+  @Post('pcs/:pcId/clean-ram-result')
+  async reportCleanRamResult(
+    @Param('pcId') pcId: string,
+    @Body() body: ReportCleanRamResultDto,
+  ) {
+    return this.commandsService.reportPcCleanRamResult(pcId, body);
   }
 
   @Get('commands/:commandId')

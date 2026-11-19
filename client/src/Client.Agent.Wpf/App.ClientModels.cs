@@ -109,6 +109,8 @@ public sealed class ClientRuntimeSettingsResponse
     public bool VpnEnabled { get; set; } = true;
     public string? VpnLocalInstallerPath { get; set; }
     public string? VpnDownloadUrl { get; set; }
+    public bool RamCleanerEnabled { get; set; } = true;
+    public bool AutoCleanRamOnLock { get; set; } = true;
 
     public bool DesktopWallpaperEnabled { get; set; } = false;
     public string DesktopWallpaperUrl { get; set; } = string.Empty;
@@ -381,6 +383,7 @@ public sealed class ActiveMemberSession
 
     public string? Rank { get; set; }
     public string MemberType { get; set; } = "REGULAR";
+    public bool UsePromoPlayTime { get; set; } = true;
     public string? AvatarId { get; set; }
     public string? ComboExpiresAt { get; set; }
     public string? ReferralCode { get; set; }
@@ -436,6 +439,7 @@ public sealed class ClientPcServiceOrderItem
     public string? Note { get; set; }
     public string? CreatedBy { get; set; }
     public bool IsPaid { get; set; }
+    public bool IsAcknowledged { get; set; }
     public string CreatedAt { get; set; } = string.Empty;
     public ClientServiceItemDto? ServiceItem { get; set; }
 }

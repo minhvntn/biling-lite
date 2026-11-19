@@ -49,6 +49,10 @@ const CLIENT_DESKTOP_WALLPAPER_ENABLED_KEY = '__CLIENT_DESKTOP_WALLPAPER_ENABLED
 const CLIENT_DESKTOP_WALLPAPER_URL_KEY = '__CLIENT_DESKTOP_WALLPAPER_URL__';
 const CLIENT_DESKTOP_WALLPAPER_STYLE_KEY = '__CLIENT_DESKTOP_WALLPAPER_STYLE__';
 const DEFAULT_DESKTOP_WALLPAPER_STYLE = 'fill';
+const CLIENT_RAM_CLEANER_ENABLED_KEY = 'client_ram_cleaner_enabled';
+const DEFAULT_RAM_CLEANER_ENABLED = true;
+const CLIENT_AUTO_CLEAN_RAM_ON_LOCK_KEY = 'client_auto_clean_ram_on_lock';
+const DEFAULT_AUTO_CLEAN_RAM_ON_LOCK = true;
 const LOCK_SCREEN_MEDIA_DIR = path.join(
   process.cwd(),
   'storage',
@@ -123,6 +127,8 @@ export class PricingService {
       desktopWallpaperEnabledSetting,
       desktopWallpaperUrlSetting,
       desktopWallpaperStyleSetting,
+      ramCleanerEnabledSetting,
+      autoCleanRamOnLockSetting,
     ] = await Promise.all([
       this.ensureClientRuntimeSettings(),
       this.prisma.appSetting.findUnique({
@@ -185,6 +191,12 @@ export class PricingService {
       this.prisma.appSetting.findUnique({
         where: { key: CLIENT_DESKTOP_WALLPAPER_STYLE_KEY },
       }),
+      this.prisma.appSetting.findUnique({
+        where: { key: CLIENT_RAM_CLEANER_ENABLED_KEY },
+      }),
+      this.prisma.appSetting.findUnique({
+        where: { key: CLIENT_AUTO_CLEAN_RAM_ON_LOCK_KEY },
+      }),
     ]);
 
     return {
@@ -239,6 +251,14 @@ export class PricingService {
       ),
       desktopWallpaperUrl: (desktopWallpaperUrlSetting?.value ?? '').trim(),
       desktopWallpaperStyle: (desktopWallpaperStyleSetting?.value ?? DEFAULT_DESKTOP_WALLPAPER_STYLE).trim(),
+      ramCleanerEnabled: this.parseBooleanSetting(
+        ramCleanerEnabledSetting?.value,
+        DEFAULT_RAM_CLEANER_ENABLED,
+      ),
+      autoCleanRamOnLock: this.parseBooleanSetting(
+        autoCleanRamOnLockSetting?.value,
+        DEFAULT_AUTO_CLEAN_RAM_ON_LOCK,
+      ),
       adminOnline: this.realtime.hasAdminSocket(),
       serverTime: new Date().toISOString(),
     };
@@ -264,6 +284,8 @@ export class PricingService {
     const hasDesktopWallpaperEnabled = payload.desktopWallpaperEnabled !== undefined;
     const hasDesktopWallpaperUrl = payload.desktopWallpaperUrl !== undefined;
     const hasDesktopWallpaperStyle = payload.desktopWallpaperStyle !== undefined;
+    const hasRamCleanerEnabled = payload.ramCleanerEnabled !== undefined;
+    const hasAutoCleanRamOnLock = payload.autoCleanRamOnLock !== undefined;
 
     if (
       !hasReadyMinutes &&
@@ -284,7 +306,9 @@ export class PricingService {
       !hasVpnDownloadUrl &&
       !hasDesktopWallpaperEnabled &&
       !hasDesktopWallpaperUrl &&
-      !hasDesktopWallpaperStyle
+      !hasDesktopWallpaperStyle &&
+      !hasRamCleanerEnabled &&
+      !hasAutoCleanRamOnLock
     ) {
       throw new BadRequestException('Khong co du lieu cai dat de cap nhat');
     }
@@ -487,6 +511,30 @@ export class PricingService {
         where: { key: CLIENT_DESKTOP_WALLPAPER_STYLE_KEY },
         update: { value: style },
         create: { key: CLIENT_DESKTOP_WALLPAPER_STYLE_KEY, value: style },
+      });
+    }
+
+    if (hasRamCleanerEnabled) {
+      const ramCleanerEnabled = payload.ramCleanerEnabled === true;
+      await this.prisma.appSetting.upsert({
+        where: { key: CLIENT_RAM_CLEANER_ENABLED_KEY },
+        update: { value: ramCleanerEnabled ? 'true' : 'false' },
+        create: {
+          key: CLIENT_RAM_CLEANER_ENABLED_KEY,
+          value: ramCleanerEnabled ? 'true' : 'false',
+        },
+      });
+    }
+
+    if (hasAutoCleanRamOnLock) {
+      const autoCleanRamOnLock = payload.autoCleanRamOnLock === true;
+      await this.prisma.appSetting.upsert({
+        where: { key: CLIENT_AUTO_CLEAN_RAM_ON_LOCK_KEY },
+        update: { value: autoCleanRamOnLock ? 'true' : 'false' },
+        create: {
+          key: CLIENT_AUTO_CLEAN_RAM_ON_LOCK_KEY,
+          value: autoCleanRamOnLock ? 'true' : 'false',
+        },
       });
     }
 

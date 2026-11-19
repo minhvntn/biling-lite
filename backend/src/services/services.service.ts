@@ -161,17 +161,55 @@ export class ServicesService {
     const createdBy = payload.requestedBy?.trim() || 'admin.desktop';
 
     const createdResult = await this.prisma.$transaction(async (tx) => {
-      const [pc, serviceItem, activeSession] = await Promise.all([
+      const [pc, serviceItem, activeSession, latestPresence] = await Promise.all([
         tx.pc.findUnique({ where: { id: pcId } }),
         tx.serviceItem.findUnique({ where: { id: payload.serviceItemId } }),
         tx.session.findFirst({
           where: { pcId, status: 'ACTIVE' },
           orderBy: { startedAt: 'desc' },
         }),
+        tx.eventLog.findFirst({
+          where: {
+            pcId,
+            eventType: {
+              in: ['member.pc.presence', 'guest.pc.presence', 'admin.pc.presence'],
+            },
+          },
+          orderBy: { createdAt: 'desc' },
+          select: { eventType: true, payload: true },
+        }),
       ]);
 
       if (!pc) {
         throw new NotFoundException('Khong tim thay may tram');
+      }
+
+      if (!activeSession) {
+        throw new BadRequestException('Máy chưa có phiên đang sử dụng để đặt dịch vụ');
+      }
+
+      const presenceObj = this.readPayloadObject(latestPresence?.payload);
+      const isPresenceActive = presenceObj?.isActive === true;
+      if (isPresenceActive && latestPresence?.eventType === 'admin.pc.presence') {
+        throw new BadRequestException('Phiên quản trị viên không đặt dịch vụ');
+      }
+      if (isPresenceActive && latestPresence?.eventType === 'member.pc.presence') {
+        const memberId = typeof presenceObj?.memberId === 'string' ? presenceObj.memberId.trim() : '';
+        const member = memberId
+          ? await tx.member.findUnique({
+              where: { id: memberId },
+              select: { memberType: true },
+            })
+          : null;
+        if (member?.memberType !== 'VIP') {
+          throw new BadRequestException('Hội viên thường và gói Combo không được đặt dịch vụ');
+        }
+      }
+      if (isPresenceActive && latestPresence?.eventType === 'guest.pc.presence') {
+        const prepaidAmount = Number(presenceObj?.prepaidAmount || 0);
+        if (prepaidAmount > 0) {
+          throw new BadRequestException('Khách trả trước không được đặt dịch vụ');
+        }
       }
 
       if (!serviceItem) {
@@ -278,15 +316,83 @@ export class ServicesService {
       orderBy: [{ createdAt: 'desc' }],
       take: limit,
     });
-    const paidOrderIds = await this.getPaidOrderIdsForPc(pcId);
+    const [paidOrderIds, acknowledgedOrderIds] = await Promise.all([
+      this.getPaidOrderIdsForPc(pcId),
+      this.getAcknowledgedOrderIdsForPc(pcId),
+    ]);
 
     return {
       pcId,
       items: orders.map((item) =>
-        this.toPcServiceOrder(item, paidOrderIds.has(item.id)),
+        this.toPcServiceOrder(
+          item,
+          paidOrderIds.has(item.id),
+          acknowledgedOrderIds.has(item.id),
+        ),
       ),
       total: orders.length,
       serverTime: new Date().toISOString(),
+    };
+  }
+
+  async acknowledgePcServiceOrders(
+    pcId: string,
+    payload: { orderIds?: string[]; sessionId?: string | null; requestedBy?: string },
+  ) {
+    if (!this.isValidUuid(pcId)) {
+      throw new NotFoundException('Khong tim thay may tram');
+    }
+    const requestedBy = payload?.requestedBy?.trim() || 'admin.desktop';
+    const orderIds = Array.from(
+      new Set(
+        (payload?.orderIds ?? [])
+          .filter((x): x is string => typeof x === 'string')
+          .map((x) => x.trim())
+          .filter((x) => x.length > 0),
+      ),
+    );
+    if (orderIds.length === 0) {
+      return { ok: true, pcId, acknowledgedCount: 0 };
+    }
+
+    const pc = await this.prisma.pc.findUnique({ where: { id: pcId } });
+    if (!pc) {
+      throw new NotFoundException('Khong tim thay may tram');
+    }
+
+    await this.prisma.eventLog.create({
+      data: {
+        source: EventSource.ADMIN,
+        eventType: 'service.order.acknowledged',
+        pcId,
+        payload: {
+          sessionId: payload?.sessionId ?? null,
+          orderIds,
+          acknowledgedCount: orderIds.length,
+          requestedBy,
+          at: new Date().toISOString(),
+        },
+      },
+    });
+
+    this.emitServiceOrdersChanged(
+      pc.agentId,
+      pc.id,
+      payload?.sessionId ?? null,
+      'acknowledged',
+      requestedBy,
+    );
+    this.realtime.emitToAll('service.orders.changed', {
+      pcId: pc.id,
+      sessionId: payload?.sessionId ?? null,
+      reason: 'acknowledged',
+      requestedBy,
+    });
+
+    return {
+      ok: true,
+      pcId: pc.id,
+      acknowledgedCount: orderIds.length,
     };
   }
 
@@ -317,7 +423,7 @@ export class ServicesService {
     }
 
     const cancelResult = await this.prisma.$transaction(async (tx) => {
-      const [pc, orders, paidEvents] = await Promise.all([
+      const [pc, orders, paidEvents, ackEvents] = await Promise.all([
         tx.pc.findUnique({ where: { id: pcId } }),
         tx.pcServiceOrder.findMany({
           where: {
@@ -332,6 +438,12 @@ export class ServicesService {
           orderBy: [{ createdAt: 'desc' }],
           take: 500,
         }),
+        tx.eventLog.findMany({
+          where: { pcId, eventType: 'service.order.acknowledged' },
+          select: { payload: true },
+          orderBy: [{ createdAt: 'desc' }],
+          take: 500,
+        }),
       ]);
 
       if (!pc) {
@@ -339,11 +451,14 @@ export class ServicesService {
       }
 
       const paidOrderIds = this.extractPaidOrderIdsFromEvents(paidEvents);
+      const acknowledgedOrderIds = this.extractPaidOrderIdsFromEvents(ackEvents);
       const unpaidOrders = orders.filter((item) => !paidOrderIds.has(item.id));
       const cancelableOrders = isAdminRequester
         ? unpaidOrders
-        : unpaidOrders.filter((item) =>
-            this.isServiceOrderOwnedByRequester(item.createdBy, requestedBy),
+        : unpaidOrders.filter(
+            (item) =>
+              !acknowledgedOrderIds.has(item.id) &&
+              this.isServiceOrderOwnedByRequester(item.createdBy, requestedBy),
           );
 
       const canceledOrderIds: string[] = [];
@@ -389,10 +504,20 @@ export class ServicesService {
           (item) => item.serviceItemId === serviceItemId,
         );
         if (sameServiceOrders.length === 0) {
+          const hasAcknowledgedClientOrder =
+            !isAdminRequester &&
+            unpaidOrders.some(
+              (item) =>
+                item.serviceItemId === serviceItemId &&
+                acknowledgedOrderIds.has(item.id) &&
+                this.isServiceOrderOwnedByRequester(item.createdBy, requestedBy),
+            );
           throw new BadRequestException(
             isAdminRequester
               ? 'Khong co dich vu chua thanh toan de huy'
-              : 'Khong co dich vu do may tram tu goi de huy',
+              : hasAcknowledgedClientOrder
+                ? 'Đơn dịch vụ đã được quầy xác nhận chế biến, vui lòng liên hệ nhân viên nếu muốn hủy'
+                : 'Khong co dich vu do may tram tu goi de huy',
           );
         }
 
@@ -515,6 +640,15 @@ export class ServicesService {
       'canceled',
       requestedBy,
     );
+    this.realtime.emitToAll('service.orders.changed', {
+      pcId: cancelResult.pcId,
+      sessionId: cancelResult.sessionId,
+      reason: 'canceled',
+      source: isAdminRequester ? 'server' : 'client',
+      canceledQuantity: cancelResult.canceledQuantity,
+      canceledAmount: cancelResult.canceledAmount,
+      requestedBy,
+    });
 
     const { agentId, ...response } = cancelResult;
     return response;
@@ -540,22 +674,22 @@ export class ServicesService {
         throw new NotFoundException('Khong tim thay may tram');
       }
 
-      if (!activeSession) {
-        throw new BadRequestException(
-          'May chua co phien dang su dung de thanh toan dich vu',
-        );
-      }
+      const orderWhere = activeSession
+        ? { pcId, sessionId: activeSession.id }
+        : payload.sessionId
+          ? { pcId, sessionId: payload.sessionId }
+          : { pcId };
 
       const [orders, paidEvents] = await Promise.all([
         tx.pcServiceOrder.findMany({
-          where: { pcId, sessionId: activeSession.id },
+          where: orderWhere,
           orderBy: [{ createdAt: 'asc' }],
         }),
         tx.eventLog.findMany({
           where: { pcId, eventType: 'service.order.paid' },
           select: { payload: true },
           orderBy: [{ createdAt: 'desc' }],
-          take: 500,
+          take: activeSession ? 500 : 2000,
         }),
       ]);
 
@@ -563,7 +697,7 @@ export class ServicesService {
         return {
           agentId: pc.agentId,
           pcId,
-          sessionId: activeSession.id,
+          sessionId: activeSession?.id ?? payload.sessionId ?? null,
           paidOrderCount: 0,
           paidAmount: 0,
           unpaidAmount: 0,
@@ -589,12 +723,18 @@ export class ServicesService {
         0,
       );
       const remainingUnpaidAmount = Math.max(0, totalUnpaidAmount - paidAmount);
+      const resolvedSessionId =
+        activeSession?.id ??
+        payload.sessionId ??
+        targetOrders[0]?.sessionId ??
+        unpaidOrders[0]?.sessionId ??
+        null;
 
       if (targetOrders.length === 0 || paidAmount <= 0) {
         return {
           agentId: pc.agentId,
           pcId,
-          sessionId: activeSession.id,
+          sessionId: resolvedSessionId,
           paidOrderCount: 0,
           paidAmount: 0,
           unpaidAmount: totalUnpaidAmount,
@@ -608,7 +748,7 @@ export class ServicesService {
           eventType: 'service.order.paid',
           pcId,
           payload: {
-            sessionId: activeSession.id,
+            sessionId: resolvedSessionId,
             orderIds: targetOrders.map((x) => x.id),
             paidOrderCount: targetOrders.length,
             paidAmount,
@@ -621,7 +761,7 @@ export class ServicesService {
       return {
         agentId: pc.agentId,
         pcId,
-        sessionId: activeSession.id,
+        sessionId: resolvedSessionId,
         paidOrderCount: targetOrders.length,
         paidAmount,
         unpaidAmount: remainingUnpaidAmount,
@@ -636,6 +776,21 @@ export class ServicesService {
       'paid',
       requestedBy,
     );
+    this.realtime.emitToAll('service.orders.changed', {
+      pcId: payResult.pcId,
+      sessionId: payResult.sessionId,
+      reason: 'paid',
+      paidAmount: payResult.paidAmount,
+      requestedBy,
+    });
+    if (payResult.paidAmount > 0) {
+      this.realtime.emitToAll('finance.changed', {
+        reason: 'SERVICE_ORDER_PAID',
+        pcId: payResult.pcId,
+        sessionId: payResult.sessionId,
+        paidAmount: payResult.paidAmount,
+      });
+    }
 
     const { agentId, ...response } = payResult;
     return response;
@@ -705,7 +860,7 @@ export class ServicesService {
       createdAt: Date;
       updatedAt: Date;
     };
-  }, isPaid = false) {
+  }, isPaid = false, isAcknowledged = false) {
     return {
       id: item.id,
       pcId: item.pcId,
@@ -718,8 +873,22 @@ export class ServicesService {
       createdBy: item.createdBy,
       createdAt: item.createdAt.toISOString(),
       isPaid,
+      isAcknowledged,
       serviceItem: this.toServiceItem(item.serviceItem),
     };
+  }
+
+  private async getAcknowledgedOrderIdsForPc(pcId: string): Promise<Set<string>> {
+    if (!this.isValidUuid(pcId)) {
+      return new Set<string>();
+    }
+    const events = await this.prisma.eventLog.findMany({
+      where: { pcId, eventType: 'service.order.acknowledged' },
+      select: { payload: true },
+      orderBy: [{ createdAt: 'desc' }],
+      take: 500,
+    });
+    return this.extractPaidOrderIdsFromEvents(events);
   }
 
   private async getPaidOrderIdsForPc(pcId: string): Promise<Set<string>> {

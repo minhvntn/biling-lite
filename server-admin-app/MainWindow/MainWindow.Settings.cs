@@ -389,10 +389,12 @@ public partial class MainWindow : Window
         var fontSize = _settings.MachineTableFontSize > 0 ? _settings.MachineTableFontSize : 14;
         var itemSpacing = _settings.MachineTableItemSpacing >= 0 ? _settings.MachineTableItemSpacing : 10;
 
-        // Base content height matches icon size or font height, plus the customized item spacing
+        // Base content height matches icon size or font height, plus the customized item spacing.
+        // Use MinRowHeight (with RowHeight = NaN) so 2-line status cells (e.g. Mất kết nối + Chưa thanh toán) auto-expand without clipping.
         var baseContentHeight = Math.Max(iconSize, fontSize * 1.5);
         var calculated = baseContentHeight + itemSpacing;
-        MachinesDataGrid.RowHeight = Math.Round(Math.Max(22, calculated));
+        MachinesDataGrid.RowHeight = double.NaN;
+        MachinesDataGrid.MinRowHeight = Math.Round(Math.Max(34, calculated));
     }
 
     private void ApplyColorSettings()
@@ -541,6 +543,11 @@ public partial class MainWindow : Window
                 AutoCollapseStatusTextBlock.Foreground = Brushes.Firebrick;
                 DesktopWallpaperStatusTextBlock.Text = "Không tải được cài đặt hình nền desktop.";
                 DesktopWallpaperStatusTextBlock.Foreground = Brushes.Firebrick;
+                if (RamCleanerSettingsStatusTextBlock is not null)
+                {
+                    RamCleanerSettingsStatusTextBlock.Text = "Không tải được cấu hình Giải phóng RAM.";
+                    RamCleanerSettingsStatusTextBlock.Foreground = Brushes.Firebrick;
+                }
                 return;
             }
 
@@ -552,6 +559,8 @@ public partial class MainWindow : Window
             _vpnEnabled = response.VpnEnabled;
             _vpnLocalInstallerPath = (response.VpnLocalInstallerPath ?? @"D:\Games\Tools\Cloudflare_WARP_Release-x64.msi").Trim();
             _vpnDownloadUrl = (response.VpnDownloadUrl ?? "https://1111-releases.cloudflareclient.com/windows/Cloudflare_WARP_Release-x64.msi").Trim();
+            _ramCleanerEnabled = response.RamCleanerEnabled;
+            _autoCleanRamOnLock = response.AutoCleanRamOnLock;
             _desktopWallpaperEnabled = response.DesktopWallpaperEnabled;
             _desktopWallpaperUrl = (response.DesktopWallpaperUrl ?? string.Empty).Trim();
             _desktopWallpaperStyle = (response.DesktopWallpaperStyle ?? "fill").ToLowerInvariant().Trim();
@@ -567,6 +576,15 @@ public partial class MainWindow : Window
             VpnEnabledCheckBox.IsChecked = _vpnEnabled;
             VpnLocalInstallerPathTextBox.Text = _vpnLocalInstallerPath;
             VpnDownloadUrlTextBox.Text = _vpnDownloadUrl;
+            if (RamCleanerEnabledCheckBox is not null)
+            {
+                RamCleanerEnabledCheckBox.IsChecked = _ramCleanerEnabled;
+            }
+            if (AutoCleanRamOnLockCheckBox is not null)
+            {
+                AutoCleanRamOnLockCheckBox.IsChecked = _autoCleanRamOnLock;
+                AutoCleanRamOnLockCheckBox.IsEnabled = _ramCleanerEnabled;
+            }
             DesktopWallpaperEnabledCheckBox.IsChecked = _desktopWallpaperEnabled;
             DesktopWallpaperUrlTextBox.Text = _desktopWallpaperUrl;
             SetDesktopWallpaperStyleUi(_desktopWallpaperStyle);
@@ -603,6 +621,16 @@ public partial class MainWindow : Window
                 : "Đang tắt tính năng VPN trên máy trạm.";
             VpnSettingsStatusTextBlock.Foreground = _vpnEnabled ? Brushes.DarkGreen : Brushes.Gray;
 
+            if (RamCleanerSettingsStatusTextBlock is not null)
+            {
+                RamCleanerSettingsStatusTextBlock.Text = _ramCleanerEnabled
+                    ? (_autoCleanRamOnLock
+                        ? "Đang bật Giải phóng RAM máy trạm (kèm tự động dọn RAM khi khóa máy)."
+                        : "Đang bật Giải phóng RAM máy trạm (tắt tự động dọn khi khóa máy).")
+                    : "Đang tắt tính năng Giải phóng RAM trên máy trạm.";
+                RamCleanerSettingsStatusTextBlock.Foreground = _ramCleanerEnabled ? Brushes.DarkGreen : Brushes.Gray;
+            }
+
             LockScreenBackgroundStatusTextBlock.Text =
                 DescribeLockScreenBackground(_lockScreenBackgroundMode, _lockScreenBackgroundUrl);
             LockScreenBackgroundStatusTextBlock.Foreground = Brushes.DarkGreen;
@@ -621,6 +649,11 @@ public partial class MainWindow : Window
             VpnSettingsStatusTextBlock.Foreground = Brushes.Firebrick;
             DesktopWallpaperStatusTextBlock.Text = "Không kết nối được backend để tải cấu hình hình nền desktop.";
             DesktopWallpaperStatusTextBlock.Foreground = Brushes.Firebrick;
+            if (RamCleanerSettingsStatusTextBlock is not null)
+            {
+                RamCleanerSettingsStatusTextBlock.Text = "Không kết nối được backend để tải cấu hình Giải phóng RAM.";
+                RamCleanerSettingsStatusTextBlock.Foreground = Brushes.Firebrick;
+            }
         }
         finally
         {
@@ -707,6 +740,8 @@ public partial class MainWindow : Window
                     vpnEnabled = VpnEnabledCheckBox.IsChecked == true,
                     vpnLocalInstallerPath = VpnLocalInstallerPathTextBox.Text.Trim(),
                     vpnDownloadUrl = VpnDownloadUrlTextBox.Text.Trim(),
+                    ramCleanerEnabled = RamCleanerEnabledCheckBox?.IsChecked == true,
+                    autoCleanRamOnLock = AutoCleanRamOnLockCheckBox?.IsChecked == true,
                     vietQrBankId = VietQrBankIdTextBox.Text.Trim(),
                     vietQrAccountNo = VietQrAccountNoTextBox.Text.Trim(),
                     vietQrAccountName = VietQrAccountNameTextBox.Text.Trim(),
@@ -733,6 +768,12 @@ public partial class MainWindow : Window
                 DesktopWallpaperStatusTextBlock.Text =
                     $"Lưu cài đặt hình nền desktop thất bại ({(int)response.StatusCode}).";
                 DesktopWallpaperStatusTextBlock.Foreground = Brushes.Firebrick;
+                if (RamCleanerSettingsStatusTextBlock is not null)
+                {
+                    RamCleanerSettingsStatusTextBlock.Text =
+                        $"Lưu cấu hình Giải phóng RAM thất bại ({(int)response.StatusCode}).";
+                    RamCleanerSettingsStatusTextBlock.Foreground = Brushes.Firebrick;
+                }
                 AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Luu cai dat runtime client that bai");
                 return;
             }
@@ -746,6 +787,8 @@ public partial class MainWindow : Window
             _vpnEnabled = payload?.VpnEnabled ?? (VpnEnabledCheckBox.IsChecked == true);
             _vpnLocalInstallerPath = (payload?.VpnLocalInstallerPath ?? VpnLocalInstallerPathTextBox.Text.Trim()).Trim();
             _vpnDownloadUrl = (payload?.VpnDownloadUrl ?? VpnDownloadUrlTextBox.Text.Trim()).Trim();
+            _ramCleanerEnabled = payload?.RamCleanerEnabled ?? (RamCleanerEnabledCheckBox?.IsChecked == true);
+            _autoCleanRamOnLock = payload?.AutoCleanRamOnLock ?? (AutoCleanRamOnLockCheckBox?.IsChecked == true);
             _desktopWallpaperEnabled = payload?.DesktopWallpaperEnabled ?? (DesktopWallpaperEnabledCheckBox.IsChecked == true);
             _desktopWallpaperUrl = (payload?.DesktopWallpaperUrl ?? effectiveWallpaperUrl).Trim();
             _desktopWallpaperStyle = (payload?.DesktopWallpaperStyle ?? GetSelectedDesktopWallpaperStyle()).ToLowerInvariant().Trim();
@@ -760,6 +803,15 @@ public partial class MainWindow : Window
             VpnEnabledCheckBox.IsChecked = _vpnEnabled;
             VpnLocalInstallerPathTextBox.Text = _vpnLocalInstallerPath;
             VpnDownloadUrlTextBox.Text = _vpnDownloadUrl;
+            if (RamCleanerEnabledCheckBox is not null)
+            {
+                RamCleanerEnabledCheckBox.IsChecked = _ramCleanerEnabled;
+            }
+            if (AutoCleanRamOnLockCheckBox is not null)
+            {
+                AutoCleanRamOnLockCheckBox.IsChecked = _autoCleanRamOnLock;
+                AutoCleanRamOnLockCheckBox.IsEnabled = _ramCleanerEnabled;
+            }
             DesktopWallpaperEnabledCheckBox.IsChecked = _desktopWallpaperEnabled;
             DesktopWallpaperUrlTextBox.Text = _desktopWallpaperUrl;
             SetDesktopWallpaperStyleUi(_desktopWallpaperStyle);
@@ -798,6 +850,25 @@ public partial class MainWindow : Window
 
             VpnSettingsStatusTextBlock.Text = "Đã lưu cấu hình VPN máy trạm.";
             VpnSettingsStatusTextBlock.Foreground = Brushes.DarkGreen;
+
+            if (RamCleanerSettingsStatusTextBlock is not null)
+            {
+                RamCleanerSettingsStatusTextBlock.Text = _ramCleanerEnabled
+                    ? (_autoCleanRamOnLock
+                        ? "Đã lưu: Bật Giải phóng RAM máy trạm & tự động dọn RAM khi khóa máy."
+                        : "Đã lưu: Bật Giải phóng RAM máy trạm (tắt tự động dọn khi khóa máy).")
+                    : "Đã lưu: Đang tắt tính năng Giải phóng RAM trên máy trạm.";
+                RamCleanerSettingsStatusTextBlock.Foreground = _ramCleanerEnabled ? Brushes.DarkGreen : Brushes.Gray;
+            }
+
+            if (!string.IsNullOrWhiteSpace(_selectedMachineId))
+            {
+                var selectedMachine = _machineRows.FirstOrDefault(x => x.Id == _selectedMachineId);
+                if (selectedMachine is not null)
+                {
+                    ApplyMachineContextMenuState(selectedMachine);
+                }
+            }
             
             if (VietQrStatusTextBlock != null)
             {
@@ -806,7 +877,7 @@ public partial class MainWindow : Window
             }
 
             AppendServiceLog(
-                $"[{DateTime.Now:HH:mm:ss}] Da luu runtime client: auto-shutdown={_readyAutoShutdownMinutes}m, auto-collapse={_autoCollapseIntervalSeconds}s, lockscreen={_lockScreenBackgroundMode}, wallpaper={(_desktopWallpaperEnabled ? "ON" : "OFF")}, vpn={(_vpnEnabled ? "ON" : "OFF")}, member-withdraw={(MemberWithdrawEnabledCheckBox.IsChecked == true ? "ON" : "OFF")}, member-topup-request={(MemberTopupRequestEnabledCheckBox.IsChecked == true ? "ON" : "OFF")}");
+                $"[{DateTime.Now:HH:mm:ss}] Da luu runtime client: auto-shutdown={_readyAutoShutdownMinutes}m, auto-collapse={_autoCollapseIntervalSeconds}s, lockscreen={_lockScreenBackgroundMode}, wallpaper={(_desktopWallpaperEnabled ? "ON" : "OFF")}, vpn={(_vpnEnabled ? "ON" : "OFF")}, ram-cleaner={(_ramCleanerEnabled ? "ON" : "OFF")}, auto-clean-lock={(_autoCleanRamOnLock ? "ON" : "OFF")}, member-withdraw={(MemberWithdrawEnabledCheckBox.IsChecked == true ? "ON" : "OFF")}, member-topup-request={(MemberTopupRequestEnabledCheckBox.IsChecked == true ? "ON" : "OFF")}");
         }
         catch
         {
@@ -822,6 +893,11 @@ public partial class MainWindow : Window
             VpnSettingsStatusTextBlock.Foreground = Brushes.Firebrick;
             DesktopWallpaperStatusTextBlock.Text = "Không kết nối được backend khi lưu cài đặt hình nền desktop.";
             DesktopWallpaperStatusTextBlock.Foreground = Brushes.Firebrick;
+            if (RamCleanerSettingsStatusTextBlock is not null)
+            {
+                RamCleanerSettingsStatusTextBlock.Text = "Không kết nối được backend khi lưu cấu hình Giải phóng RAM.";
+                RamCleanerSettingsStatusTextBlock.Foreground = Brushes.Firebrick;
+            }
             AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Loi ket noi khi luu runtime client");
         }
     }
@@ -1375,6 +1451,94 @@ public partial class MainWindow : Window
         var isEnabled = ClientSystemTabEnabledCheckBox.IsChecked == true;
         AppendServiceLog(
             $"[{DateTime.Now:HH:mm:ss}] Cài đặt hiển thị tab Hệ thống máy trạm đã thay đổi: {(isEnabled ? "BẬT" : "TẮT")}. Bấm \"Lưu cài đặt\" để áp dụng.");
+    }
+
+    private void RamCleanerEnabledCheckBox_Changed(object sender, RoutedEventArgs e)
+    {
+        var isEnabled = RamCleanerEnabledCheckBox?.IsChecked == true;
+        if (AutoCleanRamOnLockCheckBox is not null)
+        {
+            AutoCleanRamOnLockCheckBox.IsEnabled = isEnabled;
+        }
+
+        if (!_readyShutdownSettingsInitialized || _isLoadingReadyShutdownSettings)
+        {
+            return;
+        }
+
+        if (RamCleanerSettingsStatusTextBlock is not null)
+        {
+            RamCleanerSettingsStatusTextBlock.Text = isEnabled
+                ? "Đã bật Giải phóng RAM máy trạm. Bấm \"Lưu cài đặt\" để áp dụng."
+                : "Đã tắt Giải phóng RAM máy trạm. Bấm \"Lưu cài đặt\" để áp dụng.";
+            RamCleanerSettingsStatusTextBlock.Foreground = Brushes.DarkGoldenrod;
+        }
+
+        AppendServiceLog(
+            $"[{DateTime.Now:HH:mm:ss}] Tính năng Giải phóng RAM máy trạm đã thay đổi: {(isEnabled ? "BẬT" : "TẮT")}. Bấm \"Lưu cài đặt\" để áp dụng.");
+    }
+
+    private void AutoCleanRamOnLockCheckBox_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_readyShutdownSettingsInitialized || _isLoadingReadyShutdownSettings)
+        {
+            return;
+        }
+
+        var isAuto = AutoCleanRamOnLockCheckBox?.IsChecked == true;
+        if (RamCleanerSettingsStatusTextBlock is not null)
+        {
+            RamCleanerSettingsStatusTextBlock.Text = isAuto
+                ? "Đã bật tự động dọn RAM khi khóa máy. Bấm \"Lưu cài đặt\" để áp dụng."
+                : "Đã tắt tự động dọn RAM khi khóa máy. Bấm \"Lưu cài đặt\" để áp dụng.";
+            RamCleanerSettingsStatusTextBlock.Foreground = Brushes.DarkGoldenrod;
+        }
+
+        AppendServiceLog(
+            $"[{DateTime.Now:HH:mm:ss}] Tự động giải phóng RAM khi khóa máy đã thay đổi: {(isAuto ? "BẬT" : "TẮT")}. Bấm \"Lưu cài đặt\" để áp dụng.");
+    }
+
+    private void CleanServerRamNowButton_Click(object sender, RoutedEventArgs e)
+    {
+        long beforeBytes = 0;
+        long afterBytes = 0;
+        try
+        {
+            using (var beforeProc = Process.GetCurrentProcess())
+            {
+                beforeBytes = beforeProc.WorkingSet64;
+            }
+
+            TrimProcessMemory();
+
+            using (var afterProc = Process.GetCurrentProcess())
+            {
+                afterProc.Refresh();
+                afterBytes = afterProc.WorkingSet64;
+            }
+        }
+        catch
+        {
+            // Keep UI responsive
+        }
+
+        var beforeMb = Math.Max(1.0, beforeBytes / (1024.0 * 1024.0));
+        var afterMb = Math.Max(1.0, afterBytes / (1024.0 * 1024.0));
+        var summary = $"Đã giải phóng bộ nhớ Server App (Working Set: {beforeMb:N0} MB ➔ {afterMb:N0} MB).";
+
+        AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] 🧹 {summary}");
+        if (RamCleanerSettingsStatusTextBlock is not null)
+        {
+            RamCleanerSettingsStatusTextBlock.Text = $"🧹 Đã tối ưu RAM Server App: {beforeMb:N0} MB ➔ {afterMb:N0} MB";
+            RamCleanerSettingsStatusTextBlock.Foreground = Brushes.DarkGreen;
+        }
+
+        MessageBox.Show(
+            this,
+            summary,
+            "Giải phóng RAM Server App",
+            MessageBoxButton.OK,
+            MessageBoxImage.Information);
     }
 
     private void BrowseLockScreenBackgroundFileButton_Click(object sender, RoutedEventArgs e)

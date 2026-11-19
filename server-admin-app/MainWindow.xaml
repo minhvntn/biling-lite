@@ -8,6 +8,7 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         mc:Ignorable="d"
+        xml:lang="vi-VN"
         Title="{x:Static local:I18n.MainWindowTitle}"
         Height="900"
         Width="1550"
@@ -912,6 +913,12 @@
                                     <TextBlock Text="🎟️" FontSize="13" VerticalAlignment="Center" HorizontalAlignment="Center"/>
                                 </MenuItem.Icon>
                             </MenuItem>
+                            <Separator />
+                            <MenuItem x:Name="SystemCleanServerRamMenuItem" Header="Giải phóng RAM máy chủ" Click="CleanServerRamNowButton_Click" FontSize="13" Padding="10,5" FontWeight="Medium">
+                                <MenuItem.Icon>
+                                    <TextBlock Text="🧹" FontSize="13" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                                </MenuItem.Icon>
+                            </MenuItem>
                         </MenuItem>
                         <MenuItem Header="Giới thiệu" Style="{StaticResource TopLevelMenuItemStyle}" Padding="12,5" Height="32" VerticalContentAlignment="Center" Foreground="White" Click="AboutMenuItem_Click" Cursor="Hand" ToolTip="Thông tin phần mềm &amp; phiên bản"/>
                     </Menu>
@@ -1031,6 +1038,7 @@
                                   HeadersVisibility="Column"
                                   GridLinesVisibility="None"
                                   RowHeaderWidth="0"
+                                  MinRowHeight="42"
                                   AlternationCount="2"
                                   ColumnWidth="*"
                                   ContextMenuOpening="MachinesDataGrid_ContextMenuOpening"
@@ -1096,6 +1104,9 @@
                                         <MenuItem x:Name="ContextControlScreenshotMenuItem"
                                                   Header="Chụp màn hình máy trạm"
                                                   Click="ContextCaptureScreenshotMachineMenuItem_Click" />
+                                        <MenuItem x:Name="ContextControlCleanRamMenuItem"
+                                                  Header="🧹 Giải phóng RAM máy trạm"
+                                                  Click="ContextCleanRamMachineMenuItem_Click" />
                                     </MenuItem>
                                     <MenuItem x:Name="ContextControlCloseAllAppsMenuItem"
                                               Header="Đóng tất cả ứng dụng (Taskbar)"
@@ -1165,12 +1176,12 @@
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
-                                <DataGridTemplateColumn x:Name="MachineStatusColumn" Header="Tình trạng" Width="1.1*">
+                                <DataGridTemplateColumn x:Name="MachineStatusColumn" Header="Tình trạng" Width="1.15*">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
-                                            <StackPanel Orientation="Vertical" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,3">
+                                            <StackPanel Orientation="Vertical" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,5">
                                                 <!-- Status Pill Tag -->
-                                                <Border CornerRadius="12" Padding="8,3" BorderThickness="1" HorizontalAlignment="Center">
+                                                <Border CornerRadius="11" Padding="8,2.5" BorderThickness="1" HorizontalAlignment="Center">
                                                     <Border.Style>
                                                         <Style TargetType="Border">
                                                             <Setter Property="Background" Value="#F1F5F9" />
@@ -1288,12 +1299,12 @@
                                                     </StackPanel>
                                                 </Border>
                                                 <!-- Status SubText badge -->
-                                                <Border CornerRadius="4" 
+                                                <Border CornerRadius="8" 
                                                         Background="#FEF2F2" 
                                                         BorderBrush="#FECACA" 
                                                         BorderThickness="1" 
-                                                        Padding="5,1" 
-                                                        Margin="0,2,0,0" 
+                                                        Padding="7,1.5" 
+                                                        Margin="0,3,0,0" 
                                                         HorizontalAlignment="Center">
                                                     <Border.Style>
                                                         <Style TargetType="Border">
@@ -3213,50 +3224,106 @@
                                 <!-- Top Toolbar Bento Card -->
                                 <Border Grid.Row="0" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="16,12" Margin="0,0,0,12">
                                     <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
 
                                         <!-- Filter Controls -->
-                                        <WrapPanel Grid.Column="0" VerticalAlignment="Center">
-                                            <Button Padding="14,6" Height="32" Click="RefreshTransactionLogsButton_Click" Margin="0,0,12,0">
+                                        <WrapPanel Grid.Row="0" VerticalAlignment="Center">
+                                            <Button Padding="14,6" Height="32" Click="RefreshTransactionLogsButton_Click" Margin="0,2,12,2">
                                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                     <TextBlock Text="📊" Margin="0,0,6,0" FontSize="12" VerticalAlignment="Center" />
                                                     <TextBlock Text="Xem báo cáo" FontWeight="SemiBold" VerticalAlignment="Center" />
                                                 </StackPanel>
                                             </Button>
 
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,12,2">
                                                 <TextBlock VerticalAlignment="Center" Text="Kỳ:" FontSize="12" Foreground="#475569" FontWeight="Medium" Margin="0,0,6,0" />
                                                 <ComboBox x:Name="RevenuePeriodComboBox"
-                                                          Width="120"
+                                                          Width="105"
                                                           Height="32"
                                                           VerticalContentAlignment="Center"
-                                                          Margin="0,0,8,0"
                                                           SelectionChanged="RevenuePeriodComboBox_SelectionChanged">
                                                     <ComboBoxItem Content="Ngày" Tag="day" />
                                                     <ComboBoxItem Content="Tuần" Tag="week" />
                                                     <ComboBoxItem Content="Tháng" Tag="month" IsSelected="True" />
+                                                    <ComboBoxItem Content="Năm" Tag="year" />
                                                 </ComboBox>
                                             </StackPanel>
 
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,12,2">
                                                 <TextBlock VerticalAlignment="Center" Text="Ngày mốc:" FontSize="12" Foreground="#475569" FontWeight="Medium" Margin="0,0,6,0" />
                                                 <DatePicker x:Name="RevenueAnchorDatePicker"
-                                                            Width="140"
+                                                            Width="135"
                                                             Height="32"
                                                             VerticalContentAlignment="Center"
                                                             SelectedDateChanged="RevenueAnchorDatePicker_SelectedDateChanged" />
                                             </StackPanel>
+
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,12,2">
+                                                <TextBlock VerticalAlignment="Center" Text="Loại:" FontSize="12" Foreground="#475569" FontWeight="Medium" Margin="0,0,6,0" />
+                                                <ComboBox x:Name="TransactionTypeFilterComboBox"
+                                                          Width="135"
+                                                          Height="32"
+                                                          VerticalContentAlignment="Center"
+                                                          SelectionChanged="TransactionTypeFilterComboBox_SelectionChanged">
+                                                    <ComboBoxItem Content="Tất cả" Tag="ALL" IsSelected="True" />
+                                                    <ComboBoxItem Content="Giờ chơi" Tag="SESSION" />
+                                                    <ComboBoxItem Content="Nạp tiền" Tag="TOPUP" />
+                                                    <ComboBoxItem Content="Dịch vụ" Tag="SERVICE" />
+                                                    <ComboBoxItem Content="Rút tiền" Tag="WITHDRAW" />
+                                                    <ComboBoxItem Content="Điều chỉnh" Tag="ADJUST" />
+                                                    <ComboBoxItem Content="Khuyến mãi" Tag="GIFT" />
+                                                    <ComboBoxItem Content="Chuyển tiền" Tag="TRANSFER" />
+                                                </ComboBox>
+                                            </StackPanel>
+
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,12,2">
+                                                <TextBlock VerticalAlignment="Center" Text="🔍 Tìm:" FontSize="12" Foreground="#475569" FontWeight="Medium" Margin="0,0,6,0" />
+                                                <Grid Width="165" Height="32">
+                                                    <TextBox x:Name="TransactionSearchTextBox"
+                                                             Padding="8,0"
+                                                             VerticalContentAlignment="Center"
+                                                             ToolTip="Tìm theo máy, hội viên, ghi chú giao dịch"
+                                                             TextChanged="TransactionSearchTextBox_TextChanged" />
+                                                    <TextBlock Text="Máy, tài khoản..."
+                                                               Foreground="#94A3B8"
+                                                               FontSize="12"
+                                                               VerticalAlignment="Center"
+                                                               Margin="10,0,0,0"
+                                                               IsHitTestVisible="False">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding Text, ElementName=TransactionSearchTextBox}" Value="">
+                                                                        <Setter Property="Visibility" Value="Visible" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                </Grid>
+                                            </StackPanel>
+
+                                            <CheckBox x:Name="ShowZeroSessionsCheckBox"
+                                                      Content="Hiện phiên 0đ"
+                                                      FontSize="12"
+                                                      Foreground="#334155"
+                                                      FontWeight="Medium"
+                                                      VerticalAlignment="Center"
+                                                      Margin="0,2,8,2"
+                                                      ToolTip="Hiển thị các phiên hội viên / tự động đóng có doanh thu 0 VND"
+                                                      Checked="ShowZeroSessionsCheckBox_Changed"
+                                                      Unchecked="ShowZeroSessionsCheckBox_Changed" />
                                         </WrapPanel>
 
                                         <!-- Revenue Summary Banner -->
-                                        <Border Grid.Column="2" Background="#ECFDF5" BorderBrush="#A7F3D0" BorderThickness="1" CornerRadius="8" Padding="14,6" VerticalAlignment="Center">
+                                        <Border Grid.Row="1" Background="#ECFDF5" BorderBrush="#A7F3D0" BorderThickness="1" CornerRadius="8" Padding="14,7" Margin="0,10,0,0" HorizontalAlignment="Left" VerticalAlignment="Center">
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <TextBlock Text="💰" FontSize="14" Margin="0,0,8,0" VerticalAlignment="Center" />
-                                                <TextBlock x:Name="TransactionSummaryTextBlock" VerticalAlignment="Center" Text="Tổng doanh thu: 0" FontWeight="Bold" FontSize="13" Foreground="#047857" />
+                                                <TextBlock x:Name="TransactionSummaryTextBlock" VerticalAlignment="Center" Text="Tổng doanh thu: 0" FontWeight="Bold" FontSize="13" Foreground="#047857" TextWrapping="Wrap" />
                                             </StackPanel>
                                         </Border>
                                     </Grid>
@@ -3290,6 +3357,19 @@
                                                 <Setter Property="BorderBrush" Value="#E2E8F0"/>
                                             </Style>
                                         </DataGrid.ColumnHeaderStyle>
+                                        <DataGrid.CellStyle>
+                                            <Style TargetType="DataGridCell">
+                                                <Setter Property="Background" Value="Transparent"/>
+                                                <Setter Property="BorderThickness" Value="0"/>
+                                                <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                                                <Style.Triggers>
+                                                    <Trigger Property="IsSelected" Value="True">
+                                                        <Setter Property="Background" Value="Transparent"/>
+                                                        <Setter Property="Foreground" Value="White"/>
+                                                    </Trigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </DataGrid.CellStyle>
                                         <DataGrid.RowStyle>
                                             <Style TargetType="DataGridRow">
                                                 <Setter Property="BorderThickness" Value="0"/>
@@ -3299,86 +3379,247 @@
                                                     </Trigger>
                                                     <Trigger Property="IsSelected" Value="True">
                                                         <Setter Property="Background" Value="#2563EB"/>
+                                                        <Setter Property="Foreground" Value="White"/>
                                                     </Trigger>
                                                 </Style.Triggers>
                                             </Style>
                                         </DataGrid.RowStyle>
                                         <DataGrid.Columns>
-                                            <!-- Máy -->
-                                            <DataGridTemplateColumn Header="Máy" Width="130">
+                                            <!-- Loại Badge -->
+                                            <DataGridTemplateColumn Header="Loại" Width="150">
                                                 <DataGridTemplateColumn.CellTemplate>
                                                     <DataTemplate>
-                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0">
-                                                            <TextBlock Text="🖥" FontSize="12" Margin="0,0,6,0" Foreground="#64748B" VerticalAlignment="Center" />
-                                                            <TextBlock Text="{Binding PcName}" FontWeight="Bold" Foreground="#0F172A" FontSize="12" VerticalAlignment="Center" />
+                                                        <Border BorderThickness="1" CornerRadius="6" Padding="8,2" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="10,0">
+                                                            <Border.Style>
+                                                                <Style TargetType="Border">
+                                                                    <Setter Property="Background" Value="{Binding TypeBg}" />
+                                                                    <Setter Property="BorderBrush" Value="{Binding TypeBorder}" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                                            <Setter Property="Background" Value="#1E40AF" />
+                                                                            <Setter Property="BorderBrush" Value="#93C5FD" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Border.Style>
+                                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding TypeIcon}" FontSize="11" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                                                <TextBlock Text="{Binding TypeLabel}" FontWeight="SemiBold" FontSize="11" VerticalAlignment="Center">
+                                                                    <TextBlock.Style>
+                                                                        <Style TargetType="TextBlock">
+                                                                            <Setter Property="Foreground" Value="{Binding TypeFg}" />
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                                                    <Setter Property="Foreground" Value="White" />
+                                                                                </DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </TextBlock.Style>
+                                                                </TextBlock>
+                                                            </StackPanel>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+
+                                            <!-- Máy / Đối tượng -->
+                                            <DataGridTemplateColumn Header="Máy" Width="165">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0" ToolTip="{Binding PcName}">
+                                                            <TextBlock Text="🖥" FontSize="12" Margin="0,0,6,0" VerticalAlignment="Center">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="TextBlock">
+                                                                        <Setter Property="Foreground" Value="#64748B" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                                                <Setter Property="Foreground" Value="White" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
+                                                            <TextBlock Text="{Binding PcName}" FontWeight="Bold" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="TextBlock">
+                                                                        <Setter Property="Foreground" Value="#0F172A" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                                                <Setter Property="Foreground" Value="White" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
                                                         </StackPanel>
                                                     </DataTemplate>
                                                 </DataGridTemplateColumn.CellTemplate>
                                             </DataGridTemplateColumn>
 
                                             <!-- Agent -->
-                                            <DataGridTemplateColumn Header="Agent" Width="130">
+                                            <DataGridTemplateColumn Header="Agent" Width="120">
                                                 <DataGridTemplateColumn.CellTemplate>
                                                     <DataTemplate>
-                                                        <TextBlock Text="{Binding AgentId}" Foreground="#475569" FontSize="12" VerticalAlignment="Center" Margin="8,0" />
+                                                        <TextBlock Text="{Binding AgentId}" FontSize="12" VerticalAlignment="Center" Margin="8,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding AgentId}">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="Foreground" Value="#475569" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                                            <Setter Property="Foreground" Value="White" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
                                                     </DataTemplate>
                                                 </DataGridTemplateColumn.CellTemplate>
                                             </DataGridTemplateColumn>
 
                                             <!-- Bắt đầu -->
-                                            <DataGridTemplateColumn Header="Bắt đầu" Width="160">
+                                            <DataGridTemplateColumn Header="Bắt đầu" Width="150">
                                                 <DataGridTemplateColumn.CellTemplate>
                                                     <DataTemplate>
-                                                        <TextBlock Text="{Binding StartedAtText}" Foreground="#475569" FontSize="12" VerticalAlignment="Center" Margin="8,0" />
+                                                        <TextBlock Text="{Binding StartedAtText}" FontSize="12" VerticalAlignment="Center" Margin="8,0">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="Foreground" Value="#475569" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                                            <Setter Property="Foreground" Value="White" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
                                                     </DataTemplate>
                                                 </DataGridTemplateColumn.CellTemplate>
                                             </DataGridTemplateColumn>
 
                                             <!-- Kết thúc -->
-                                            <DataGridTemplateColumn Header="Kết thúc" Width="160">
+                                            <DataGridTemplateColumn Header="Kết thúc" Width="150">
                                                 <DataGridTemplateColumn.CellTemplate>
                                                     <DataTemplate>
-                                                        <TextBlock Text="{Binding EndedAtText}" Foreground="#475569" FontSize="12" VerticalAlignment="Center" Margin="8,0" />
+                                                        <TextBlock Text="{Binding EndedAtText}" FontSize="12" VerticalAlignment="Center" Margin="8,0">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="Foreground" Value="#475569" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                                            <Setter Property="Foreground" Value="White" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
                                                     </DataTemplate>
                                                 </DataGridTemplateColumn.CellTemplate>
                                             </DataGridTemplateColumn>
 
                                             <!-- Số phút -->
-                                            <DataGridTemplateColumn Header="Số phút" Width="100">
+                                            <DataGridTemplateColumn Header="Số phút" Width="90">
                                                 <DataGridTemplateColumn.CellTemplate>
                                                     <DataTemplate>
-                                                        <Border Background="#F1F5F9" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="8,2" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0">
-                                                            <TextBlock Text="{Binding BillableMinutesText}" Foreground="#1E293B" FontWeight="SemiBold" FontSize="11" />
+                                                        <Border BorderThickness="1" CornerRadius="6" Padding="8,2" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0">
+                                                            <Border.Style>
+                                                                <Style TargetType="Border">
+                                                                    <Setter Property="Background" Value="#F1F5F9" />
+                                                                    <Setter Property="BorderBrush" Value="#E2E8F0" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                                            <Setter Property="Background" Value="#1E40AF" />
+                                                                            <Setter Property="BorderBrush" Value="#93C5FD" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Border.Style>
+                                                            <TextBlock Text="{Binding BillableMinutesText}" FontWeight="SemiBold" FontSize="11">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="TextBlock">
+                                                                        <Setter Property="Foreground" Value="#1E293B" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                                                <Setter Property="Foreground" Value="White" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
                                                         </Border>
                                                     </DataTemplate>
                                                 </DataGridTemplateColumn.CellTemplate>
                                             </DataGridTemplateColumn>
 
                                             <!-- Tiền -->
-                                            <DataGridTemplateColumn Header="Số tiền" Width="130">
+                                            <DataGridTemplateColumn Header="Số tiền" Width="135">
                                                 <DataGridTemplateColumn.CellTemplate>
                                                     <DataTemplate>
-                                                        <TextBlock Text="{Binding AmountText}" Foreground="#059669" FontWeight="Bold" FontSize="13" VerticalAlignment="Center" Margin="8,0" />
+                                                        <TextBlock Text="{Binding AmountDisplay}" FontWeight="Bold" FontSize="13" VerticalAlignment="Center" Margin="8,0">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="Foreground" Value="{Binding AmountFg}" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                                            <Setter Property="Foreground" Value="White" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
                                                     </DataTemplate>
                                                 </DataGridTemplateColumn.CellTemplate>
                                             </DataGridTemplateColumn>
 
                                             <!-- Trạng thái Badge -->
-                                            <DataGridTemplateColumn Header="Trạng thái" Width="110">
+                                            <DataGridTemplateColumn Header="Trạng thái" Width="115">
                                                 <DataGridTemplateColumn.CellTemplate>
                                                     <DataTemplate>
-                                                        <Border Background="{Binding StatusBg}" BorderBrush="{Binding StatusBorder}" BorderThickness="1" CornerRadius="6" Padding="8,2" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0">
-                                                            <TextBlock Text="{Binding Status}" Foreground="{Binding StatusFg}" FontWeight="Bold" FontSize="10" />
+                                                        <Border BorderThickness="1" CornerRadius="6" Padding="8,2" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0">
+                                                            <Border.Style>
+                                                                <Style TargetType="Border">
+                                                                    <Setter Property="Background" Value="{Binding StatusBg}" />
+                                                                    <Setter Property="BorderBrush" Value="{Binding StatusBorder}" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                                            <Setter Property="Background" Value="#1E40AF" />
+                                                                            <Setter Property="BorderBrush" Value="#93C5FD" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Border.Style>
+                                                            <TextBlock Text="{Binding Status}" FontWeight="Bold" FontSize="10.5">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="TextBlock">
+                                                                        <Setter Property="Foreground" Value="{Binding StatusFg}" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                                                <Setter Property="Foreground" Value="White" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
                                                         </Border>
                                                     </DataTemplate>
                                                 </DataGridTemplateColumn.CellTemplate>
                                             </DataGridTemplateColumn>
 
                                             <!-- Lý do -->
-                                            <DataGridTemplateColumn Header="Lý do" Width="*">
+                                            <DataGridTemplateColumn Header="Lý do" Width="*" MinWidth="160">
                                                 <DataGridTemplateColumn.CellTemplate>
                                                     <DataTemplate>
-                                                        <TextBlock Text="{Binding ClosedReason}" Foreground="#64748B" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding ClosedReason}" Margin="8,0,12,0" />
+                                                        <TextBlock Text="{Binding ClosedReason}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding ClosedReason}" Margin="8,0,12,0">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="Foreground" Value="#64748B" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                                            <Setter Property="Foreground" Value="White" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
                                                     </DataTemplate>
                                                 </DataGridTemplateColumn.CellTemplate>
                                             </DataGridTemplateColumn>
@@ -3417,11 +3658,10 @@
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
 
                                         <!-- Title & Live Indicator -->
-                                        <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                        <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <TextBlock Text="NHẬT KÝ HOẠT ĐỘNG HỆ THỐNG" FontWeight="Bold" FontSize="13" Foreground="#0F172A" />
                                                 <Border Background="#ECFDF5" BorderBrush="#A7F3D0" BorderThickness="1" CornerRadius="10" Padding="8,2" Margin="10,0,0,0" VerticalAlignment="Center">
@@ -3435,22 +3675,50 @@
                                         </StackPanel>
 
                                         <!-- Filter and Action Controls -->
-                                        <WrapPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right">
+                                        <WrapPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
                                             <!-- Machine Filter -->
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
-                                                <TextBlock VerticalAlignment="Center" Text="🖥 Máy timeline:" FontSize="12" Foreground="#475569" FontWeight="Medium" Margin="0,0,6,0" />
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,10,2">
+                                                <TextBlock VerticalAlignment="Center" Text="🖥 Máy:" FontSize="12" Foreground="#475569" FontWeight="Medium" Margin="0,0,6,0" />
                                                 <ComboBox x:Name="SystemLogMachineFilterComboBox"
-                                                          Width="210"
+                                                          Width="185"
                                                           Height="32"
                                                           VerticalContentAlignment="Center"
-                                                          Margin="0,0,8,0"
                                                           SelectionChanged="SystemLogMachineFilterComboBox_SelectionChanged" />
                                             </StackPanel>
 
+                                            <!-- Search Filter -->
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,10,2">
+                                                <TextBlock VerticalAlignment="Center" Text="🔍 Tìm:" FontSize="12" Foreground="#475569" FontWeight="Medium" Margin="0,0,6,0" />
+                                                <Grid Width="180" Height="32">
+                                                    <TextBox x:Name="SystemLogSearchTextBox"
+                                                             Padding="8,0"
+                                                             VerticalContentAlignment="Center"
+                                                             ToolTip="Tìm theo sự kiện, máy trạm, tài khoản hội viên"
+                                                             TextChanged="SystemLogSearchTextBox_TextChanged" />
+                                                    <TextBlock Text="Sự kiện, máy, tài khoản..."
+                                                               Foreground="#94A3B8"
+                                                               FontSize="12"
+                                                               VerticalAlignment="Center"
+                                                               Margin="10,0,0,0"
+                                                               IsHitTestVisible="False">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding Text, ElementName=SystemLogSearchTextBox}" Value="">
+                                                                        <Setter Property="Visibility" Value="Visible" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                </Grid>
+                                            </StackPanel>
+
                                             <!-- Limit Filter -->
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,10,2">
                                                 <TextBlock VerticalAlignment="Center" Text="Số dòng:" FontSize="12" Foreground="#475569" FontWeight="Medium" Margin="0,0,6,0" />
-                                                <ComboBox x:Name="SystemLogLimitComboBox" Width="90" Height="32" VerticalContentAlignment="Center" Margin="0,0,8,0" SelectionChanged="SystemLogLimitComboBox_SelectionChanged">
+                                                <ComboBox x:Name="SystemLogLimitComboBox" Width="85" Height="32" VerticalContentAlignment="Center" SelectionChanged="SystemLogLimitComboBox_SelectionChanged">
                                                     <ComboBoxItem Content="50" />
                                                     <ComboBoxItem Content="100" IsSelected="True" />
                                                     <ComboBoxItem Content="200" />
@@ -3459,13 +3727,13 @@
                                             </StackPanel>
 
                                             <!-- Action Buttons -->
-                                            <Button Padding="14,6" Height="32" Click="RefreshSystemLogsButton_Click" Margin="0,0,8,0">
+                                            <Button Padding="14,6" Height="32" Click="RefreshSystemLogsButton_Click" Margin="0,2,8,2">
                                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                     <TextBlock Text="🔄" Margin="0,0,6,0" FontSize="12" VerticalAlignment="Center" />
                                                     <TextBlock Text="Làm mới" FontWeight="SemiBold" VerticalAlignment="Center" />
                                                 </StackPanel>
                                             </Button>
-                                            <Button Padding="12,6" Height="32" Click="ClearSystemLogsButton_Click" Background="#FEF2F2" BorderBrush="#FECACA" Foreground="#DC2626">
+                                            <Button Padding="12,6" Height="32" Click="ClearSystemLogsButton_Click" Margin="0,2,0,2" Background="#FEF2F2" BorderBrush="#FECACA" Foreground="#DC2626">
                                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                     <TextBlock Text="🧹" Margin="0,0,5,0" FontSize="12" VerticalAlignment="Center" />
                                                     <TextBlock Text="{x:Static local:I18n.SafeLogClear}" FontWeight="SemiBold" VerticalAlignment="Center" />
@@ -3531,7 +3799,7 @@
                                                     <DataTemplate>
                                                         <Grid Margin="0,0,0,4">
                                                             <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="80" />
+                                                                <ColumnDefinition Width="82" />
                                                                 <ColumnDefinition Width="24" />
                                                                 <ColumnDefinition Width="*" />
                                                             </Grid.ColumnDefinitions>
@@ -3555,6 +3823,26 @@
                                                             <Border Grid.Column="2" Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,4,6" VerticalAlignment="Top">
                                                                 <StackPanel>
                                                                     <DockPanel LastChildFill="True">
+                                                                        <Border DockPanel.Dock="Right"
+                                                                                Background="#EFF6FF"
+                                                                                BorderBrush="#BFDBFE"
+                                                                                BorderThickness="1"
+                                                                                CornerRadius="5"
+                                                                                Padding="6,1"
+                                                                                Margin="6,0,0,0"
+                                                                                VerticalAlignment="Center">
+                                                                            <Border.Style>
+                                                                                <Style TargetType="Border">
+                                                                                    <Setter Property="Visibility" Value="Visible" />
+                                                                                    <Style.Triggers>
+                                                                                        <DataTrigger Binding="{Binding HasPc}" Value="False">
+                                                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                                                        </DataTrigger>
+                                                                                    </Style.Triggers>
+                                                                                </Style>
+                                                                            </Border.Style>
+                                                                            <TextBlock Text="{Binding PcText}" Foreground="#1D4ED8" FontWeight="SemiBold" FontSize="10" MaxWidth="95" TextTrimming="CharacterEllipsis" ToolTip="{Binding PcText}" />
+                                                                        </Border>
                                                                         <TextBlock Text="{Binding EventIcon}" FontSize="12" Margin="0,0,6,0" VerticalAlignment="Center" />
                                                                         <TextBlock Text="{Binding EventText}" Foreground="#0F172A" FontWeight="Bold" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" />
                                                                     </DockPanel>
@@ -3596,6 +3884,19 @@
                                                     <Setter Property="BorderBrush" Value="#E2E8F0"/>
                                                 </Style>
                                             </DataGrid.ColumnHeaderStyle>
+                                            <DataGrid.CellStyle>
+                                                <Style TargetType="DataGridCell">
+                                                    <Setter Property="Background" Value="Transparent"/>
+                                                    <Setter Property="BorderThickness" Value="0"/>
+                                                    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                                                    <Style.Triggers>
+                                                        <Trigger Property="IsSelected" Value="True">
+                                                            <Setter Property="Background" Value="Transparent"/>
+                                                            <Setter Property="Foreground" Value="White"/>
+                                                        </Trigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </DataGrid.CellStyle>
                                             <DataGrid.RowStyle>
                                                 <Style TargetType="DataGridRow">
                                                     <Setter Property="BorderThickness" Value="0"/>
@@ -3605,26 +3906,61 @@
                                                         </Trigger>
                                                         <Trigger Property="IsSelected" Value="True">
                                                             <Setter Property="Background" Value="#2563EB"/>
+                                                            <Setter Property="Foreground" Value="White"/>
                                                         </Trigger>
                                                     </Style.Triggers>
                                                 </Style>
                                             </DataGrid.RowStyle>
                                             <DataGrid.Columns>
                                                 <!-- Thời gian -->
-                                                <DataGridTemplateColumn Header="Thời gian" Width="160">
+                                                <DataGridTemplateColumn Header="Thời gian" Width="155">
                                                     <DataGridTemplateColumn.CellTemplate>
                                                         <DataTemplate>
-                                                            <TextBlock Text="{Binding CreatedAtText}" Foreground="#475569" FontSize="12" FontWeight="Medium" VerticalAlignment="Center" Margin="12,0" />
+                                                            <TextBlock Text="{Binding CreatedAtText}" FontSize="12" FontWeight="Medium" VerticalAlignment="Center" Margin="12,0">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="TextBlock">
+                                                                        <Setter Property="Foreground" Value="#475569" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                                                <Setter Property="Foreground" Value="White" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
                                                         </DataTemplate>
                                                     </DataGridTemplateColumn.CellTemplate>
                                                 </DataGridTemplateColumn>
 
                                                 <!-- Nguồn Badge -->
-                                                <DataGridTemplateColumn Header="Nguồn" Width="100">
+                                                <DataGridTemplateColumn Header="Nguồn" Width="105">
                                                     <DataGridTemplateColumn.CellTemplate>
                                                         <DataTemplate>
-                                                            <Border Background="{Binding SourceBg}" BorderBrush="{Binding SourceBorder}" BorderThickness="1" CornerRadius="6" Padding="8,2" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="10,0">
-                                                                <TextBlock Text="{Binding Source}" Foreground="{Binding SourceFg}" FontWeight="Bold" FontSize="10" />
+                                                            <Border BorderThickness="1" CornerRadius="6" Padding="8,2" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="10,0">
+                                                                <Border.Style>
+                                                                    <Style TargetType="Border">
+                                                                        <Setter Property="Background" Value="{Binding SourceBg}" />
+                                                                        <Setter Property="BorderBrush" Value="{Binding SourceBorder}" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                                                <Setter Property="Background" Value="#1E40AF" />
+                                                                                <Setter Property="BorderBrush" Value="#93C5FD" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </Border.Style>
+                                                                <TextBlock Text="{Binding Source}" FontWeight="Bold" FontSize="10.5">
+                                                                    <TextBlock.Style>
+                                                                        <Style TargetType="TextBlock">
+                                                                            <Setter Property="Foreground" Value="{Binding SourceFg}" />
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                                                    <Setter Property="Foreground" Value="White" />
+                                                                                </DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </TextBlock.Style>
+                                                                </TextBlock>
                                                             </Border>
                                                         </DataTemplate>
                                                     </DataGridTemplateColumn.CellTemplate>
@@ -3636,7 +3972,18 @@
                                                         <DataTemplate>
                                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0">
                                                                 <TextBlock Text="{Binding EventIcon}" FontSize="12" Margin="0,0,6,0" VerticalAlignment="Center" />
-                                                                <TextBlock Text="{Binding EventType}" Foreground="{Binding EventFg}" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding EventType}" />
+                                                                <TextBlock Text="{Binding EventType}" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding EventType}">
+                                                                    <TextBlock.Style>
+                                                                        <Style TargetType="TextBlock">
+                                                                            <Setter Property="Foreground" Value="{Binding EventFg}" />
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                                                    <Setter Property="Foreground" Value="White" />
+                                                                                </DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </TextBlock.Style>
+                                                                </TextBlock>
                                                             </StackPanel>
                                                         </DataTemplate>
                                                     </DataGridTemplateColumn.CellTemplate>
@@ -3646,9 +3993,31 @@
                                                 <DataGridTemplateColumn Header="Máy" Width="160">
                                                     <DataGridTemplateColumn.CellTemplate>
                                                         <DataTemplate>
-                                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0">
-                                                                <TextBlock Text="🖥" FontSize="12" Margin="0,0,5,0" Foreground="#64748B" VerticalAlignment="Center" />
-                                                                <TextBlock Text="{Binding PcText}" FontWeight="SemiBold" Foreground="#334155" FontSize="12" VerticalAlignment="Center" />
+                                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0" ToolTip="{Binding PcText}">
+                                                                <TextBlock Text="🖥" FontSize="12" Margin="0,0,5,0" VerticalAlignment="Center">
+                                                                    <TextBlock.Style>
+                                                                        <Style TargetType="TextBlock">
+                                                                            <Setter Property="Foreground" Value="#64748B" />
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                                                    <Setter Property="Foreground" Value="White" />
+                                                                                </DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </TextBlock.Style>
+                                                                </TextBlock>
+                                                                <TextBlock Text="{Binding PcText}" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                                                                    <TextBlock.Style>
+                                                                        <Style TargetType="TextBlock">
+                                                                            <Setter Property="Foreground" Value="#334155" />
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                                                    <Setter Property="Foreground" Value="White" />
+                                                                                </DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </TextBlock.Style>
+                                                                </TextBlock>
                                                             </StackPanel>
                                                         </DataTemplate>
                                                     </DataGridTemplateColumn.CellTemplate>
@@ -3658,7 +4027,18 @@
                                                 <DataGridTemplateColumn Header="Chi tiết" Width="*">
                                                     <DataGridTemplateColumn.CellTemplate>
                                                         <DataTemplate>
-                                                            <TextBlock Text="{Binding PayloadText}" Foreground="#475569" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding PayloadText}" Margin="8,0,12,0" />
+                                                            <TextBlock Text="{Binding PayloadText}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding PayloadText}" Margin="8,0,12,0">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="TextBlock">
+                                                                        <Setter Property="Foreground" Value="#475569" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                                                <Setter Property="Foreground" Value="White" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
                                                         </DataTemplate>
                                                     </DataGridTemplateColumn.CellTemplate>
                                                 </DataGridTemplateColumn>
@@ -3748,7 +4128,7 @@
                                 <Border Grid.Row="1" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="16,12" Margin="0,0,0,12">
                                     <WrapPanel VerticalAlignment="Center">
                                         <!-- Máy filter -->
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,12,2">
                                             <TextBlock VerticalAlignment="Center" Text="🖥 Máy:" FontSize="12" Foreground="#475569" FontWeight="Medium" Margin="0,0,6,0" />
                                             <ComboBox x:Name="WebsiteLogPcFilterComboBox"
                                                       Width="180"
@@ -3758,38 +4138,56 @@
                                         </StackPanel>
 
                                         <!-- Tìm kiếm -->
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,12,2">
                                             <TextBlock VerticalAlignment="Center" Text="🔍 Tìm:" FontSize="12" Foreground="#475569" FontWeight="Medium" Margin="0,0,6,0" />
-                                            <TextBox x:Name="WebsiteLogSearchTextBox"
-                                                     Width="200"
-                                                     Height="32"
-                                                     Padding="8,0"
-                                                     VerticalContentAlignment="Center"
-                                                     TextChanged="WebsiteLogSearchTextBox_TextChanged" />
+                                            <Grid Width="200" Height="32">
+                                                <TextBox x:Name="WebsiteLogSearchTextBox"
+                                                         Padding="8,0"
+                                                         VerticalContentAlignment="Center"
+                                                         ToolTip="Tìm theo domain, URL, tiêu đề trang hoặc trình duyệt"
+                                                         TextChanged="WebsiteLogSearchTextBox_TextChanged" />
+                                                <TextBlock Text="Domain, URL, tiêu đề..."
+                                                           Foreground="#94A3B8"
+                                                           FontSize="12"
+                                                           VerticalAlignment="Center"
+                                                           Margin="10,0,0,0"
+                                                           IsHitTestVisible="False">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding Text, ElementName=WebsiteLogSearchTextBox}" Value="">
+                                                                    <Setter Property="Visibility" Value="Visible" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </Grid>
                                         </StackPanel>
 
                                         <!-- Từ ngày -->
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,12,2">
                                             <TextBlock VerticalAlignment="Center" Text="Từ:" FontSize="12" Foreground="#475569" FontWeight="Medium" Margin="0,0,6,0" />
                                             <DatePicker x:Name="WebsiteLogFromDatePicker"
-                                                        Width="130"
+                                                        Width="135"
                                                         Height="32"
                                                         VerticalContentAlignment="Center"
                                                         SelectedDateChanged="WebsiteLogFromDatePicker_SelectedDateChanged" />
                                         </StackPanel>
 
                                         <!-- Đến ngày -->
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,12,2">
                                             <TextBlock VerticalAlignment="Center" Text="Đến:" FontSize="12" Foreground="#475569" FontWeight="Medium" Margin="0,0,6,0" />
                                             <DatePicker x:Name="WebsiteLogToDatePicker"
-                                                        Width="130"
+                                                        Width="135"
                                                         Height="32"
                                                         VerticalContentAlignment="Center"
                                                         SelectedDateChanged="WebsiteLogToDatePicker_SelectedDateChanged" />
                                         </StackPanel>
 
                                         <!-- Số dòng -->
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,12,2">
                                             <TextBlock VerticalAlignment="Center" Text="Số dòng:" FontSize="12" Foreground="#475569" FontWeight="Medium" Margin="0,0,6,0" />
                                             <ComboBox x:Name="WebsiteLogLimitComboBox"
                                                       Width="85"
@@ -3806,7 +4204,7 @@
                                         <!-- Action Buttons -->
                                         <Button Padding="14,6"
                                                 Height="32"
-                                                Margin="0,0,8,0"
+                                                Margin="0,2,8,2"
                                                 Click="RefreshWebsiteLogsButton_Click">
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <TextBlock Text="🔄" Margin="0,0,5,0" FontSize="12" VerticalAlignment="Center" />
@@ -3815,6 +4213,7 @@
                                         </Button>
                                         <Button Padding="12,6"
                                                 Height="32"
+                                                Margin="0,2,0,2"
                                                 Click="ClearWebsiteLogsButton_Click"
                                                 Background="#FEF2F2"
                                                 BorderBrush="#FECACA"
@@ -3855,6 +4254,19 @@
                                                 <Setter Property="BorderBrush" Value="#E2E8F0"/>
                                             </Style>
                                         </DataGrid.ColumnHeaderStyle>
+                                        <DataGrid.CellStyle>
+                                            <Style TargetType="DataGridCell">
+                                                <Setter Property="Background" Value="Transparent"/>
+                                                <Setter Property="BorderThickness" Value="0"/>
+                                                <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                                                <Style.Triggers>
+                                                    <Trigger Property="IsSelected" Value="True">
+                                                        <Setter Property="Background" Value="Transparent"/>
+                                                        <Setter Property="Foreground" Value="White"/>
+                                                    </Trigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </DataGrid.CellStyle>
                                         <DataGrid.RowStyle>
                                             <Style TargetType="DataGridRow">
                                                 <Setter Property="BorderThickness" Value="0"/>
@@ -3864,6 +4276,7 @@
                                                     </Trigger>
                                                     <Trigger Property="IsSelected" Value="True">
                                                         <Setter Property="Background" Value="#2563EB"/>
+                                                        <Setter Property="Foreground" Value="White"/>
                                                     </Trigger>
                                                 </Style.Triggers>
                                             </Style>
@@ -3873,7 +4286,18 @@
                                             <DataGridTemplateColumn Header="Thời gian" Width="160">
                                                 <DataGridTemplateColumn.CellTemplate>
                                                     <DataTemplate>
-                                                        <TextBlock Text="{Binding VisitedAtText}" Foreground="#475569" FontSize="12" FontWeight="Medium" VerticalAlignment="Center" Margin="10,0" />
+                                                        <TextBlock Text="{Binding VisitedAtText}" FontSize="12" FontWeight="Medium" VerticalAlignment="Center" Margin="10,0">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="Foreground" Value="#475569" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                                            <Setter Property="Foreground" Value="White" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
                                                     </DataTemplate>
                                                 </DataGridTemplateColumn.CellTemplate>
                                             </DataGridTemplateColumn>
@@ -3882,9 +4306,31 @@
                                             <DataGridTemplateColumn Header="Máy" Width="120">
                                                 <DataGridTemplateColumn.CellTemplate>
                                                     <DataTemplate>
-                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0">
-                                                            <TextBlock Text="🖥" FontSize="12" Margin="0,0,5,0" Foreground="#64748B" VerticalAlignment="Center" />
-                                                            <TextBlock Text="{Binding PcName}" FontWeight="Bold" Foreground="#0F172A" FontSize="12" VerticalAlignment="Center" />
+                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0" ToolTip="{Binding PcName}">
+                                                            <TextBlock Text="🖥" FontSize="12" Margin="0,0,5,0" VerticalAlignment="Center">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="TextBlock">
+                                                                        <Setter Property="Foreground" Value="#64748B" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                                                <Setter Property="Foreground" Value="White" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
+                                                            <TextBlock Text="{Binding PcName}" FontWeight="Bold" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="TextBlock">
+                                                                        <Setter Property="Foreground" Value="#0F172A" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                                                <Setter Property="Foreground" Value="White" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
                                                         </StackPanel>
                                                     </DataTemplate>
                                                 </DataGridTemplateColumn.CellTemplate>
@@ -3894,7 +4340,18 @@
                                             <DataGridTemplateColumn Header="Agent" Width="120">
                                                 <DataGridTemplateColumn.CellTemplate>
                                                     <DataTemplate>
-                                                        <TextBlock Text="{Binding AgentId}" Foreground="#475569" FontSize="12" VerticalAlignment="Center" Margin="8,0" />
+                                                        <TextBlock Text="{Binding AgentId}" FontSize="12" VerticalAlignment="Center" Margin="8,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding AgentId}">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="Foreground" Value="#475569" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                                            <Setter Property="Foreground" Value="White" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
                                                     </DataTemplate>
                                                 </DataGridTemplateColumn.CellTemplate>
                                             </DataGridTemplateColumn>
@@ -3903,10 +4360,33 @@
                                             <DataGridTemplateColumn Header="Domain" Width="180">
                                                 <DataGridTemplateColumn.CellTemplate>
                                                     <DataTemplate>
-                                                        <Border Background="#F1F5F9" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="8,2" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0">
+                                                        <Border BorderThickness="1" CornerRadius="6" Padding="8,2" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0" ToolTip="{Binding Domain}">
+                                                            <Border.Style>
+                                                                <Style TargetType="Border">
+                                                                    <Setter Property="Background" Value="#F1F5F9" />
+                                                                    <Setter Property="BorderBrush" Value="#E2E8F0" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                                            <Setter Property="Background" Value="#1E40AF" />
+                                                                            <Setter Property="BorderBrush" Value="#93C5FD" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Border.Style>
                                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                                 <TextBlock Text="🌐" FontSize="11" Margin="0,0,5,0" VerticalAlignment="Center" />
-                                                                <TextBlock Text="{Binding Domain}" Foreground="#1E293B" FontWeight="SemiBold" FontSize="11" VerticalAlignment="Center" />
+                                                                <TextBlock Text="{Binding Domain}" FontWeight="SemiBold" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                                                                    <TextBlock.Style>
+                                                                        <Style TargetType="TextBlock">
+                                                                            <Setter Property="Foreground" Value="#1E293B" />
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                                                    <Setter Property="Foreground" Value="White" />
+                                                                                </DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </TextBlock.Style>
+                                                                </TextBlock>
                                                             </StackPanel>
                                                         </Border>
                                                     </DataTemplate>
@@ -3917,17 +4397,51 @@
                                             <DataGridTemplateColumn Header="URL" Width="*" MinWidth="220">
                                                 <DataGridTemplateColumn.CellTemplate>
                                                     <DataTemplate>
-                                                        <TextBlock Text="{Binding Url}" Foreground="#2563EB" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Url}" Margin="8,0" />
+                                                        <TextBlock Text="{Binding Url}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Url}" Margin="8,0">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="Foreground" Value="#2563EB" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                                            <Setter Property="Foreground" Value="White" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
                                                     </DataTemplate>
                                                 </DataGridTemplateColumn.CellTemplate>
                                             </DataGridTemplateColumn>
 
                                             <!-- Nguồn -->
-                                            <DataGridTemplateColumn Header="Nguồn" Width="100">
+                                            <DataGridTemplateColumn Header="Nguồn" Width="145">
                                                 <DataGridTemplateColumn.CellTemplate>
                                                     <DataTemplate>
-                                                        <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="6,2" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0">
-                                                            <TextBlock Text="{Binding Browser}" Foreground="#64748B" FontSize="11" FontWeight="Medium" VerticalAlignment="Center" />
+                                                        <Border BorderThickness="1" CornerRadius="6" Padding="8,2" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0" ToolTip="{Binding Browser}">
+                                                            <Border.Style>
+                                                                <Style TargetType="Border">
+                                                                    <Setter Property="Background" Value="#F8FAFC" />
+                                                                    <Setter Property="BorderBrush" Value="#E2E8F0" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                                            <Setter Property="Background" Value="#1E40AF" />
+                                                                            <Setter Property="BorderBrush" Value="#93C5FD" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Border.Style>
+                                                            <TextBlock Text="{Binding Browser}" FontSize="11" FontWeight="Medium" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="TextBlock">
+                                                                        <Setter Property="Foreground" Value="#64748B" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                                                <Setter Property="Foreground" Value="White" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
                                                         </Border>
                                                     </DataTemplate>
                                                 </DataGridTemplateColumn.CellTemplate>
@@ -3937,7 +4451,18 @@
                                             <DataGridTemplateColumn Header="Tiêu đề trang" Width="220">
                                                 <DataGridTemplateColumn.CellTemplate>
                                                     <DataTemplate>
-                                                        <TextBlock Text="{Binding Title}" Foreground="#334155" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}" Margin="8,0,12,0" />
+                                                        <TextBlock Text="{Binding Title}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}" Margin="8,0,12,0">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="Foreground" Value="#334155" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                                            <Setter Property="Foreground" Value="White" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
                                                     </DataTemplate>
                                                 </DataGridTemplateColumn.CellTemplate>
                                             </DataGridTemplateColumn>
@@ -8750,20 +9275,28 @@
                                             </StackPanel>
 
                                             <!-- VAT &amp; PIT Rate Selectors -->
-                                            <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center" Margin="24,0,0,0">
-                                                <TextBlock Text="Thuế suất GTGT:" VerticalAlignment="Center" FontSize="12.5" Foreground="#475569" Margin="0,0,6,0" />
-                                                <ComboBox x:Name="TaxVatRateComboBox" Width="135" Height="28" VerticalContentAlignment="Center" SelectionChanged="TaxFilterControl_Changed">
+                                            <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center" Margin="16,0,0,0">
+                                                <TextBlock Text="GTGT (Giờ):" VerticalAlignment="Center" FontSize="12" Foreground="#475569" Margin="0,0,5,0" />
+                                                <ComboBox x:Name="TaxVatRateComboBox" Width="125" Height="28" VerticalContentAlignment="Center" SelectionChanged="TaxFilterControl_Changed">
                                                     <ComboBoxItem Tag="0" Content="0% (Miễn thuế)" />
                                                     <ComboBoxItem Tag="5.0" Content="5% (Dịch vụ Net)" IsSelected="True" />
                                                     <ComboBoxItem Tag="10.0" Content="10% (DN chuẩn)" />
                                                 </ComboBox>
 
-                                                <TextBlock Text="Thuế suất TNCN/TNDN:" VerticalAlignment="Center" FontSize="12.5" Foreground="#475569" Margin="14,0,6,0" />
-                                                <ComboBox x:Name="TaxPitRateComboBox" Width="145" Height="28" VerticalContentAlignment="Center" SelectionChanged="TaxFilterControl_Changed">
+                                                <TextBlock Text="TNCN (Giờ):" VerticalAlignment="Center" FontSize="12" Foreground="#475569" Margin="10,0,5,0" />
+                                                <ComboBox x:Name="TaxPitRateComboBox" Width="135" Height="28" VerticalContentAlignment="Center" SelectionChanged="TaxFilterControl_Changed">
                                                     <ComboBoxItem Tag="0" Content="0% (Miễn thuế)" />
                                                     <ComboBoxItem Tag="1.5" Content="1.5% (Tỷ lệ ưu đãi)" />
                                                     <ComboBoxItem Tag="2.0" Content="2% (Hộ kinh doanh)" IsSelected="True" />
                                                     <ComboBoxItem Tag="5.0" Content="5% (DN dịch vụ)" />
+                                                </ComboBox>
+
+                                                <TextBlock Text="Thuế Dịch vụ:" VerticalAlignment="Center" FontSize="12" Foreground="#475569" Margin="10,0,5,0" />
+                                                <ComboBox x:Name="TaxServiceRatePresetComboBox" Width="168" Height="28" VerticalContentAlignment="Center" SelectionChanged="TaxFilterControl_Changed" ToolTip="Thuế suất GTGT + TNCN áp dụng riêng cho doanh thu đồ ăn, nước uống, hàng hóa">
+                                                    <ComboBoxItem Tag="3|1.5" Content="Ăn uống: 3% + 1.5%" IsSelected="True" />
+                                                    <ComboBoxItem Tag="1|0.5" Content="Bán lẻ: 1% + 0.5%" />
+                                                    <ComboBoxItem Tag="same" Content="Gộp theo mức Giờ chơi" />
+                                                    <ComboBoxItem Tag="0|0" Content="Miễn thuế DV: 0%" />
                                                 </ComboBox>
                                             </StackPanel>
 
@@ -8872,7 +9405,7 @@
                                         <TextBlock Text="💡 CƠ CHẾ TÍNH THUẾ" FontSize="11" FontWeight="Bold" Foreground="#15803D" />
                                     </Border>
                                     <TextBlock VerticalAlignment="Center" Foreground="#166534" FontSize="12" TextWrapping="Wrap">
-                                        Căn cứ Thông tư 40/2021/TT-BTC: Hộ kinh doanh dịch vụ internet / phòng máy áp dụng tỷ lệ thuế GTGT 5% và TNCN 2% trên doanh thu kê khai tính thuế. Bạn có thể kéo thanh trượt "Tỷ lệ kê khai" để điều chỉnh dữ liệu đầu ra phù hợp với tình hình nộp thuế thực tế của cơ sở kinh doanh.
+                                        Căn cứ Phụ lục I Thông tư 40/2021/TT-BTC: Dịch vụ Internet / giờ chơi (gồm tiền nạp hội viên &amp; khách vãng lai) áp dụng thuế GTGT 5% và TNCN 2%; dịch vụ ăn uống áp dụng GTGT 3% + TNCN 1.5% (hoặc bán lẻ hàng đóng gói 1% + 0.5%). Bạn có thể kéo "Tỷ lệ kê khai" để điều chỉnh doanh thu khai thuế phù hợp thực tế.
                                     </TextBlock>
                                 </DockPanel>
                             </Border>
@@ -8922,8 +9455,55 @@
                                               RowHeaderWidth="0"
                                               BorderThickness="0"
                                               Background="White">
+                                        <DataGrid.Resources>
+                                            <Style x:Key="TaxCellPrimaryText" TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="#0F172A" />
+                                                <Setter Property="VerticalAlignment" Value="Center" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType={x:Type DataGridRow}}}" Value="True">
+                                                        <Setter Property="Foreground" Value="White" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                            <Style x:Key="TaxCellSecondaryText" TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="#475569" />
+                                                <Setter Property="VerticalAlignment" Value="Center" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType={x:Type DataGridRow}}}" Value="True">
+                                                        <Setter Property="Foreground" Value="White" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                            <Style x:Key="TaxCellDeclaredText" TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="#1D4ED8" />
+                                                <Setter Property="VerticalAlignment" Value="Center" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType={x:Type DataGridRow}}}" Value="True">
+                                                        <Setter Property="Foreground" Value="#DBEAFE" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                            <Style x:Key="TaxCellVatText" TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="#C2410C" />
+                                                <Setter Property="VerticalAlignment" Value="Center" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType={x:Type DataGridRow}}}" Value="True">
+                                                        <Setter Property="Foreground" Value="#FED7AA" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                            <Style x:Key="TaxCellTaxTotalText" TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="#DC2626" />
+                                                <Setter Property="VerticalAlignment" Value="Center" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType={x:Type DataGridRow}}}" Value="True">
+                                                        <Setter Property="Foreground" Value="#FECACA" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </DataGrid.Resources>
                                         <DataGrid.Columns>
-                                            <DataGridTemplateColumn Header="STT" Width="55">
+                                            <DataGridTemplateColumn Header="STT" Width="52">
                                                 <DataGridTemplateColumn.CellTemplate>
                                                     <DataTemplate>
                                                         <Border Width="22" Height="22" CornerRadius="11" Background="#F1F5F9" HorizontalAlignment="Center" VerticalAlignment="Center">
@@ -8933,18 +9513,19 @@
                                                 </DataGridTemplateColumn.CellTemplate>
                                             </DataGridTemplateColumn>
 
-                                            <DataGridTextColumn Header="Ngày" Width="105" Binding="{Binding DateText}" FontWeight="SemiBold" Foreground="#0F172A" />
-                                            <DataGridTextColumn Header="Thứ" Width="75" Binding="{Binding DayOfWeekText}" Foreground="#64748B" />
-                                            <DataGridTextColumn Header="Số phiên" Width="80" Binding="{Binding SessionCount}" Foreground="#334155" />
+                                            <DataGridTextColumn Header="Ngày" Width="98" Binding="{Binding DateText}" FontWeight="SemiBold" ElementStyle="{StaticResource TaxCellPrimaryText}" />
+                                            <DataGridTextColumn Header="Thứ" Width="72" Binding="{Binding DayOfWeekText}" ElementStyle="{StaticResource TaxCellSecondaryText}" />
+                                            <DataGridTextColumn Header="Số GD" Width="68" Binding="{Binding SessionCount}" ElementStyle="{StaticResource TaxCellSecondaryText}" />
 
-                                            <DataGridTextColumn Header="DT Giờ chơi thực" Width="135" Binding="{Binding ActualPlaytimeText, StringFormat='{}{0} đ'}" Foreground="#475569" />
-                                            <DataGridTextColumn Header="DT Dịch vụ thực" Width="135" Binding="{Binding ActualServiceText, StringFormat='{}{0} đ'}" Foreground="#475569" />
-                                            <DataGridTextColumn Header="Tổng DT thực tế" Width="145" Binding="{Binding ActualTotalText, StringFormat='{}{0} đ'}" FontWeight="SemiBold" Foreground="#0F172A" />
+                                            <DataGridTextColumn Header="DT Nạp HV" Width="118" Binding="{Binding ActualMemberTopupText, StringFormat='{}{0} đ'}" ElementStyle="{StaticResource TaxCellSecondaryText}" />
+                                            <DataGridTextColumn Header="DT Giờ lẻ" Width="115" Binding="{Binding ActualGuestPlaytimeText, StringFormat='{}{0} đ'}" ElementStyle="{StaticResource TaxCellSecondaryText}" />
+                                            <DataGridTextColumn Header="DT Dịch vụ" Width="115" Binding="{Binding ActualServiceText, StringFormat='{}{0} đ'}" ElementStyle="{StaticResource TaxCellSecondaryText}" />
+                                            <DataGridTextColumn Header="Tổng DT thực tế" Width="132" Binding="{Binding ActualTotalText, StringFormat='{}{0} đ'}" FontWeight="SemiBold" ElementStyle="{StaticResource TaxCellPrimaryText}" />
 
-                                            <DataGridTextColumn Header="DT Kê khai tính thuế" Width="160" Binding="{Binding TaxableTotalText, StringFormat='{}{0} đ'}" FontWeight="Bold" Foreground="#1D4ED8" />
-                                            <DataGridTextColumn Header="Thuế GTGT" Width="125" Binding="{Binding VatAmountText, StringFormat='{}{0} đ'}" Foreground="#C2410C" />
-                                            <DataGridTextColumn Header="Thuế TNCN" Width="125" Binding="{Binding PitAmountText, StringFormat='{}{0} đ'}" Foreground="#B91C1C" />
-                                            <DataGridTextColumn Header="Tổng thuế phải nộp" Width="150" Binding="{Binding TotalTaxText, StringFormat='{}{0} đ'}" FontWeight="Bold" Foreground="#DC2626" />
+                                            <DataGridTextColumn Header="DT Kê khai tính thuế" Width="145" Binding="{Binding TaxableTotalText, StringFormat='{}{0} đ'}" FontWeight="Bold" ElementStyle="{StaticResource TaxCellDeclaredText}" />
+                                            <DataGridTextColumn Header="Thuế GTGT" Width="112" Binding="{Binding VatAmountText, StringFormat='{}{0} đ'}" ElementStyle="{StaticResource TaxCellVatText}" />
+                                            <DataGridTextColumn Header="Thuế TNCN" Width="112" Binding="{Binding PitAmountText, StringFormat='{}{0} đ'}" ElementStyle="{StaticResource TaxCellTaxTotalText}" />
+                                            <DataGridTextColumn Header="Tổng thuế phải nộp" Width="138" Binding="{Binding TotalTaxText, StringFormat='{}{0} đ'}" FontWeight="Bold" ElementStyle="{StaticResource TaxCellTaxTotalText}" />
                                         </DataGrid.Columns>
                                     </DataGrid>
 
@@ -10200,6 +10781,10 @@
                                                  <RowDefinition Height="Auto" />
                                                  <RowDefinition Height="Auto" />
                                                  <RowDefinition Height="Auto" />
+                                                 <RowDefinition Height="Auto" />
+                                                 <RowDefinition Height="Auto" />
+                                                 <RowDefinition Height="Auto" />
+                                                 <RowDefinition Height="Auto" />
                                              </Grid.RowDefinitions>
 
                                             <TextBlock Grid.Row="0" FontSize="17" FontWeight="SemiBold" Foreground="#1E293B" Text="Cài đặt máy trạm" />
@@ -10371,6 +10956,44 @@
                                                        Margin="0,8,0,0"
                                                        Foreground="#64748B"
                                                        Text="Đang tải cấu hình VPN..." />
+
+                                            <CheckBox x:Name="RamCleanerEnabledCheckBox"
+                                                      Grid.Row="17"
+                                                      Margin="0,14,0,0"
+                                                      IsChecked="True"
+                                                      Content="Kích hoạt tính năng Giải phóng RAM trên máy trạm (hiển thị nút Dọn RAM ở App Client &amp; điều khiển từ xa)"
+                                                      Checked="RamCleanerEnabledCheckBox_Changed"
+                                                      Unchecked="RamCleanerEnabledCheckBox_Changed" />
+
+                                            <CheckBox x:Name="AutoCleanRamOnLockCheckBox"
+                                                      Grid.Row="18"
+                                                      Margin="24,8,0,0"
+                                                      IsChecked="True"
+                                                      Content="Tự động giải phóng RAM máy trạm mỗi khi Khóa máy / Kết thúc phiên chơi"
+                                                      Checked="AutoCleanRamOnLockCheckBox_Changed"
+                                                      Unchecked="AutoCleanRamOnLockCheckBox_Changed" />
+
+                                            <StackPanel Grid.Row="19"
+                                                        Orientation="Horizontal"
+                                                        VerticalAlignment="Center"
+                                                        Margin="0,10,0,0">
+                                                <Button x:Name="CleanServerRamNowButton"
+                                                        Content="🧹 Giải phóng RAM Server App ngay"
+                                                        Padding="12,6"
+                                                        Background="#EFF6FF"
+                                                        Foreground="#1D4ED8"
+                                                        BorderBrush="#BFDBFE"
+                                                        BorderThickness="1"
+                                                        FontWeight="SemiBold"
+                                                        Cursor="Hand"
+                                                        Click="CleanServerRamNowButton_Click" />
+                                            </StackPanel>
+
+                                            <TextBlock x:Name="RamCleanerSettingsStatusTextBlock"
+                                                       Grid.Row="20"
+                                                       Margin="0,8,0,0"
+                                                       Foreground="#64748B"
+                                                       Text="Đang tải cấu hình Giải phóng RAM..." />
 
                                         </Grid>
                                     </Border>

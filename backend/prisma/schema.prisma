@@ -76,6 +76,7 @@ model Session {
 
   @@index([pcId], map: "idx_sessions_pc_id")
   @@index([startedAt], map: "idx_sessions_started_at")
+  @@index([status, endedAt], map: "idx_sessions_status_ended_at")
   @@map("sessions")
 }
 
@@ -107,6 +108,9 @@ model EventLog {
   createdAt DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
   pc        Pc?         @relation(fields: [pcId], references: [id])
 
+  @@index([createdAt], map: "idx_events_log_created_at")
+  @@index([eventType, createdAt], map: "idx_events_log_type_created_at")
+  @@index([pcId, createdAt], map: "idx_events_log_pc_created_at")
   @@map("events_log")
 }
 

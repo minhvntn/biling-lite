@@ -1,7 +1,9 @@
 using Client.Agent.Wpf.Models;
 using SocketIOClient;
 using SocketIOClient.Transport;
+using System.Net;
 using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -24,10 +26,14 @@ public sealed class AgentSocketService : IAsyncDisposable
     private readonly Action<MemberAccountChangedPayload>? _memberAccountChangedHandler;
     private readonly Action<ServiceOrdersChangedPayload>? _serviceOrdersChangedHandler;
     private readonly Action<WebFilterSettingsChangedPayload>? _webFilterSettingsChangedHandler;
-    private readonly string _deviceMacAddress;
+    private string _deviceMacAddress;
+    private string _deviceLanIp;
 
     private global::SocketIOClient.SocketIO? _socket;
     private CancellationTokenSource? _heartbeatCts;
+    private readonly object _executedCommandIdsSync = new();
+    private readonly Queue<string> _executedCommandIdsOrder = new();
+    private readonly HashSet<string> _executedCommandIds = new(StringComparer.OrdinalIgnoreCase);
 
     public Func<AdminGetRunningAppsPayload, Task>? GetRunningAppsHandler { get; set; }
     public Func<AdminKillProcessPayload, Task>? KillProcessHandler { get; set; }
@@ -41,10 +47,11 @@ public sealed class AgentSocketService : IAsyncDisposable
     public Func<Task>? ClientSettingsChangedHandler { get; set; }
     public Action<AppBlockSettingsResponse?>? AppBlockSettingsChangedHandler { get; set; }
     public Action<string?, string?>? MachineInfoHandler { get; set; }
-    public Action? WebsiteLogSettingsChangedHandler { get; set; }
+    public Action<bool?>? WebsiteLogSettingsChangedHandler { get; set; }
     public Action? WebsiteLogsClearedHandler { get; set; }
     public Func<bool>? HasLocalActiveSessionProvider { get; set; }
     public Action<bool, string?, string?, int, decimal?>? SessionAckStateHandler { get; set; }
+    public Func<string?, string?, Task>? CleanRamRequestedHandler { get; set; }
 
     public AgentSocketService(
         AgentSettings settings,
@@ -78,7 +85,7 @@ public sealed class AgentSocketService : IAsyncDisposable
         _memberAccountChangedHandler = memberAccountChangedHandler;
         _serviceOrdersChangedHandler = serviceOrdersChangedHandler;
         _webFilterSettingsChangedHandler = webFilterSettingsChangedHandler;
-        _deviceMacAddress = ResolvePrimaryMacAddress();
+        (_deviceMacAddress, _deviceLanIp) = ResolvePrimaryLanEndpoint(_settings.ServerUrl);
     }
 
     public async Task StartAsync()
@@ -158,7 +165,39 @@ public sealed class AgentSocketService : IAsyncDisposable
                 return;
             }
 
+            RecordExecutedCommandId(payload.CommandId);
             await HandleCommandAsync(payload);
+        });
+
+        _socket.On("command.lock", async response =>
+        {
+            CommandExecutePayload payload;
+            try
+            {
+                payload = TryParseCommandPayload(response);
+            }
+            catch
+            {
+                payload = new CommandExecutePayload();
+            }
+
+            payload.Type = "LOCK";
+            if (!string.IsNullOrWhiteSpace(payload.CommandId) &&
+                WasCommandIdExecuted(payload.CommandId))
+            {
+                return;
+            }
+
+            try
+            {
+                await _logger.InfoAsync(
+                    $"Received command.lock fallback (commandId={payload.CommandId ?? "-"})");
+                await _commandHandler(payload);
+            }
+            catch (Exception ex)
+            {
+                await _logger.ErrorAsync("Failed to handle command.lock fallback", ex);
+            }
         });
 
         _socket.On("admin.notify", async response =>
@@ -641,12 +680,45 @@ public sealed class AgentSocketService : IAsyncDisposable
             }
         });
 
-        _socket.On("website.log.settings.changed", async _ =>
+        _socket.On("website.log.settings.changed", async response =>
         {
             try
             {
-                await _logger.InfoAsync("Received website.log.settings.changed");
-                WebsiteLogSettingsChangedHandler?.Invoke();
+                bool? enabled = null;
+                try
+                {
+                    var element = response.GetValue<JsonElement>();
+                    if (element.ValueKind == JsonValueKind.True ||
+                        element.ValueKind == JsonValueKind.False)
+                    {
+                        enabled = element.GetBoolean();
+                    }
+                    else if (element.ValueKind == JsonValueKind.Object)
+                    {
+                        if (element.TryGetProperty("enabled", out var enabledProp) ||
+                            element.TryGetProperty("Enabled", out enabledProp))
+                        {
+                            if (enabledProp.ValueKind == JsonValueKind.True ||
+                                enabledProp.ValueKind == JsonValueKind.False)
+                            {
+                                enabled = enabledProp.GetBoolean();
+                            }
+                            else if (enabledProp.ValueKind == JsonValueKind.String &&
+                                     bool.TryParse(enabledProp.GetString(), out var parsedBool))
+                            {
+                                enabled = parsedBool;
+                            }
+                        }
+                    }
+                }
+                catch
+                {
+                    // Fallback to HTTP settings fetch when socket payload has no body.
+                }
+
+                await _logger.InfoAsync(
+                    $"Received website.log.settings.changed (enabled={(enabled.HasValue ? enabled.Value.ToString() : "refresh")})");
+                WebsiteLogSettingsChangedHandler?.Invoke(enabled);
             }
             catch (Exception ex)
             {
@@ -664,6 +736,43 @@ public sealed class AgentSocketService : IAsyncDisposable
             catch (Exception ex)
             {
                 await _logger.ErrorAsync("Failed to handle website.logs.cleared", ex);
+            }
+        });
+
+        _socket.On("command.clean_ram", async response =>
+        {
+            try
+            {
+                string? requestId = null;
+                string? pcId = null;
+                try
+                {
+                    var element = response.GetValue<JsonElement>();
+                    if (element.ValueKind == JsonValueKind.Array && element.GetArrayLength() > 0)
+                    {
+                        element = element[0];
+                    }
+
+                    if (element.ValueKind == JsonValueKind.Object)
+                    {
+                        requestId = TryReadStringOrNull(element, "requestId", "RequestId", "commandId", "CommandId");
+                        pcId = TryReadStringOrNull(element, "pcId", "PcId");
+                    }
+                }
+                catch
+                {
+                    // Allow empty or minimal payloads to still trigger RAM clean.
+                }
+
+                await _logger.InfoAsync($"Received command.clean_ram requestId={requestId ?? "-"} pcId={pcId ?? "-"}");
+                if (CleanRamRequestedHandler is not null)
+                {
+                    await CleanRamRequestedHandler(requestId, pcId);
+                }
+            }
+            catch (Exception ex)
+            {
+                await _logger.ErrorAsync("Failed to handle command.clean_ram", ex);
             }
         });
 
@@ -713,37 +822,127 @@ public sealed class AgentSocketService : IAsyncDisposable
         }
     }
 
+    private void RecordExecutedCommandId(string commandId)
+    {
+        lock (_executedCommandIdsSync)
+        {
+            if (!_executedCommandIds.Add(commandId))
+            {
+                return;
+            }
+
+            _executedCommandIdsOrder.Enqueue(commandId);
+            while (_executedCommandIdsOrder.Count > 64)
+            {
+                var oldest = _executedCommandIdsOrder.Dequeue();
+                _executedCommandIds.Remove(oldest);
+            }
+        }
+    }
+
+    private bool WasCommandIdExecuted(string commandId)
+    {
+        lock (_executedCommandIdsSync)
+        {
+            return _executedCommandIds.Contains(commandId);
+        }
+    }
+
     private static CommandExecutePayload TryParseCommandPayload(SocketIOResponse response)
     {
-        var payload = response.GetValue<CommandExecutePayload>();
-        if (!string.IsNullOrWhiteSpace(payload.CommandId) &&
-            !string.IsNullOrWhiteSpace(payload.Type))
+        CommandExecutePayload payload;
+        try
+        {
+            payload = response.GetValue<CommandExecutePayload>() ?? new CommandExecutePayload();
+        }
+        catch
+        {
+            payload = new CommandExecutePayload();
+        }
+
+        try
+        {
+            var element = response.GetValue<JsonElement>();
+            if (element.ValueKind == JsonValueKind.Array && element.GetArrayLength() > 0)
+            {
+                element = element[0];
+            }
+
+            if (element.ValueKind == JsonValueKind.Object)
+            {
+                if (string.IsNullOrWhiteSpace(payload.CommandId))
+                {
+                    payload.CommandId = TryReadString(element, "commandId", "CommandId", "id", "Id");
+                }
+
+                if (string.IsNullOrWhiteSpace(payload.Type))
+                {
+                    payload.Type = TryReadString(element, "type", "Type");
+                }
+
+                payload.IssuedAt ??= TryReadStringOrNull(element, "issuedAt", "IssuedAt");
+                payload.AgentId ??= TryReadStringOrNull(element, "agentId", "AgentId");
+                payload.PcId ??= TryReadStringOrNull(element, "pcId", "PcId");
+
+                if (!payload.HourlyRate.HasValue && TryReadDecimal(element, out var hourlyRate))
+                {
+                    payload.HourlyRate = hourlyRate;
+                }
+
+                if (TryReadBool(element, out var isAdmin, "isAdmin", "IsAdmin"))
+                {
+                    payload.IsAdmin = isAdmin;
+                }
+            }
+        }
+        catch
+        {
+            // Keep any already-deserialized fields when raw JsonElement fallback is unavailable.
+        }
+
+        if (!string.IsNullOrWhiteSpace(payload.Type))
         {
             payload.Type = payload.Type.Trim().ToUpperInvariant();
-            return payload;
-        }
-
-        var element = response.GetValue<JsonElement>();
-        if (element.ValueKind == JsonValueKind.Array && element.GetArrayLength() > 0)
-        {
-            element = element[0];
-        }
-
-        if (element.ValueKind == JsonValueKind.Object)
-        {
-            payload.CommandId = TryReadString(element, "commandId", "CommandId");
-            payload.Type = TryReadString(element, "type", "Type").ToUpperInvariant();
-            payload.IssuedAt = TryReadStringOrNull(element, "issuedAt", "IssuedAt");
-            payload.AgentId = TryReadStringOrNull(element, "agentId", "AgentId");
-            payload.PcId = TryReadStringOrNull(element, "pcId", "PcId");
-
-            if (TryReadDecimal(element, out var hourlyRate))
-            {
-                payload.HourlyRate = hourlyRate;
-            }
         }
 
         return payload;
+    }
+
+    private static bool TryReadBool(JsonElement element, out bool value, params string[] names)
+    {
+        value = false;
+        if (!TryGetProperty(element, out var property, names))
+        {
+            return false;
+        }
+
+        if (property.ValueKind == JsonValueKind.True)
+        {
+            value = true;
+            return true;
+        }
+
+        if (property.ValueKind == JsonValueKind.False)
+        {
+            value = false;
+            return true;
+        }
+
+        if (property.ValueKind == JsonValueKind.String &&
+            bool.TryParse(property.GetString(), out var parsed))
+        {
+            value = parsed;
+            return true;
+        }
+
+        if (property.ValueKind == JsonValueKind.Number &&
+            property.TryGetInt32(out var num))
+        {
+            value = num != 0;
+            return true;
+        }
+
+        return false;
     }
 
     private static bool TryReadDecimal(JsonElement element, out decimal value)
@@ -802,16 +1001,20 @@ public sealed class AgentSocketService : IAsyncDisposable
         return false;
     }
 
-    private object BuildHelloPayload() => new
+    private object BuildHelloPayload()
     {
-        agentId = _settings.AgentId,
-        hostname = Environment.MachineName,
-        ip = string.Empty,
-        macAddress = _deviceMacAddress,
-        version = "0.1.0",
-        hasLocalActiveSession = HasLocalActiveSessionProvider?.Invoke() ?? false,
-        at = DateTimeOffset.UtcNow.ToString("O"),
-    };
+        var (mac, lanIp) = RefreshResolvedLanEndpoint();
+        return new
+        {
+            agentId = _settings.AgentId,
+            hostname = Environment.MachineName,
+            ip = lanIp,
+            macAddress = mac,
+            version = "0.1.0",
+            hasLocalActiveSession = HasLocalActiveSessionProvider?.Invoke() ?? false,
+            at = DateTimeOffset.UtcNow.ToString("O"),
+        };
+    }
 
     private async Task EmitHelloAsync()
     {
@@ -870,6 +1073,11 @@ public sealed class AgentSocketService : IAsyncDisposable
             return;
         }
 
+        if (string.IsNullOrWhiteSpace(_deviceMacAddress))
+        {
+            RefreshResolvedLanEndpoint();
+        }
+
         await _socket.EmitAsync("agent.heartbeat", new
         {
             agentId = _settings.AgentId,
@@ -900,28 +1108,146 @@ public sealed class AgentSocketService : IAsyncDisposable
         }
     }
 
-    private static string ResolvePrimaryMacAddress()
+    private (string MacAddress, string LanIp) RefreshResolvedLanEndpoint()
+    {
+        var (mac, lanIp) = ResolvePrimaryLanEndpoint(_settings.ServerUrl);
+        if (!string.IsNullOrWhiteSpace(mac))
+        {
+            _deviceMacAddress = mac;
+        }
+        if (!string.IsNullOrWhiteSpace(lanIp))
+        {
+            _deviceLanIp = lanIp;
+        }
+        return (_deviceMacAddress, _deviceLanIp);
+    }
+
+    private static (string MacAddress, string LanIp) ResolvePrimaryLanEndpoint(string? serverUrl)
     {
         try
         {
-            var candidates = NetworkInterface.GetAllNetworkInterfaces()
+            var nics = NetworkInterface.GetAllNetworkInterfaces()
                 .Where(nic =>
                     nic.OperationalStatus == OperationalStatus.Up &&
                     nic.NetworkInterfaceType is not NetworkInterfaceType.Loopback &&
-                    nic.NetworkInterfaceType is not NetworkInterfaceType.Tunnel)
-                .Select(nic => nic.GetPhysicalAddress())
-                .Select(address => address.GetAddressBytes())
-                .Where(bytes => bytes.Length == 6)
-                .Select(bytes => string.Join(":", bytes.Select(x => x.ToString("X2"))))
-                .Where(x => !string.IsNullOrWhiteSpace(x))
+                    nic.NetworkInterfaceType is not NetworkInterfaceType.Tunnel &&
+                    nic.NetworkInterfaceType is not NetworkInterfaceType.Ppp)
                 .ToList();
 
-            return candidates.FirstOrDefault() ?? string.Empty;
+            // 1. Prefer the exact physical interface that OS routes toward the configured Server IP
+            var routedLocalIp = TryResolveRoutedLocalIpv4(serverUrl);
+            if (routedLocalIp is not null)
+            {
+                foreach (var nic in nics)
+                {
+                    var unicast = nic.GetIPProperties().UnicastAddresses
+                        .Any(u => u.Address.AddressFamily == AddressFamily.InterNetwork && u.Address.Equals(routedLocalIp));
+                    if (unicast && !IsVirtualOrVpnAdapter(nic))
+                    {
+                        var mac = FormatMacBytes(nic.GetPhysicalAddress().GetAddressBytes());
+                        if (!string.IsNullOrWhiteSpace(mac))
+                        {
+                            return (mac, routedLocalIp.ToString());
+                        }
+                    }
+                }
+            }
+
+            // 2. Score remaining Up interfaces, strongly preferring real wired Ethernet NICs over virtual/VPN adapters
+            (int Score, string Mac, string Ip)? best = null;
+            foreach (var nic in nics)
+            {
+                var macBytes = nic.GetPhysicalAddress().GetAddressBytes();
+                var mac = FormatMacBytes(macBytes);
+                if (string.IsNullOrWhiteSpace(mac))
+                {
+                    continue;
+                }
+
+                var isVirtual = IsVirtualOrVpnAdapter(nic);
+                var ipProps = nic.GetIPProperties();
+                var ipv4 = ipProps.UnicastAddresses
+                    .Select(u => u.Address)
+                    .FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a));
+                var hasGateway = ipProps.GatewayAddresses
+                    .Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any));
+
+                int score = 0;
+                if (!isVirtual) score += 100;
+                if (nic.NetworkInterfaceType is NetworkInterfaceType.Ethernet or NetworkInterfaceType.GigabitEthernet or NetworkInterfaceType.FastEthernetT)
+                {
+                    score += 50;
+                }
+                if (hasGateway) score += 30;
+                if (ipv4 is not null) score += 20;
+                if ((macBytes[0] & 0x02) == 0) score += 10; // Universally administered hardware OUI
+
+                var candidateIp = (!isVirtual && ipv4 is not null) ? ipv4.ToString() : string.Empty;
+                if (best is null || score > best.Value.Score)
+                {
+                    best = (score, mac, candidateIp);
+                }
+            }
+
+            return best is not null ? (best.Value.Mac, best.Value.Ip) : (string.Empty, string.Empty);
         }
         catch
         {
+            return (string.Empty, string.Empty);
+        }
+    }
+
+    private static IPAddress? TryResolveRoutedLocalIpv4(string? serverUrl)
+    {
+        if (string.IsNullOrWhiteSpace(serverUrl) || !Uri.TryCreate(serverUrl.Trim(), UriKind.Absolute, out var uri))
+        {
+            return null;
+        }
+
+        if (!IPAddress.TryParse(uri.Host, out var serverIp) ||
+            serverIp.AddressFamily != AddressFamily.InterNetwork ||
+            IPAddress.IsLoopback(serverIp))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+            socket.Connect(new IPEndPoint(serverIp, uri.Port > 0 ? uri.Port : 39090));
+            if (socket.LocalEndPoint is IPEndPoint localEp && !IPAddress.IsLoopback(localEp.Address))
+            {
+                return localEp.Address;
+            }
+        }
+        catch
+        {
+            // Ignore routing probe failure when network is offline
+        }
+
+        return null;
+    }
+
+    private static bool IsVirtualOrVpnAdapter(NetworkInterface nic)
+    {
+        var signature = $"{nic.Name} {nic.Description}".ToLowerInvariant();
+        string[] virtualKeywords =
+        [
+            "virtual", "vethernet", "hyper-v", "wsl", "vmware", "vbox", "virtualbox",
+            "tailscale", "zerotier", "radmin", "hamachi", "wireguard", "wintun",
+            "tap-", "vpn", "npcap", "loopback", "bluetooth", "wan miniport"
+        ];
+        return virtualKeywords.Any(signature.Contains);
+    }
+
+    private static string FormatMacBytes(byte[] bytes)
+    {
+        if (bytes.Length != 6 || bytes.All(b => b == 0) || bytes.All(b => b == 0xFF))
+        {
             return string.Empty;
         }
+
+        return string.Join(":", bytes.Select(x => x.ToString("X2")));
     }
 
     public async Task EmitSupportRequestAsync(string message, string category)
@@ -1171,7 +1497,19 @@ public sealed class MemberAccountSnapshot
     public string? Rank { get; set; }
 
     [JsonPropertyName("memberType")]
-    public string MemberType { get; set; } = "REGULAR";
+    public string? MemberType { get; set; }
+
+    [JsonPropertyName("usePromoPlayTime")]
+    public bool? UsePromoPlayTime { get; set; }
+
+    [JsonPropertyName("avatarId")]
+    public string? AvatarId { get; set; }
+
+    [JsonPropertyName("comboExpiresAt")]
+    public string? ComboExpiresAt { get; set; }
+
+    [JsonPropertyName("isActive")]
+    public bool? IsActive { get; set; }
 }
 
 public sealed class ServiceOrdersChangedPayload

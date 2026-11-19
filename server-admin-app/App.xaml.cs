@@ -1,5 +1,8 @@
+using System.Globalization;
+using System.Threading;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Markup;
 using System.Windows.Media;
 
 namespace Server.Admin.App;
@@ -9,8 +12,45 @@ namespace Server.Admin.App;
 /// </summary>
 public partial class App : Application
 {
+    private static bool _languageMetadataOverridden;
+
+    static App()
+    {
+        ConfigureVietnameseCulture();
+    }
+
+    private static void ConfigureVietnameseCulture()
+    {
+        var culture = (CultureInfo)CultureInfo.GetCultureInfo("vi-VN").Clone();
+        culture.DateTimeFormat.ShortDatePattern = "dd/MM/yyyy";
+        culture.DateTimeFormat.DateSeparator = "/";
+        culture.NumberFormat = (NumberFormatInfo)CultureInfo.InvariantCulture.NumberFormat.Clone();
+
+        CultureInfo.DefaultThreadCurrentCulture = culture;
+        CultureInfo.DefaultThreadCurrentUICulture = culture;
+        Thread.CurrentThread.CurrentCulture = culture;
+        Thread.CurrentThread.CurrentUICulture = culture;
+
+        if (!_languageMetadataOverridden)
+        {
+            _languageMetadataOverridden = true;
+            try
+            {
+                FrameworkElement.LanguageProperty.OverrideMetadata(
+                    typeof(FrameworkElement),
+                    new FrameworkPropertyMetadata(XmlLanguage.GetLanguage("vi-VN")));
+            }
+            catch
+            {
+                // Metadata was already overridden in the current AppDomain.
+            }
+        }
+    }
+
     protected override void OnStartup(StartupEventArgs e)
     {
+        ConfigureVietnameseCulture();
+
         // Workaround for GPU driver/DWM artifacts where dialog content can appear duplicated.
         RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
         base.OnStartup(e);
