@@ -1280,7 +1280,7 @@ public partial class App : Application
 
 
 
-        var amountBox = new TextBox { Text = "20,000", BorderThickness = new Thickness(0), Background = Brushes.Transparent, VerticalContentAlignment = VerticalAlignment.Center, FontSize = 18, FontWeight = FontWeights.Bold, Foreground = textDark };
+        var amountBox = new TextBox { Text = "5,000", BorderThickness = new Thickness(0), Background = Brushes.Transparent, VerticalContentAlignment = VerticalAlignment.Center, FontSize = 18, FontWeight = FontWeights.Bold, Foreground = textDark };
 
         Grid.SetColumn(amountBox, 1); amountGrid.Children.Add(amountBox);
 
@@ -1476,7 +1476,7 @@ public partial class App : Application
 
         hlStack.Children.Add(new TextBlock { Text = "Số tiền:", Foreground = mainPurple, FontSize = 12 });
 
-        var qrAmountBlock = new TextBlock { Text = "20,000 VND", Foreground = mainPurple, FontSize = 18, FontWeight = FontWeights.Bold };
+        var qrAmountBlock = new TextBlock { Text = "5,000 VND", Foreground = mainPurple, FontSize = 18, FontWeight = FontWeights.Bold };
 
         hlStack.Children.Add(qrAmountBlock);
 

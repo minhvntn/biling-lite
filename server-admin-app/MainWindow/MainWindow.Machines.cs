@@ -274,9 +274,10 @@ public partial class MainWindow : Window
                 }
                 else
                 {
+                    var isCombo = string.Equals(activeMember.MemberType, "COMBO", StringComparison.OrdinalIgnoreCase);
                     var pricePerMinute = (item.ActiveSession?.PricePerMinute > 0) ? item.ActiveSession.PricePerMinute : (item.HourlyRate / 60m);
                     var balanceSeconds = pricePerMinute > 0 ? (activeMember.Balance / pricePerMinute) * 60m : 0m;
-                    var totalRemainingSeconds = Math.Max(0m, balanceSeconds) + Math.Max(0, activeMember.PlaySeconds);
+                    var totalRemainingSeconds = Math.Max(0m, balanceSeconds) + (isCombo ? Math.Max(0, activeMember.PlaySeconds) : 0);
                     var remainingMinutes = totalRemainingSeconds <= 0m
                         ? 0
                         : Math.Max(1, (int)Math.Ceiling((double)(totalRemainingSeconds / 60m)));

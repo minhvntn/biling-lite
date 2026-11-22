@@ -39,7 +39,7 @@ public static class I18n
     public const string LockedPcPrefix = "\u0110ang t\u1eaft";
     public const string TempMoneyPrefix = "Ti\u1ec1n t\u1ea1m t\u00ednh";
 
-    public const string StatusInUse = "Online";
+    public const string StatusInUse = "Đang sử dụng";
     public const string StatusLocked = "\u0110ang t\u1eaft";
     public const string StatusReady = "S\u1eb5n s\u00e0ng";
     public const string StatusAll = "T\u1ea5t c\u1ea3";

@@ -1180,130 +1180,124 @@
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
                                             <StackPanel Orientation="Vertical" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,5">
-                                                <!-- Status Pill Tag -->
-                                                <Border CornerRadius="11" Padding="8,2.5" BorderThickness="1" HorizontalAlignment="Center">
+                                                <!-- Status Pill Tag (Text only, sạch sẽ & hiện đại) -->
+                                                <Border x:Name="StatusBadgeBorder"
+                                                        Width="110"
+                                                        Height="28"
+                                                        CornerRadius="7"
+                                                        BorderThickness="1"
+                                                        HorizontalAlignment="Center"
+                                                        VerticalAlignment="Center">
                                                     <Border.Style>
                                                         <Style TargetType="Border">
                                                             <Setter Property="Background" Value="#F1F5F9" />
                                                             <Setter Property="BorderBrush" Value="#E2E8F0" />
                                                             <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding StatusCode}" Value="ONLINE">
-                                                                    <Setter Property="Background" Value="{DynamicResource ColorOnlineBgBrush}" />
-                                                                    <Setter Property="BorderBrush" Value="#A7F3D0" />
-                                                                </DataTrigger>
-                                                                <DataTrigger Binding="{Binding StatusCode}" Value="IN_USE">
-                                                                    <Setter Property="Background" Value="{DynamicResource ColorInUseBgBrush}" />
-                                                                    <Setter Property="BorderBrush" Value="#BFDBFE" />
-                                                                </DataTrigger>
-                                                                <DataTrigger Binding="{Binding StatusCode}" Value="LOCKED">
-                                                                    <Setter Property="Background" Value="{DynamicResource ColorOnlineBgBrush}" />
-                                                                    <Setter Property="BorderBrush" Value="#A7F3D0" />
-                                                                </DataTrigger>
+                                                                <!-- 1. Đang tắt (Xám nhạt / xám đậm) -->
                                                                 <DataTrigger Binding="{Binding StatusCode}" Value="OFFLINE">
-                                                                    <Setter Property="Background" Value="#FEF2F2" />
-                                                                    <Setter Property="BorderBrush" Value="#FECACA" />
+                                                                    <Setter Property="Background" Value="#F1F5F9" />
+                                                                    <Setter Property="BorderBrush" Value="#E2E8F0" />
                                                                 </DataTrigger>
                                                                 <DataTrigger Binding="{Binding StatusText}" Value="Đang tắt">
-                                                                    <Setter Property="Background" Value="#FEF2F2" />
-                                                                    <Setter Property="BorderBrush" Value="#FECACA" />
+                                                                    <Setter Property="Background" Value="#F1F5F9" />
+                                                                    <Setter Property="BorderBrush" Value="#E2E8F0" />
                                                                 </DataTrigger>
-                                                                <DataTrigger Binding="{Binding StatusText}" Value="Mất kết nối">
-                                                                    <Setter Property="Background" Value="#FEF2F2" />
-                                                                    <Setter Property="BorderBrush" Value="#FECACA" />
+
+                                                                <!-- 2. Sẵn sàng (Xanh lá nhạt / xanh lá đậm) -->
+                                                                <DataTrigger Binding="{Binding StatusCode}" Value="ONLINE">
+                                                                    <Setter Property="Background" Value="#DCFCE7" />
+                                                                    <Setter Property="BorderBrush" Value="#BBF7D0" />
                                                                 </DataTrigger>
-                                                                <DataTrigger Binding="{Binding IsAdminSession}" Value="True">
-                                                                    <Setter Property="Background" Value="{DynamicResource ColorAdminBgBrush}" />
+                                                                <DataTrigger Binding="{Binding StatusCode}" Value="LOCKED">
+                                                                    <Setter Property="Background" Value="#DCFCE7" />
+                                                                    <Setter Property="BorderBrush" Value="#BBF7D0" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding StatusText}" Value="Sẵn sàng">
+                                                                    <Setter Property="Background" Value="#DCFCE7" />
+                                                                    <Setter Property="BorderBrush" Value="#BBF7D0" />
+                                                                </DataTrigger>
+
+                                                                <!-- 3. Đang sử dụng (Xanh dương nhạt / xanh dương đậm) -->
+                                                                <DataTrigger Binding="{Binding StatusCode}" Value="IN_USE">
+                                                                    <Setter Property="Background" Value="#DBEAFE" />
+                                                                    <Setter Property="BorderBrush" Value="#BFDBFE" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding StatusText}" Value="Đang sử dụng">
+                                                                    <Setter Property="Background" Value="#DBEAFE" />
+                                                                    <Setter Property="BorderBrush" Value="#BFDBFE" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding StatusText}" Value="Admin">
+                                                                    <Setter Property="Background" Value="#FEF9C3" />
                                                                     <Setter Property="BorderBrush" Value="#FDE047" />
                                                                 </DataTrigger>
+
+                                                                <!-- 4. Mất kết nối (Đỏ nhạt / đỏ đậm) -->
+                                                                <DataTrigger Binding="{Binding StatusText}" Value="Mất kết nối">
+                                                                    <Setter Property="Background" Value="#FEE2E2" />
+                                                                    <Setter Property="BorderBrush" Value="#FECACA" />
+                                                                </DataTrigger>
                                                                 <DataTrigger Binding="{Binding IsOfflineUnpaidGuest}" Value="True">
-                                                                    <Setter Property="Background" Value="#FEF2F2" />
+                                                                    <Setter Property="Background" Value="#FEE2E2" />
                                                                     <Setter Property="BorderBrush" Value="#FECACA" />
                                                                 </DataTrigger>
                                                             </Style.Triggers>
                                                         </Style>
                                                     </Border.Style>
-                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
-                                                        <!-- Status dot -->
-                                                        <Ellipse Width="6" Height="6" Margin="0,0,5,0" VerticalAlignment="Center">
-                                                            <Ellipse.Style>
-                                                                <Style TargetType="Ellipse">
-                                                                    <Setter Property="Fill" Value="#94A3B8" />
-                                                                    <Style.Triggers>
-                                                                        <DataTrigger Binding="{Binding StatusCode}" Value="ONLINE">
-                                                                            <Setter Property="Fill" Value="#10B981" />
-                                                                        </DataTrigger>
-                                                                        <DataTrigger Binding="{Binding StatusCode}" Value="IN_USE">
-                                                                            <Setter Property="Fill" Value="#3B82F6" />
-                                                                        </DataTrigger>
-                                                                        <DataTrigger Binding="{Binding StatusCode}" Value="LOCKED">
-                                                                            <Setter Property="Fill" Value="#10B981" />
-                                                                        </DataTrigger>
-                                                                        <DataTrigger Binding="{Binding StatusCode}" Value="OFFLINE">
-                                                                            <Setter Property="Fill" Value="#EF4444" />
-                                                                        </DataTrigger>
-                                                                        <DataTrigger Binding="{Binding StatusText}" Value="Đang tắt">
-                                                                            <Setter Property="Fill" Value="#EF4444" />
-                                                                        </DataTrigger>
-                                                                        <DataTrigger Binding="{Binding StatusText}" Value="Mất kết nối">
-                                                                            <Setter Property="Fill" Value="#EF4444" />
-                                                                        </DataTrigger>
-                                                                        <DataTrigger Binding="{Binding IsAdminSession}" Value="True">
-                                                                            <Setter Property="Fill" Value="#EAB308" />
-                                                                        </DataTrigger>
-                                                                        <DataTrigger Binding="{Binding IsOfflineUnpaidGuest}" Value="True">
-                                                                            <Setter Property="Fill" Value="#EF4444" />
-                                                                        </DataTrigger>
-                                                                    </Style.Triggers>
-                                                                </Style>
-                                                            </Ellipse.Style>
-                                                        </Ellipse>
-                                                        <!-- Status text -->
-                                                        <TextBlock Text="{Binding StatusText}"
-                                                                   FontWeight="SemiBold"
-                                                                   FontSize="12"
-                                                                   VerticalAlignment="Center"
-                                                                   HorizontalAlignment="Center"
-                                                                   TextTrimming="CharacterEllipsis">
-                                                            <TextBlock.Style>
-                                                                <Style TargetType="TextBlock">
-                                                                    <Setter Property="Foreground" Value="#64748B" />
-                                                                    <Style.Triggers>
-                                                                        <DataTrigger Binding="{Binding StatusCode}" Value="ONLINE">
-                                                                            <Setter Property="Foreground" Value="{DynamicResource ColorOnlineFgBrush}" />
-                                                                        </DataTrigger>
-                                                                        <DataTrigger Binding="{Binding StatusCode}" Value="IN_USE">
-                                                                            <Setter Property="Foreground" Value="{DynamicResource ColorInUseFgBrush}" />
-                                                                        </DataTrigger>
-                                                                        <DataTrigger Binding="{Binding StatusCode}" Value="LOCKED">
-                                                                            <Setter Property="Foreground" Value="{DynamicResource ColorOnlineFgBrush}" />
-                                                                        </DataTrigger>
-                                                                        <DataTrigger Binding="{Binding StatusCode}" Value="OFFLINE">
-                                                                            <Setter Property="Foreground" Value="#DC2626" />
-                                                                        </DataTrigger>
-                                                                        <DataTrigger Binding="{Binding StatusText}" Value="Đang tắt">
-                                                                            <Setter Property="Foreground" Value="#DC2626" />
-                                                                        </DataTrigger>
-                                                                        <DataTrigger Binding="{Binding StatusText}" Value="Mất kết nối">
-                                                                            <Setter Property="Foreground" Value="#DC2626" />
-                                                                        </DataTrigger>
-                                                                        <DataTrigger Binding="{Binding IsAdminSession}" Value="True">
-                                                                            <Setter Property="Foreground" Value="{DynamicResource ColorAdminFgBrush}" />
-                                                                        </DataTrigger>
-                                                                        <DataTrigger Binding="{Binding IsOfflineUnpaidGuest}" Value="True">
-                                                                            <Setter Property="Foreground" Value="#DC2626" />
-                                                                        </DataTrigger>
-                                                                    </Style.Triggers>
-                                                                </Style>
-                                                            </TextBlock.Style>
-                                                        </TextBlock>
-                                                    </StackPanel>
+
+                                                    <!-- Status text centered -->
+                                                    <TextBlock x:Name="StatusBadgeText"
+                                                               Text="{Binding StatusText}"
+                                                               FontWeight="SemiBold"
+                                                               FontSize="12"
+                                                               VerticalAlignment="Center"
+                                                               HorizontalAlignment="Center"
+                                                               TextAlignment="Center">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Foreground" Value="#334155" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding StatusCode}" Value="OFFLINE">
+                                                                        <Setter Property="Foreground" Value="#334155" />
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding StatusText}" Value="Đang tắt">
+                                                                        <Setter Property="Foreground" Value="#334155" />
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding StatusCode}" Value="ONLINE">
+                                                                        <Setter Property="Foreground" Value="#15803D" />
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding StatusCode}" Value="LOCKED">
+                                                                        <Setter Property="Foreground" Value="#15803D" />
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding StatusText}" Value="Sẵn sàng">
+                                                                        <Setter Property="Foreground" Value="#15803D" />
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding StatusCode}" Value="IN_USE">
+                                                                        <Setter Property="Foreground" Value="#1D4ED8" />
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding StatusText}" Value="Đang sử dụng">
+                                                                        <Setter Property="Foreground" Value="#1D4ED8" />
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding StatusText}" Value="Admin">
+                                                                        <Setter Property="Foreground" Value="#A16207" />
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding StatusText}" Value="Mất kết nối">
+                                                                        <Setter Property="Foreground" Value="#B91C1C" />
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding IsOfflineUnpaidGuest}" Value="True">
+                                                                        <Setter Property="Foreground" Value="#B91C1C" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
                                                 </Border>
-                                                <!-- Status SubText badge -->
-                                                <Border CornerRadius="8" 
-                                                        Background="#FEF2F2" 
+
+                                                <!-- Status SubText badge (ví dụ: Chưa thanh toán) -->
+                                                <Border CornerRadius="6" 
+                                                        Background="#FEE2E2" 
                                                         BorderBrush="#FECACA" 
                                                         BorderThickness="1" 
-                                                        Padding="7,1.5" 
+                                                        Padding="8,2" 
                                                         Margin="0,3,0,0" 
                                                         HorizontalAlignment="Center">
                                                     <Border.Style>
@@ -1322,7 +1316,7 @@
                                                     <TextBlock Text="{Binding StatusSubText}"
                                                                FontSize="10.5"
                                                                FontWeight="Bold"
-                                                               Foreground="#DC2626"
+                                                               Foreground="#B91C1C"
                                                                HorizontalAlignment="Center"
                                                                TextAlignment="Center" />
                                                 </Border>
@@ -2367,7 +2361,7 @@
                                                        FontSize="12"
                                                        Foreground="#334155"
                                                        VerticalAlignment="Center"
-                                                       Text="Tổng máy: 0" />
+                                                       Text="Máy: 0" />
                                         </StackPanel>
                                     </Border>
 
@@ -2386,7 +2380,7 @@
                                                        FontSize="12"
                                                        Foreground="#1D4ED8"
                                                        VerticalAlignment="Center"
-                                                       Text="Tổng hội viên: 0" />
+                                                       Text="Hội viên: 0" />
                                         </StackPanel>
                                     </Border>
 
