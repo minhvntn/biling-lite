@@ -17,11 +17,15 @@
         PreviewMouseDown="Window_PreviewMouseDown"
         WindowStartupLocation="CenterScreen"
         KeyDown="MainWindow_KeyDown"
+        Activated="MainWindow_Activated"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
         TextOptions.TextFormattingMode="Display"
         TextOptions.TextRenderingMode="ClearType"
         FontFamily="{DynamicResource AppFontFamily}">
+    <Window.TaskbarItemInfo>
+        <TaskbarItemInfo x:Name="AppTaskbarItemInfo" />
+    </Window.TaskbarItemInfo>
     <Window.Resources>
         <FontFamily x:Key="AppFontFamily">Segoe UI</FontFamily>
         <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightBrushKey}" Color="#2563EB" />
@@ -1190,17 +1194,17 @@
                                                         VerticalAlignment="Center">
                                                     <Border.Style>
                                                         <Style TargetType="Border">
-                                                            <Setter Property="Background" Value="#F1F5F9" />
-                                                            <Setter Property="BorderBrush" Value="#E2E8F0" />
+                                                            <Setter Property="Background" Value="#E2E8F0" />
+                                                            <Setter Property="BorderBrush" Value="#CBD5E1" />
                                                             <Style.Triggers>
                                                                 <!-- 1. Đang tắt (Xám nhạt / xám đậm) -->
                                                                 <DataTrigger Binding="{Binding StatusCode}" Value="OFFLINE">
-                                                                    <Setter Property="Background" Value="#F1F5F9" />
-                                                                    <Setter Property="BorderBrush" Value="#E2E8F0" />
+                                                                    <Setter Property="Background" Value="#E2E8F0" />
+                                                                    <Setter Property="BorderBrush" Value="#CBD5E1" />
                                                                 </DataTrigger>
                                                                 <DataTrigger Binding="{Binding StatusText}" Value="Đang tắt">
-                                                                    <Setter Property="Background" Value="#F1F5F9" />
-                                                                    <Setter Property="BorderBrush" Value="#E2E8F0" />
+                                                                    <Setter Property="Background" Value="#E2E8F0" />
+                                                                    <Setter Property="BorderBrush" Value="#CBD5E1" />
                                                                 </DataTrigger>
 
                                                                 <!-- 2. Sẵn sàng (Xanh lá nhạt / xanh lá đậm) -->
@@ -1254,13 +1258,13 @@
                                                                TextAlignment="Center">
                                                         <TextBlock.Style>
                                                             <Style TargetType="TextBlock">
-                                                                <Setter Property="Foreground" Value="#334155" />
+                                                                <Setter Property="Foreground" Value="#475569" />
                                                                 <Style.Triggers>
                                                                     <DataTrigger Binding="{Binding StatusCode}" Value="OFFLINE">
-                                                                        <Setter Property="Foreground" Value="#334155" />
+                                                                        <Setter Property="Foreground" Value="#475569" />
                                                                     </DataTrigger>
                                                                     <DataTrigger Binding="{Binding StatusText}" Value="Đang tắt">
-                                                                        <Setter Property="Foreground" Value="#334155" />
+                                                                        <Setter Property="Foreground" Value="#475569" />
                                                                     </DataTrigger>
                                                                     <DataTrigger Binding="{Binding StatusCode}" Value="ONLINE">
                                                                         <Setter Property="Foreground" Value="#15803D" />
@@ -15801,7 +15805,6 @@
                     </ControlTemplate>
                 </Button.Template>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="💬" FontSize="13" Margin="0,0,6,0" VerticalAlignment="Center" />
                     <TextBlock Text="Chat" Foreground="White" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center" />
                     <Border x:Name="ChatLauncherUnreadBadge"
                             Visibility="Collapsed"

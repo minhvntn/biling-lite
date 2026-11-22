@@ -174,7 +174,7 @@ public partial class MainWindow : Window
             }
             if (VirtualPcStatusBadgeBorder != null)
             {
-                VirtualPcStatusBadgeBorder.Background = new SolidColorBrush(Color.FromRgb(241, 245, 249)); // #F1F5F9
+                VirtualPcStatusBadgeBorder.Background = new SolidColorBrush(Color.FromRgb(226, 232, 240)); // #E2E8F0
                 VirtualPcStatusBadgeBorder.BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225)); // #CBD5E1
             }
             if (VirtualPcStatusBadgeText != null)

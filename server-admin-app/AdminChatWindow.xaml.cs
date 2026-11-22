@@ -58,6 +58,7 @@ public partial class AdminChatWindow : Window
         _pollTimer.Tick += async (_, _) => await PollRefreshAsync();
         Activated += (_, _) =>
         {
+            _parent?.StopTaskbarNotification();
             if (_isInitialLoaded && !string.IsNullOrEmpty(_selectedPcId))
             {
                 _ = MarkPcReadAsync(_selectedPcId);

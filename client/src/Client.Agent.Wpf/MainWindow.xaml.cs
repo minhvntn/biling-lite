@@ -265,6 +265,12 @@ public static decimal PricingStep { get; set; } = 1000m;
             if (CircleProgressContainer != null) CircleProgressContainer.Visibility = Visibility.Collapsed;
             if (CollapsedProgressCard != null) CollapsedProgressCard.Visibility = Visibility.Visible;
             UpdateCollapsedProgressBar(_lastCollapsedProgressPercentage >= 0 ? _lastCollapsedProgressPercentage : (_lastProgressPercentage >= 0 ? _lastProgressPercentage : 1.0));
+
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(300);
+                RamCleanerService.TrimSelfProcessMemory();
+            });
         }
         else
         {

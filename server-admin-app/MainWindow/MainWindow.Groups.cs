@@ -44,7 +44,7 @@ public partial class MainWindow : Window
 
     private static readonly SolidColorBrush GroupStatusOffDotBrush = CreateFrozenBrush(0x64, 0x74, 0x8B);
     private static readonly SolidColorBrush GroupStatusOffTextBrush = CreateFrozenBrush(0x47, 0x55, 0x69);
-    private static readonly SolidColorBrush GroupStatusOffBgBrush = CreateFrozenBrush(0xF1, 0xF5, 0xF9);
+    private static readonly SolidColorBrush GroupStatusOffBgBrush = CreateFrozenBrush(0xE2, 0xE8, 0xF0);
     private static readonly SolidColorBrush GroupStatusOffBorderBrush = CreateFrozenBrush(0xCB, 0xD5, 0xE1);
 
     private static readonly SolidColorBrush GroupSelectionIdleBgBrush = CreateFrozenBrush(0xE2, 0xE8, 0xF0);

@@ -850,7 +850,7 @@ public partial class MainWindow : Window
 
     private async void MachinesTimer_Tick(object? sender, EventArgs e)
     {
-        if (!IsLoaded || WindowState == WindowState.Minimized)
+        if (!IsLoaded || WindowState == WindowState.Minimized || !IsMachinesTabActive())
         {
             return;
         }
@@ -932,6 +932,16 @@ public partial class MainWindow : Window
                     _ = LoadServerUsersAsync();
                     _ = LoadDatabaseStorageStatsAsync();
                 }
+                else if (tabItem == WorkstationsTab)
+                {
+                    await RefreshMachinesAsync();
+                    _ = Task.Run(TrimProcessMemory);
+                }
+                else if (tabItem == MembersTab)
+                {
+                    await RefreshMembersAsync();
+                    _ = Task.Run(TrimProcessMemory);
+                }
                 else
                 {
                     var header = tabItem.Header?.ToString();
@@ -948,9 +958,12 @@ public partial class MainWindow : Window
                     {
                         case "Máy trạm":
                             await RefreshMachinesAsync();
+                            _ = Task.Run(TrimProcessMemory);
                             break;
                         case "Tài khoản":
+                        case "Hội viên":
                             await RefreshMembersAsync();
+                            _ = Task.Run(TrimProcessMemory);
                             break;
                         case "Nhóm máy":
                             await RefreshGroupsAsync();

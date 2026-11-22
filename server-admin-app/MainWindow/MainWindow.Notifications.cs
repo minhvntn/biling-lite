@@ -1,8 +1,12 @@
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Speech.Synthesis;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Shell;
 using System.Windows.Threading;
 
 namespace Server.Admin.App;
@@ -705,6 +709,112 @@ public partial class MainWindow : Window
         {
             _guestLoginSpeechLock.Release();
         }
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool FlashWindowEx(ref FLASHWINFO pwfi);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FLASHWINFO
+    {
+        public uint cbSize;
+        public IntPtr hwnd;
+        public uint dwFlags;
+        public uint uCount;
+        public uint dwTimeout;
+    }
+
+    private const uint FLASHW_STOP = 0;
+    private const uint FLASHW_TRAY = 2;
+    private const uint FLASHW_TIMERNOFG = 12; // Flash continuously until window comes to foreground
+
+    private static ImageSource? _taskbarBadgeCache;
+    private static ImageSource GetTaskbarUnreadBadge()
+    {
+        if (_taskbarBadgeCache != null) return _taskbarBadgeCache;
+
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+        {
+            var redBrush = new SolidColorBrush(Color.FromRgb(0xEF, 0x44, 0x44)); // #EF4444 Red
+            redBrush.Freeze();
+            var whitePen = new Pen(Brushes.White, 2);
+            whitePen.Freeze();
+            dc.DrawEllipse(redBrush, whitePen, new Point(12, 12), 10, 10);
+            dc.DrawEllipse(Brushes.White, null, new Point(12, 12), 4, 4);
+        }
+
+        var rtb = new RenderTargetBitmap(24, 24, 96, 96, PixelFormats.Pbgra32);
+        rtb.Render(visual);
+        rtb.Freeze();
+        _taskbarBadgeCache = rtb;
+        return _taskbarBadgeCache;
+    }
+
+    public void FlashTaskbarNotification()
+    {
+        Dispatcher.Invoke(() =>
+        {
+            try
+            {
+                var helper = new WindowInteropHelper(this);
+                if (helper.Handle != IntPtr.Zero)
+                {
+                    var fInfo = new FLASHWINFO
+                    {
+                        cbSize = (uint)Marshal.SizeOf<FLASHWINFO>(),
+                        hwnd = helper.Handle,
+                        dwFlags = FLASHW_TRAY | FLASHW_TIMERNOFG,
+                        uCount = uint.MaxValue,
+                        dwTimeout = 0
+                    };
+                    FlashWindowEx(ref fInfo);
+                }
+
+                if (AppTaskbarItemInfo != null)
+                {
+                    AppTaskbarItemInfo.ProgressState = TaskbarItemProgressState.Indeterminate;
+                    AppTaskbarItemInfo.Overlay = GetTaskbarUnreadBadge();
+                }
+            }
+            catch { }
+        });
+    }
+
+    public void StopTaskbarNotification()
+    {
+        Dispatcher.Invoke(() =>
+        {
+            try
+            {
+                var helper = new WindowInteropHelper(this);
+                if (helper.Handle != IntPtr.Zero)
+                {
+                    var fInfo = new FLASHWINFO
+                    {
+                        cbSize = (uint)Marshal.SizeOf<FLASHWINFO>(),
+                        hwnd = helper.Handle,
+                        dwFlags = FLASHW_STOP,
+                        uCount = 0,
+                        dwTimeout = 0
+                    };
+                    FlashWindowEx(ref fInfo);
+                }
+
+                if (AppTaskbarItemInfo != null)
+                {
+                    AppTaskbarItemInfo.ProgressState = TaskbarItemProgressState.None;
+                    AppTaskbarItemInfo.Overlay = null;
+                }
+            }
+            catch { }
+        });
+    }
+
+    private void MainWindow_Activated(object? sender, EventArgs e)
+    {
+        StopTaskbarNotification();
     }
 }
 

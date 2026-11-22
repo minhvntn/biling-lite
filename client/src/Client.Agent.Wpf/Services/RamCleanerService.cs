@@ -249,4 +249,26 @@ public static class RamCleanerService
             UsedPercentAfter: after.UsedPercent,
             TrimmedProcesses: trimmed);
     }
+
+    public static void TrimSelfProcessMemory()
+    {
+        try
+        {
+            GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect(2, GCCollectionMode.Forced, false, true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(2, GCCollectionMode.Forced, false, true);
+
+            using var selfProc = Process.GetCurrentProcess();
+            var selfHandle = selfProc.Handle;
+            if (selfHandle != IntPtr.Zero)
+            {
+                _ = EmptyWorkingSet(selfHandle) || SetProcessWorkingSetSize(selfHandle, new IntPtr(-1), new IntPtr(-1));
+            }
+        }
+        catch
+        {
+            // Ignore self working-set trim errors.
+        }
+    }
 }

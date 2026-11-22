@@ -3,6 +3,8 @@ using System.Collections.ObjectModel;
 using System.Net.Http.Json;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
 using Client.Agent.Wpf.Services;
 
 namespace Client.Agent.Wpf;
@@ -18,7 +20,16 @@ public partial class ChatWindow : Window
         public string Direction { get; set; } = "";
         public string Message { get; set; } = "";
         public DateTime CreatedAt { get; set; }
-        public string SentAtString => CreatedAt.ToLocalTime().ToString("dd/MM HH:mm");
+        public string SentAtString
+        {
+            get
+            {
+                var local = CreatedAt.ToLocalTime();
+                return local.Date == DateTime.Today
+                    ? local.ToString("HH:mm")
+                    : local.ToString("dd/MM HH:mm");
+            }
+        }
     }
 
     public ChatWindow(App app, AgentSocketService socketService)
@@ -28,11 +39,57 @@ public partial class ChatWindow : Window
         _socketService = socketService;
         MessagesItemsControl.ItemsSource = _messages;
 
+        _messages.CollectionChanged += (s, e) => UpdateEmptyState();
+        UpdateEmptyState();
+
+        Loaded += (s, e) =>
+        {
+            InputTextBox.Focus();
+        };
+
         // Register event handler for incoming messages
         _socketService.SupportReplyHandler += OnSupportReplyReceived;
         _socketService.SupportClearedHandler += OnSupportCleared;
 
         _ = LoadMessagesAsync();
+    }
+
+    private void UpdateEmptyState()
+    {
+        if (EmptyMessagesPanel != null)
+        {
+            EmptyMessagesPanel.Visibility = _messages.Count == 0
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+    }
+
+    private void Header_MouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton == MouseButton.Left)
+        {
+            DragMove();
+        }
+    }
+
+    private void MinimizeButton_Click(object sender, RoutedEventArgs e)
+    {
+        WindowState = WindowState.Minimized;
+    }
+
+    private void CloseButton_Click(object sender, RoutedEventArgs e)
+    {
+        Close();
+    }
+
+    private void InputTextBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (InputPlaceholderText != null)
+        {
+            InputPlaceholderText.Visibility = string.IsNullOrWhiteSpace(InputTextBox.Text)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
     }
 
     private async Task LoadMessagesAsync()
@@ -52,6 +109,7 @@ public partial class ChatWindow : Window
                     {
                         _messages.Add(m);
                     }
+                    UpdateEmptyState();
                     ScrollToBottom();
                 });
             }
@@ -73,7 +131,14 @@ public partial class ChatWindow : Window
                 Message = message,
                 CreatedAt = dt == default ? DateTime.UtcNow : dt
             });
+            UpdateEmptyState();
             ScrollToBottom();
+
+            if (WindowState == WindowState.Minimized)
+            {
+                WindowState = WindowState.Normal;
+            }
+            Activate();
         });
     }
 
@@ -82,9 +147,9 @@ public partial class ChatWindow : Window
         await SendMessageAsync();
     }
 
-    private async void InputTextBox_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    private async void InputTextBox_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == System.Windows.Input.Key.Enter && !System.Windows.Input.Keyboard.IsKeyDown(System.Windows.Input.Key.LeftShift) && !System.Windows.Input.Keyboard.IsKeyDown(System.Windows.Input.Key.RightShift))
+        if (e.Key == Key.Enter && !Keyboard.IsKeyDown(Key.LeftShift) && !Keyboard.IsKeyDown(Key.RightShift))
         {
             e.Handled = true;
             await SendMessageAsync();
@@ -97,7 +162,7 @@ public partial class ChatWindow : Window
         if (string.IsNullOrEmpty(text)) return;
 
         InputTextBox.Text = "";
-        
+
         // Optimistically add to UI
         _messages.Add(new ChatMessage
         {
@@ -105,6 +170,7 @@ public partial class ChatWindow : Window
             Message = text,
             CreatedAt = DateTime.UtcNow
         });
+        UpdateEmptyState();
         ScrollToBottom();
 
         // Emit
@@ -121,6 +187,7 @@ public partial class ChatWindow : Window
         Dispatcher.Invoke(() =>
         {
             _messages.Clear();
+            UpdateEmptyState();
         });
     }
 

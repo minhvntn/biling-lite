@@ -320,6 +320,7 @@ public partial class MainWindow : Window
                         if (!isActivelyViewingSender)
                         {
                             _ = PlayChatMessageNotificationAudioAsync(pcName, messageText);
+                            FlashTaskbarNotification();
                         }
 
                         if (activeChatWindow != null)
