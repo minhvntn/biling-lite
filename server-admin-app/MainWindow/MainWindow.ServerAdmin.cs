@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Windows;
@@ -309,7 +309,8 @@ public partial class MainWindow
 
     private void ChangeAdminCredentialsButton_Click(object sender, RoutedEventArgs e)
     {
-        var win = new ChangeAdminCredentialsWindow(_httpClient, BuildApiUrl, JsonOptions)
+        var currentAdmin = _serverUserRows.FirstOrDefault(x => x.IsAdmin)?.Username ?? "admin";
+        var win = new ChangeAdminCredentialsWindow(_httpClient, BuildApiUrl, JsonOptions, currentAdmin)
         {
             Owner = this
         };

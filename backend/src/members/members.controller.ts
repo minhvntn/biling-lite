@@ -29,6 +29,7 @@ import { LoyaltyDailyCheckinDto } from './dto/loyalty-daily-checkin.dto';
 import { HorseRaceDto } from './dto/horse-race.dto';
 import { UpdateLuckyEnvelopeSettingsDto } from './dto/lucky-envelope-settings.dto';
 import { OpenLuckyEnvelopeDto } from './dto/open-lucky-envelope.dto';
+import { CleanupInactiveMembersDto } from './dto/cleanup-inactive-members.dto';
 import { MembersService } from './members.service';
 
 @Controller('members')
@@ -422,7 +423,7 @@ export class MembersController {
   }
 
   @Post('cleanup-inactive')
-  async cleanupInactiveMembers() {
-    return this.membersService.purgeInactiveMembers();
+  async cleanupInactiveMembers(@Body() dto?: CleanupInactiveMembersDto) {
+    return this.membersService.purgeInactiveMembers(dto);
   }
 }

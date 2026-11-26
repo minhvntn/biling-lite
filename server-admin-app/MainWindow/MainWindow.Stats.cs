@@ -36,6 +36,9 @@ public partial class MainWindow : Window
         
         Dispatcher.Invoke(() =>
         {
+            StatsDayButton.Background = period == "day" ? new SolidColorBrush(Color.FromRgb(37, 99, 235)) : new SolidColorBrush(Color.FromRgb(243, 244, 246));
+            StatsDayButton.Foreground = period == "day" ? Brushes.White : new SolidColorBrush(Color.FromRgb(55, 65, 81));
+
             StatsWeekButton.Background = period == "week" ? new SolidColorBrush(Color.FromRgb(37, 99, 235)) : new SolidColorBrush(Color.FromRgb(243, 244, 246));
             StatsWeekButton.Foreground = period == "week" ? Brushes.White : new SolidColorBrush(Color.FromRgb(55, 65, 81));
             
@@ -57,15 +60,18 @@ public partial class MainWindow : Window
 
             Dispatcher.Invoke(() =>
             {
-                PlaytimeRevenueTextBlock.Text = $"{response.PlaytimeRevenue:N0} VND";
-                PlaytimeGrowthTextBlock.Text = response.PlaytimeGrowth;
-                
+                TopupRevenueTextBlock.Text = $"{response.TopupRevenue:N0} VND";
+                TopupGrowthTextBlock.Text = response.TopupGrowth;
+
+                PlayedRevenueTextBlock.Text = $"{response.PlayedRevenue:N0} VND";
+                PlayedGrowthTextBlock.Text = response.PlayedGrowth;
+
                 ServiceRevenueTextBlock.Text = $"{response.ServiceRevenue:N0} VND";
                 ServiceGrowthTextBlock.Text = response.ServiceGrowth;
-                
+
                 TotalRevenueTextBlock.Text = $"{response.TotalRevenue:N0} VND";
                 TotalGrowthTextBlock.Text = response.TotalGrowth;
-                
+
                 TotalPlayHoursTextBlock.Text = FormatPlayHoursText((double)response.TotalPlayHours);
                 PlayHoursGrowthTextBlock.Text = response.PlayhoursGrowth;
 
@@ -161,14 +167,7 @@ public partial class MainWindow : Window
                     ? Visibility.Visible
                     : Visibility.Collapsed;
 
-                RenderDailyRevenueChart(
-                    PlaytimeRevenueBarsContainer,
-                    response.DailyData,
-                    data => Math.Max(0m, data.PlaytimeRevenue),
-                    Color.FromRgb(96, 165, 250),
-                    Color.FromRgb(37, 99, 235),
-                    value => FormatCompactMoney(value),
-                    data => $"Doanh thu giờ chơi: {data.PlaytimeRevenue:N0} VND");
+                RenderDailyTopupVsPlayedChart(PlaytimeRevenueBarsContainer, response.DailyData);
 
                 RenderDailyRevenueChart(
                     ServiceRevenueBarsContainer,
@@ -427,6 +426,100 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             Debug.WriteLine($"Failed to load dashboard stats: {ex.Message}");
+        }
+    }
+
+    private void RenderDailyTopupVsPlayedChart(Grid targetContainer, IReadOnlyList<DailyStatsData> dailyData)
+    {
+        targetContainer.Children.Clear();
+
+        var maxVal = dailyData.Count == 0
+            ? 1m
+            : Math.Max(1m, dailyData.Max(d => Math.Max(Math.Max(0m, d.TopupRevenue), Math.Max(0m, d.PlayedRevenue))));
+
+        for (int i = 0; i < dailyData.Count; i++)
+        {
+            var data = dailyData[i];
+            var topup = Math.Max(0m, data.TopupRevenue);
+            var played = Math.Max(0m, data.PlayedRevenue);
+
+            var topupHeight = maxVal > 0m ? (double)(topup / maxVal) * 190.0 : 0.0;
+            var playedHeight = maxVal > 0m ? (double)(played / maxVal) * 190.0 : 0.0;
+            if (topup > 0m && topupHeight < 6.0) topupHeight = 6.0;
+            if (played > 0m && playedHeight < 6.0) playedHeight = 6.0;
+
+            var colGrid = new Grid
+            {
+                Margin = new Thickness(3, 0, 3, 0),
+                ToolTip = $"{data.Label}\n• Đã nạp: {topup:N0} VND\n• Đã chơi: {played:N0} VND",
+            };
+            Grid.SetColumn(colGrid, i);
+            colGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            colGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            var barsPanel = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Bottom,
+            };
+
+            // Bar 1: Topup (Blue)
+            var topupStack = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 2, 0) };
+            topupStack.Children.Add(new TextBlock
+            {
+                Text = FormatCompactMoney(topup),
+                FontSize = 9.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(Color.FromRgb(30, 58, 138)),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 0, 0, 3),
+            });
+            topupStack.Children.Add(new Border
+            {
+                Width = 13,
+                Height = topupHeight,
+                CornerRadius = new CornerRadius(4, 4, 0, 0),
+                Background = new LinearGradientBrush(Color.FromRgb(96, 165, 250), Color.FromRgb(37, 99, 235), 90),
+            });
+
+            // Bar 2: Played (Amber)
+            var playedStack = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(2, 0, 0, 0) };
+            playedStack.Children.Add(new TextBlock
+            {
+                Text = FormatCompactMoney(played),
+                FontSize = 9.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(Color.FromRgb(180, 83, 9)),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 0, 0, 3),
+            });
+            playedStack.Children.Add(new Border
+            {
+                Width = 13,
+                Height = playedHeight,
+                CornerRadius = new CornerRadius(4, 4, 0, 0),
+                Background = new LinearGradientBrush(Color.FromRgb(251, 191, 36), Color.FromRgb(217, 119, 6), 90),
+            });
+
+            barsPanel.Children.Add(topupStack);
+            barsPanel.Children.Add(playedStack);
+            Grid.SetRow(barsPanel, 0);
+
+            var xLabel = new TextBlock
+            {
+                Text = data.Label,
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 6, 0, 0),
+            };
+            Grid.SetRow(xLabel, 1);
+
+            colGrid.Children.Add(barsPanel);
+            colGrid.Children.Add(xLabel);
+            targetContainer.Children.Add(colGrid);
         }
     }
 
@@ -732,6 +825,8 @@ public partial class MainWindow : Window
                 PcStatsServiceRevenueTextBlock.Text = $"{response.TotalServiceRevenue:N0} VND";
                 PcStatsTotalRevenueTextBlock.Text = $"{response.TotalRevenue:N0} VND";
                 PcStatsTotalPlayHoursTextBlock.Text = FormatPlayHoursText((double)response.TotalPlayHours);
+                PcStatsTotalElectricityCostTextBlock.Text = $"{response.TotalElectricityCost:N0} VND";
+                PcStatsTotalKwhHintTextBlock.Text = $"~{response.TotalEstimatedKwh:0.##} kWh • Lãi: {response.totalNetRevenueDisplay}";
 
                 var rows = response.Items.Select((item, idx) => new PcRevenueMachineStatsRowViewModel
                 {
@@ -741,6 +836,9 @@ public partial class MainWindow : Window
                     PlaytimeRevenueText = $"{item.PlaytimeRevenue:N0}",
                     ServiceRevenueText = $"{item.ServiceRevenue:N0}",
                     TotalRevenueText = $"{item.TotalRevenue:N0}",
+                    EstimatedKwhText = $"{item.EstimatedKwh:0.##} kWh",
+                    ElectricityCostText = $"{item.EstimatedElectricityCost:N0}",
+                    NetRevenueText = $"{item.NetRevenueAfterElectricity:N0}",
                 }).ToList();
 
                 PcStatsDataGrid.ItemsSource = rows;
@@ -800,6 +898,62 @@ public partial class MainWindow : Window
     private async void RefreshPcStatsButton_Click(object sender, RoutedEventArgs e)
     {
         await RefreshPcRevenueStatsAsync();
+    }
+
+    private async void OpenPowerConfigButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var settings = await _httpClient.GetFromJsonAsync<PowerSettingsResponse>(
+                BuildApiUrl("/reports/power-settings"),
+                JsonOptions());
+
+            var groups = (settings?.Groups ?? new List<PowerGroupSettingDto>())
+                .Select(g => new Server.Admin.App.Windows.GroupPowerItem
+                {
+                    GroupId = g.GroupId,
+                    GroupName = g.GroupName,
+                    PlayWattsText = g.PlayWatts.ToString(CultureInfo.InvariantCulture),
+                })
+                .ToList();
+
+            var dlg = new Server.Admin.App.Windows.PowerConfigWindow(
+                settings?.ElectricityPricePerKwh ?? 3000,
+                settings?.DefaultPlayWatts ?? 250,
+                groups)
+            {
+                Owner = this,
+            };
+
+            if (dlg.ShowDialog() != true)
+            {
+                return;
+            }
+
+            var payload = new
+            {
+                electricityPricePerKwh = dlg.ElectricityPricePerKwh,
+                defaultPlayWatts = dlg.DefaultPlayWatts,
+                groupWatts = dlg.GroupItems.Select(x => new
+                {
+                    groupId = x.GroupId,
+                    playWatts = int.TryParse(x.PlayWattsText.Trim(), out var w) ? w : dlg.DefaultPlayWatts,
+                }).ToList(),
+            };
+
+            var response = await _httpClient.PutAsJsonAsync(BuildApiUrl("/reports/power-settings"), payload);
+            if (!response.IsSuccessStatusCode)
+            {
+                MessageBox.Show($"Lưu cấu hình điện thất bại ({(int)response.StatusCode}).", "Lỗi", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            await RefreshPcRevenueStatsAsync();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Không thể tải/lưu cấu hình điện: {ex.Message}", "Lỗi", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     private async Task RefreshRealtimeAlertsAsync(bool force = false)
@@ -1637,10 +1791,14 @@ public partial class MainWindow : Window
 public class DashboardStatsResponse
 {
     public string Period { get; set; } = string.Empty;
+    public decimal TopupRevenue { get; set; }
+    public decimal PlayedRevenue { get; set; }
     public decimal PlaytimeRevenue { get; set; }
     public decimal ServiceRevenue { get; set; }
     public decimal TotalRevenue { get; set; }
     public decimal TotalPlayHours { get; set; }
+    public string TopupGrowth { get; set; } = string.Empty;
+    public string PlayedGrowth { get; set; } = string.Empty;
     public string PlaytimeGrowth { get; set; } = string.Empty;
     public string ServiceGrowth { get; set; } = string.Empty;
     public string TotalGrowth { get; set; } = string.Empty;
@@ -1672,7 +1830,27 @@ public class PcRevenueStatsResponse
     public decimal TotalPlaytimeRevenue { get; set; }
     public decimal TotalServiceRevenue { get; set; }
     public decimal TotalRevenue { get; set; }
+    public int ElectricityPricePerKwh { get; set; }
+    public int DefaultPlayWatts { get; set; }
+    public decimal TotalEstimatedKwh { get; set; }
+    public decimal TotalElectricityCost { get; set; }
+    public decimal TotalNetRevenue { get; set; }
+    public string totalNetRevenueDisplay => $"{TotalNetRevenue:N0}đ";
     public List<PcRevenueStatsData> Items { get; set; } = new();
+}
+
+public sealed class PowerSettingsResponse
+{
+    public int ElectricityPricePerKwh { get; set; } = 3000;
+    public int DefaultPlayWatts { get; set; } = 250;
+    public List<PowerGroupSettingDto> Groups { get; set; } = new();
+}
+
+public sealed class PowerGroupSettingDto
+{
+    public string GroupId { get; set; } = string.Empty;
+    public string GroupName { get; set; } = string.Empty;
+    public int PlayWatts { get; set; } = 250;
 }
 
 public class DistributionData
@@ -1685,6 +1863,8 @@ public class DistributionData
 public class DailyStatsData
 {
     public string Label { get; set; } = string.Empty;
+    public decimal TopupRevenue { get; set; }
+    public decimal PlayedRevenue { get; set; }
     public decimal PlaytimeRevenue { get; set; }
     public decimal ServiceRevenue { get; set; }
     public decimal PlayHours { get; set; }
@@ -1724,6 +1904,10 @@ public class PcRevenueStatsData
     public decimal PlaytimeRevenue { get; set; }
     public decimal ServiceRevenue { get; set; }
     public decimal TotalRevenue { get; set; }
+    public int PlayWatts { get; set; }
+    public decimal EstimatedKwh { get; set; }
+    public decimal EstimatedElectricityCost { get; set; }
+    public decimal NetRevenueAfterElectricity { get; set; }
     public int RevenueProgress { get; set; }
     public int PlayHoursProgress { get; set; }
 }
@@ -1768,6 +1952,9 @@ public class PcRevenueMachineStatsRowViewModel
     public string PlaytimeRevenueText { get; set; } = string.Empty;
     public string ServiceRevenueText { get; set; } = string.Empty;
     public string TotalRevenueText { get; set; } = string.Empty;
+    public string EstimatedKwhText { get; set; } = string.Empty;
+    public string ElectricityCostText { get; set; } = string.Empty;
+    public string NetRevenueText { get; set; } = string.Empty;
 }
 
 public class TimeBasedPromotionDto

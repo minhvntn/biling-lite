@@ -467,8 +467,8 @@
                                  </Border>
                              </Grid>
 
-                             <!-- Promo Play Time Bar & Toggle -->
-                             <Border x:Name="PromoPlayTimeCard" Visibility="Collapsed" Background="#F0FDF4" BorderBrush="#86EFAC" BorderThickness="1.5" CornerRadius="16" Padding="16,10" Margin="0,0,0,10" Width="280" HorizontalAlignment="Center" SnapsToDevicePixels="True">
+                             <!-- Promo Balance Card & Toggle Switch -->
+                             <Border x:Name="PromoPlayTimeCard" Visibility="Collapsed" Background="#F0FDF4" BorderBrush="#86EFAC" BorderThickness="1.5" CornerRadius="16" Padding="14,9" Margin="0,0,0,10" Width="280" HorizontalAlignment="Center" SnapsToDevicePixels="True">
                                  <Grid>
                                      <Grid.ColumnDefinitions>
                                          <ColumnDefinition Width="*"/>
@@ -476,16 +476,89 @@
                                      </Grid.ColumnDefinitions>
 
                                      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                         <TextBlock Text="&#xE823;" FontFamily="Segoe MDL2 Assets" FontSize="16" Foreground="#059669" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                         <TextBlock Text="Giờ KM: " Foreground="#0F172A" FontSize="13" FontWeight="Bold"/>
-                                         <TextBlock x:Name="PromoPlayTimeText" Text="0 giờ" Foreground="#059669" FontSize="13" FontWeight="Bold"/>
+                                         <TextBlock Text="&#xE823;" FontFamily="Segoe MDL2 Assets" FontSize="15" Foreground="#059669" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                         <TextBlock Text="Tiền KM: " Foreground="#0F172A" FontSize="13" FontWeight="Bold" VerticalAlignment="Center"/>
+                                         <TextBlock x:Name="PromoPlayTimeText" Text="0 VND" Foreground="#059669" FontSize="13" FontWeight="Bold" VerticalAlignment="Center"/>
                                      </StackPanel>
 
-                                     <Button x:Name="TogglePromoTimeButton" Grid.Column="1" Click="TogglePromoTimeButton_Click" Cursor="Hand" Background="Transparent" BorderThickness="0" Padding="0" Margin="10,0,0,0" ToolTip="Bấm để quy đổi giờ khuyến mãi cho tài khoản của bạn">
-                                         <Border x:Name="TogglePromoTimeBadge" Background="#059669" CornerRadius="12" Padding="12,6">
-                                             <TextBlock x:Name="TogglePromoTimeText" Text="🎁 Đổi giờ KM" Foreground="White" FontSize="12" FontWeight="Bold"/>
-                                         </Border>
-                                     </Button>
+                                     <CheckBox x:Name="UsePromoBalanceToggle"
+                                               Grid.Column="1"
+                                               Margin="8,0,0,0"
+                                               VerticalAlignment="Center"
+                                               Cursor="Hand"
+                                               ToolTip="Bật để sử dụng Tiền khuyến mãi khi chơi"
+                                               Checked="UsePromoBalanceToggle_Changed"
+                                               Unchecked="UsePromoBalanceToggle_Changed">
+                                         <CheckBox.Template>
+                                             <ControlTemplate TargetType="CheckBox">
+                                                 <Border x:Name="Track"
+                                                         Width="42"
+                                                         Height="24"
+                                                         CornerRadius="12"
+                                                         SnapsToDevicePixels="True">
+                                                     <VisualStateManager.VisualStateGroups>
+                                                         <VisualStateGroup x:Name="CheckStates">
+                                                             <VisualStateGroup.Transitions>
+                                                                 <VisualTransition GeneratedDuration="0:0:0.18">
+                                                                     <VisualTransition.GeneratedEasingFunction>
+                                                                         <CubicEase EasingMode="EaseOut" />
+                                                                     </VisualTransition.GeneratedEasingFunction>
+                                                                 </VisualTransition>
+                                                             </VisualStateGroup.Transitions>
+                                                             <VisualState x:Name="Unchecked">
+                                                                 <Storyboard>
+                                                                     <DoubleAnimation Storyboard.TargetName="ThumbTransform"
+                                                                                      Storyboard.TargetProperty="X"
+                                                                                      To="0"
+                                                                                      Duration="0" />
+                                                                     <ColorAnimation Storyboard.TargetName="TrackBrush"
+                                                                                     Storyboard.TargetProperty="Color"
+                                                                                     To="#CBD5E1"
+                                                                                     Duration="0" />
+                                                                 </Storyboard>
+                                                             </VisualState>
+                                                             <VisualState x:Name="Checked">
+                                                                 <Storyboard>
+                                                                     <DoubleAnimation Storyboard.TargetName="ThumbTransform"
+                                                                                      Storyboard.TargetProperty="X"
+                                                                                      To="18"
+                                                                                      Duration="0" />
+                                                                     <ColorAnimation Storyboard.TargetName="TrackBrush"
+                                                                                     Storyboard.TargetProperty="Color"
+                                                                                     To="#10B981"
+                                                                                     Duration="0" />
+                                                                 </Storyboard>
+                                                             </VisualState>
+                                                             <VisualState x:Name="Indeterminate" />
+                                                         </VisualStateGroup>
+                                                     </VisualStateManager.VisualStateGroups>
+                                                     <Border.Background>
+                                                         <SolidColorBrush x:Name="TrackBrush" Color="#CBD5E1" />
+                                                     </Border.Background>
+                                                     <Border x:Name="Thumb"
+                                                             Width="18"
+                                                             Height="18"
+                                                             CornerRadius="9"
+                                                             Background="White"
+                                                             HorizontalAlignment="Left"
+                                                             Margin="3,0,0,0"
+                                                             VerticalAlignment="Center">
+                                                         <Border.RenderTransform>
+                                                             <TranslateTransform x:Name="ThumbTransform" X="0" />
+                                                         </Border.RenderTransform>
+                                                         <Border.Effect>
+                                                             <DropShadowEffect Color="#000000" BlurRadius="4" ShadowDepth="1" Opacity="0.25" />
+                                                         </Border.Effect>
+                                                     </Border>
+                                                 </Border>
+                                                 <ControlTemplate.Triggers>
+                                                     <Trigger Property="IsEnabled" Value="False">
+                                                         <Setter TargetName="Track" Property="Opacity" Value="0.45" />
+                                                     </Trigger>
+                                                 </ControlTemplate.Triggers>
+                                             </ControlTemplate>
+                                         </CheckBox.Template>
+                                     </CheckBox>
                                  </Grid>
                              </Border>
 

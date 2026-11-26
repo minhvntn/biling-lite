@@ -4,7 +4,7 @@ import { ClosedReason, EventSource, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
 type RevenuePeriod = 'day' | 'week' | 'month' | 'year';
-type DashboardPeriod = 'week' | 'month' | 'year';
+type DashboardPeriod = 'day' | 'week' | 'month' | 'year';
 type PcRevenuePeriod = 'day' | 'week' | 'month' | 'year';
 
 type TimeRange = {
@@ -38,6 +38,7 @@ type EffectiveClosedSession = {
   endedAt: Date | null;
   durationSeconds: number | null;
   billableMinutes: number | null;
+  pricePerMinute: number;
   rawAmount: number;
   effectiveAmount: number;
   closedReason: ClosedReason | null;
@@ -166,15 +167,17 @@ export class ReportsService implements OnModuleInit {
     const anchorDate = this.parseDate(dateRaw);
     const range = this.getPcRevenueRange(period, anchorDate);
 
-    const [paidServiceOrders, effectiveSessions, allPcs] = await Promise.all([
+    const [paidServiceOrders, effectiveSessions, allPcs, powerConfig] = await Promise.all([
       this.getPaidServiceOrderRecords(range),
-      this.computeEffectiveClosedSessions(range),
+      this.computeEffectiveClosedSessions(range, true),
       this.prisma.pc.findMany({
         select: {
           id: true,
           name: true,
+          groupId: true,
         },
       }),
+      this.getPowerSettingsInternal(),
     ]);
 
     const sessionsByPcId = new Map<
@@ -185,7 +188,7 @@ export class ReportsService implements OnModuleInit {
       const list = sessionsByPcId.get(s.pcId) ?? [];
       list.push({
         durationSeconds: s.durationSeconds,
-        amount: s.effectiveAmount,
+        amount: this.computeSessionPlayedAmount(s),
       });
       sessionsByPcId.set(s.pcId, list);
     }
@@ -193,14 +196,22 @@ export class ReportsService implements OnModuleInit {
     const pcs = allPcs.map((pc) => ({
       id: pc.id,
       name: pc.name,
+      groupId: pc.groupId,
       sessions: sessionsByPcId.get(pc.id) ?? [],
     }));
 
-    const items = this.buildPcRevenueStats(pcs, paidServiceOrders);
+    const items = this.buildPcRevenueStats(pcs, paidServiceOrders, powerConfig);
     const totalPlayHours = items.reduce((sum, item) => sum + item.playHours, 0);
     const totalPlaytimeRevenue = items.reduce((sum, item) => sum + item.playtimeRevenue, 0);
     const totalServiceRevenue = items.reduce((sum, item) => sum + item.serviceRevenue, 0);
     const totalRevenue = totalPlaytimeRevenue + totalServiceRevenue;
+    const totalEstimatedKwh =
+      Math.round(items.reduce((sum, item) => sum + item.estimatedKwh, 0) * 100) / 100;
+    const totalElectricityCost = items.reduce(
+      (sum, item) => sum + item.estimatedElectricityCost,
+      0,
+    );
+    const totalNetRevenue = totalRevenue - totalElectricityCost;
 
     return {
       period,
@@ -213,6 +224,11 @@ export class ReportsService implements OnModuleInit {
       totalServiceRevenue,
       totalServiceOrders: paidServiceOrders.length,
       totalRevenue,
+      electricityPricePerKwh: powerConfig.electricityPricePerKwh,
+      defaultPlayWatts: powerConfig.defaultPlayWatts,
+      totalEstimatedKwh,
+      totalElectricityCost,
+      totalNetRevenue,
       items,
       serverTime: new Date().toISOString(),
     };
@@ -837,6 +853,8 @@ export class ReportsService implements OnModuleInit {
     const [
       currentEffectiveSessions,
       previousEffectiveSessions,
+      currentMemberNetCashByDay,
+      previousMemberNetCashByDay,
       currentPaidServiceOrders,
       previousPaidServiceOrders,
       topMemberUsageRows,
@@ -848,8 +866,10 @@ export class ReportsService implements OnModuleInit {
       currentPeriodVipMembers,
       previousPeriodVipMembers,
     ] = await Promise.all([
-      this.computeEffectiveClosedSessions(currentRange),
-      this.computeEffectiveClosedSessions(previousRange),
+      this.computeEffectiveClosedSessions(currentRange, true),
+      this.computeEffectiveClosedSessions(previousRange, true),
+      this.getMemberNetCashByDay(currentRange),
+      this.getMemberNetCashByDay(previousRange),
       this.getPaidServiceOrderRecords(currentRange),
       this.getPaidServiceOrderRecords(previousRange),
       this.getTopMemberUsageInRange(currentRange),
@@ -869,12 +889,14 @@ export class ReportsService implements OnModuleInit {
 
     const currentSessions = currentEffectiveSessions.map((s) => ({
       amount: s.effectiveAmount,
+      playedAmount: this.computeSessionPlayedAmount(s),
       durationSeconds: s.durationSeconds,
       startedAt: s.startedAt,
       endedAt: s.endedAt,
     }));
     const previousSessions = previousEffectiveSessions.map((s) => ({
       amount: s.effectiveAmount,
+      playedAmount: this.computeSessionPlayedAmount(s),
       durationSeconds: s.durationSeconds,
       startedAt: s.startedAt,
       endedAt: s.endedAt,
@@ -898,14 +920,33 @@ export class ReportsService implements OnModuleInit {
       sessions: currentSessionsByPcId.get(pc.id) ?? [],
     }));
 
-    const playtimeRevenue = currentSessions.reduce(
+    const sessionPlaytimeRevenue = currentSessions.reduce(
       (sum, session) => sum + Number(session.amount ?? 0),
       0,
     );
-    const previousPlaytimeRevenue = previousSessions.reduce(
+    const previousSessionPlaytimeRevenue = previousSessions.reduce(
       (sum, session) => sum + Number(session.amount ?? 0),
       0,
     );
+    const playedRevenue = currentSessions.reduce(
+      (sum, session) => sum + Number(session.playedAmount ?? 0),
+      0,
+    );
+    const previousPlayedRevenue = previousSessions.reduce(
+      (sum, session) => sum + Number(session.playedAmount ?? 0),
+      0,
+    );
+    const topupRevenue = Array.from(currentMemberNetCashByDay.values()).reduce(
+      (sum, entry) => sum + entry.netAmount,
+      0,
+    );
+    const previousTopupRevenue = Array.from(previousMemberNetCashByDay.values()).reduce(
+      (sum, entry) => sum + entry.netAmount,
+      0,
+    );
+    const playtimeRevenue = sessionPlaytimeRevenue + topupRevenue;
+    const previousPlaytimeRevenue =
+      previousSessionPlaytimeRevenue + previousTopupRevenue;
     const serviceRevenue = currentPaidServiceOrders.reduce(
       (sum, record) => sum + record.lineTotal,
       0,
@@ -983,15 +1024,24 @@ export class ReportsService implements OnModuleInit {
 
     return {
       period,
+      topupRevenue,
+      playedRevenue,
       playtimeRevenue,
       serviceRevenue,
       totalRevenue,
       totalPlayHours,
+      topupGrowth: this.formatGrowth(topupRevenue, previousTopupRevenue),
+      playedGrowth: this.formatGrowth(playedRevenue, previousPlayedRevenue),
       playtimeGrowth: this.formatGrowth(playtimeRevenue, previousPlaytimeRevenue),
       serviceGrowth: this.formatGrowth(serviceRevenue, previousServiceRevenue),
       totalGrowth: this.formatGrowth(totalRevenue, previousTotalRevenue),
       playhoursGrowth: this.formatGrowth(totalPlaySeconds, previousPlaySeconds),
-      dailyData: this.buildRevenueChartData(period, currentSessions, currentPaidServiceOrders),
+      dailyData: this.buildRevenueChartData(
+        period,
+        currentSessions,
+        currentPaidServiceOrders,
+        currentMemberNetCashByDay,
+      ),
       topMembers,
       topPcs,
       leastPcs,
@@ -1009,13 +1059,20 @@ export class ReportsService implements OnModuleInit {
 
   private parseDashboardPeriod(rawPeriod?: string): DashboardPeriod {
     const normalized = rawPeriod?.trim().toLowerCase();
-    if (normalized === 'month' || normalized === 'year') {
+    if (normalized === 'day' || normalized === 'month' || normalized === 'year') {
       return normalized;
     }
     return 'week';
   }
 
   private getCurrentDashboardRange(period: DashboardPeriod, now: Date): TimeRange {
+    if (period === 'day') {
+      return {
+        start: new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0),
+        endExclusive: now,
+      };
+    }
+
     if (period === 'year') {
       return {
         start: new Date(now.getFullYear(), 0, 1, 0, 0, 0, 0),
@@ -1065,16 +1122,69 @@ export class ReportsService implements OnModuleInit {
     return percent >= 0 ? `▲ +${abs}%` : `▼ -${abs}%`;
   }
 
+  private computeSessionPlayedAmount(session: EffectiveClosedSession): number {
+    if (session.ownerKind === 'ADMIN') {
+      return 0;
+    }
+    if (session.rawAmount > 0) {
+      return session.rawAmount;
+    }
+    if (
+      session.ownerKind === 'MEMBER' &&
+      session.pricePerMinute > 0 &&
+      (session.durationSeconds ?? 0) > 0
+    ) {
+      return Math.round(((session.durationSeconds ?? 0) / 60) * session.pricePerMinute);
+    }
+    return 0;
+  }
+
   private buildRevenueChartData(
     period: DashboardPeriod,
     sessions: Array<{
       amount: unknown;
+      playedAmount?: number;
       durationSeconds: number | null;
       endedAt: Date | null;
       startedAt: Date;
     }>,
     paidServiceOrders: PaidServiceOrderRecord[],
+    memberNetCashByDay: Map<string, { count: number; netAmount: number }>,
   ) {
+    if (period === 'day') {
+      let topupRevenue = 0;
+      let playedRevenue = 0;
+      let playtimeRevenue = 0;
+      let serviceRevenue = 0;
+      let totalSeconds = 0;
+
+      for (const session of sessions) {
+        playtimeRevenue += Number(session.amount ?? 0);
+        playedRevenue += Number(session.playedAmount ?? session.amount ?? 0);
+        totalSeconds += Math.max(0, session.durationSeconds ?? 0);
+      }
+
+      for (const entry of memberNetCashByDay.values()) {
+        topupRevenue += entry.netAmount;
+        playtimeRevenue += entry.netAmount;
+      }
+
+      for (const order of paidServiceOrders) {
+        serviceRevenue += order.lineTotal;
+      }
+
+      return [
+        {
+          label: 'Hôm nay',
+          topupRevenue,
+          playedRevenue,
+          playtimeRevenue,
+          serviceRevenue,
+          playHours: Math.round((totalSeconds / 3600) * 10) / 10,
+        },
+      ];
+    }
+
     if (period === 'year') {
       const labels = [
         'T1', 'T2', 'T3', 'T4', 'T5', 'T6',
@@ -1082,6 +1192,8 @@ export class ReportsService implements OnModuleInit {
       ];
       const buckets = labels.map((label) => ({
         label,
+        topupRevenue: 0,
+        playedRevenue: 0,
         playtimeRevenue: 0,
         serviceRevenue: 0,
         playHours: 0,
@@ -1092,7 +1204,17 @@ export class ReportsService implements OnModuleInit {
         const monthIndex = at.getMonth();
         if (monthIndex >= 0 && monthIndex < 12) {
           buckets[monthIndex].playtimeRevenue += Number(session.amount ?? 0);
+          buckets[monthIndex].playedRevenue += Number(session.playedAmount ?? session.amount ?? 0);
           buckets[monthIndex].playHours += Math.max(0, session.durationSeconds ?? 0) / 3600;
+        }
+      }
+
+      for (const [dayKey, entry] of memberNetCashByDay) {
+        const date = this.parseDate(dayKey);
+        const monthIndex = date.getMonth();
+        if (monthIndex >= 0 && monthIndex < 12) {
+          buckets[monthIndex].topupRevenue += entry.netAmount;
+          buckets[monthIndex].playtimeRevenue += entry.netAmount;
         }
       }
 
@@ -1113,6 +1235,8 @@ export class ReportsService implements OnModuleInit {
       const bucketCount = 5;
       const buckets = Array.from({ length: bucketCount }, (_, index) => ({
         label: `Tuan ${index + 1}`,
+        topupRevenue: 0,
+        playedRevenue: 0,
         playtimeRevenue: 0,
         serviceRevenue: 0,
         playHours: 0,
@@ -1125,7 +1249,18 @@ export class ReportsService implements OnModuleInit {
           Math.max(0, Math.floor((at.getDate() - 1) / 7)),
         );
         buckets[weekIndex].playtimeRevenue += Number(session.amount ?? 0);
+        buckets[weekIndex].playedRevenue += Number(session.playedAmount ?? session.amount ?? 0);
         buckets[weekIndex].playHours += Math.max(0, session.durationSeconds ?? 0) / 3600;
+      }
+
+      for (const [dayKey, entry] of memberNetCashByDay) {
+        const date = this.parseDate(dayKey);
+        const weekIndex = Math.min(
+          bucketCount - 1,
+          Math.max(0, Math.floor((date.getDate() - 1) / 7)),
+        );
+        buckets[weekIndex].topupRevenue += entry.netAmount;
+        buckets[weekIndex].playtimeRevenue += entry.netAmount;
       }
 
       for (const order of paidServiceOrders) {
@@ -1145,6 +1280,8 @@ export class ReportsService implements OnModuleInit {
     const labels = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
     const buckets = labels.map((label) => ({
       label,
+      topupRevenue: 0,
+      playedRevenue: 0,
       playtimeRevenue: 0,
       serviceRevenue: 0,
       playHours: 0,
@@ -1154,7 +1291,15 @@ export class ReportsService implements OnModuleInit {
       const at = session.endedAt ?? session.startedAt;
       const dayIndex = (at.getDay() + 6) % 7;
       buckets[dayIndex].playtimeRevenue += Number(session.amount ?? 0);
+      buckets[dayIndex].playedRevenue += Number(session.playedAmount ?? session.amount ?? 0);
       buckets[dayIndex].playHours += Math.max(0, session.durationSeconds ?? 0) / 3600;
+    }
+
+    for (const [dayKey, entry] of memberNetCashByDay) {
+      const date = this.parseDate(dayKey);
+      const dayIndex = (date.getDay() + 6) % 7;
+      buckets[dayIndex].topupRevenue += entry.netAmount;
+      buckets[dayIndex].playtimeRevenue += entry.netAmount;
     }
 
     for (const order of paidServiceOrders) {
@@ -1360,16 +1505,126 @@ export class ReportsService implements OnModuleInit {
     return [];
   }
 
+  private async getPowerSettingsInternal() {
+    const [priceSetting, wattsSetting, groupWattsSetting, groups] = await Promise.all([
+      this.prisma.appSetting.findUnique({ where: { key: 'POWER_PRICE_PER_KWH' } }),
+      this.prisma.appSetting.findUnique({ where: { key: 'POWER_DEFAULT_PLAY_WATTS' } }),
+      this.prisma.appSetting.findUnique({ where: { key: 'POWER_GROUP_WATTS_JSON' } }),
+      this.prisma.pcGroup.findMany({
+        select: { id: true, name: true },
+        orderBy: [{ isDefault: 'desc' }, { name: 'asc' }],
+      }),
+    ]);
+
+    const parsedPrice = Number(priceSetting?.value ?? 3000);
+    const electricityPricePerKwh =
+      Number.isFinite(parsedPrice) && parsedPrice >= 0 ? Math.round(parsedPrice) : 3000;
+
+    const parsedWatts = Number(wattsSetting?.value ?? 250);
+    const defaultPlayWatts =
+      Number.isFinite(parsedWatts) && parsedWatts > 0 ? Math.round(parsedWatts) : 250;
+
+    const groupWattsMap = new Map<string, number>();
+    if (groupWattsSetting?.value) {
+      try {
+        const parsed = JSON.parse(groupWattsSetting.value) as Record<string, unknown>;
+        for (const [k, v] of Object.entries(parsed)) {
+          const w = Number(v);
+          if (Number.isFinite(w) && w > 0) {
+            groupWattsMap.set(k, Math.round(w));
+          }
+        }
+      } catch {
+        // Ignore invalid JSON
+      }
+    }
+
+    return {
+      electricityPricePerKwh,
+      defaultPlayWatts,
+      groupWattsMap,
+      groups,
+    };
+  }
+
+  async getPowerSettings() {
+    const config = await this.getPowerSettingsInternal();
+    return {
+      electricityPricePerKwh: config.electricityPricePerKwh,
+      defaultPlayWatts: config.defaultPlayWatts,
+      groups: config.groups.map((g) => ({
+        groupId: g.id,
+        groupName: g.name,
+        playWatts: config.groupWattsMap.get(g.id) ?? config.defaultPlayWatts,
+      })),
+    };
+  }
+
+  async savePowerSettings(body: {
+    electricityPricePerKwh?: number;
+    defaultPlayWatts?: number;
+    groupWatts?: Array<{ groupId: string; playWatts: number }>;
+  }) {
+    const price =
+      body.electricityPricePerKwh !== undefined &&
+      Number.isFinite(Number(body.electricityPricePerKwh)) &&
+      Number(body.electricityPricePerKwh) >= 0
+        ? Math.round(Number(body.electricityPricePerKwh))
+        : 3000;
+    const defaultWatts =
+      body.defaultPlayWatts !== undefined &&
+      Number.isFinite(Number(body.defaultPlayWatts)) &&
+      Number(body.defaultPlayWatts) > 0
+        ? Math.round(Number(body.defaultPlayWatts))
+        : 250;
+
+    const groupMap: Record<string, number> = {};
+    if (Array.isArray(body.groupWatts)) {
+      for (const item of body.groupWatts) {
+        const w = Number(item?.playWatts);
+        if (item?.groupId && Number.isFinite(w) && w > 0) {
+          groupMap[item.groupId] = Math.round(w);
+        }
+      }
+    }
+
+    await Promise.all([
+      this.prisma.appSetting.upsert({
+        where: { key: 'POWER_PRICE_PER_KWH' },
+        update: { value: String(price) },
+        create: { key: 'POWER_PRICE_PER_KWH', value: String(price) },
+      }),
+      this.prisma.appSetting.upsert({
+        where: { key: 'POWER_DEFAULT_PLAY_WATTS' },
+        update: { value: String(defaultWatts) },
+        create: { key: 'POWER_DEFAULT_PLAY_WATTS', value: String(defaultWatts) },
+      }),
+      this.prisma.appSetting.upsert({
+        where: { key: 'POWER_GROUP_WATTS_JSON' },
+        update: { value: JSON.stringify(groupMap) },
+        create: { key: 'POWER_GROUP_WATTS_JSON', value: JSON.stringify(groupMap) },
+      }),
+    ]);
+
+    return this.getPowerSettings();
+  }
+
   private buildPcRevenueStats(
     pcs: Array<{
       id: string;
       name: string;
+      groupId?: string | null;
       sessions: Array<{
         durationSeconds: number | null;
         amount: unknown;
       }>;
     }>,
     paidServiceOrders: PaidServiceOrderRecord[],
+    powerConfig?: {
+      electricityPricePerKwh: number;
+      defaultPlayWatts: number;
+      groupWattsMap: Map<string, number>;
+    },
   ) {
     const serviceRevenueByPcId = new Map<string, number>();
     for (const order of paidServiceOrders) {
@@ -1380,18 +1635,28 @@ export class ReportsService implements OnModuleInit {
       serviceRevenueByPcId.set(order.pcId, current + Math.max(0, order.lineTotal));
     }
 
+    const pricePerKwh = powerConfig?.electricityPricePerKwh ?? 3000;
+    const defaultWatts = powerConfig?.defaultPlayWatts ?? 250;
+
     const stats = pcs.map((pc) => {
       const totalSeconds = pc.sessions.reduce(
         (sum, session) => sum + Math.max(0, session.durationSeconds ?? 0),
         0,
       );
-      const playHours = Math.round((totalSeconds / 3600) * 10) / 10;
+      const exactHours = totalSeconds / 3600;
+      const playHours = Math.round(exactHours * 10) / 10;
       const playtimeRevenue = pc.sessions.reduce(
         (sum, session) => sum + Math.max(0, Number(session.amount ?? 0)),
         0,
       );
       const serviceRevenue = serviceRevenueByPcId.get(pc.id) ?? 0;
       const totalRevenue = playtimeRevenue + serviceRevenue;
+
+      const playWatts =
+        (pc.groupId && powerConfig?.groupWattsMap.get(pc.groupId)) || defaultWatts;
+      const estimatedKwh = Math.round(((exactHours * playWatts) / 1000) * 100) / 100;
+      const estimatedElectricityCost = Math.round(estimatedKwh * pricePerKwh);
+      const netRevenueAfterElectricity = totalRevenue - estimatedElectricityCost;
 
       return {
         pcId: pc.id,
@@ -1400,6 +1665,10 @@ export class ReportsService implements OnModuleInit {
         playtimeRevenue,
         serviceRevenue,
         totalRevenue,
+        playWatts,
+        estimatedKwh,
+        estimatedElectricityCost,
+        netRevenueAfterElectricity,
       };
     });
 
@@ -1861,15 +2130,22 @@ export class ReportsService implements OnModuleInit {
 
   private async computeEffectiveClosedSessions(
     range: TimeRange,
+    clipToRange = false,
   ): Promise<EffectiveClosedSession[]> {
     const sessions = await this.prisma.session.findMany({
-      where: {
-        status: 'CLOSED',
-        endedAt: {
-          gte: range.start,
-          lt: range.endExclusive,
-        },
-      },
+      where: clipToRange
+        ? {
+            status: 'CLOSED',
+            startedAt: { lt: range.endExclusive },
+            endedAt: { gt: range.start },
+          }
+        : {
+            status: 'CLOSED',
+            endedAt: {
+              gte: range.start,
+              lt: range.endExclusive,
+            },
+          },
       include: {
         pc: {
           select: {
@@ -1964,7 +2240,7 @@ export class ReportsService implements OnModuleInit {
     }
 
     return sessions.map((session) => {
-      const rawAmount = Math.max(0, Number(session.amount ?? 0));
+      let rawAmount = Math.max(0, Number(session.amount ?? 0));
       const pcEvents = eventsByPcId.get(session.pcId) ?? [];
       const startWindowMs = session.startedAt.getTime() - 60_000;
       const endWindowMs = (session.endedAt ?? session.startedAt).getTime() + 5_000;
@@ -2037,6 +2313,45 @@ export class ReportsService implements OnModuleInit {
         );
       }
 
+      const rawSessionAmount = rawAmount;
+      let effectiveStartedAt = session.startedAt;
+      let effectiveEndedAt = session.endedAt;
+      let effectiveDurationSeconds = session.durationSeconds;
+      let effectiveBillableMinutes = session.billableMinutes;
+
+      if (clipToRange && session.endedAt) {
+        const sessionStartMs = session.startedAt.getTime();
+        const sessionEndMs = session.endedAt.getTime();
+        const isFullyInside =
+          sessionStartMs >= range.start.getTime() &&
+          sessionEndMs <= range.endExclusive.getTime();
+
+        if (!isFullyInside) {
+          const fullWallSeconds = Math.max(
+            0,
+            Math.floor((sessionEndMs - sessionStartMs) / 1000),
+          );
+          const clippedStartMs = Math.max(sessionStartMs, range.start.getTime());
+          const clippedEndMs = Math.min(sessionEndMs, range.endExclusive.getTime());
+          const clippedWallSeconds = Math.max(
+            0,
+            Math.floor((clippedEndMs - clippedStartMs) / 1000),
+          );
+          const ratio =
+            fullWallSeconds > 0
+              ? Math.min(1, clippedWallSeconds / fullWallSeconds)
+              : 0;
+
+          effectiveStartedAt = new Date(clippedStartMs);
+          effectiveEndedAt = new Date(clippedEndMs);
+          effectiveDurationSeconds = Math.round(
+            Math.max(0, session.durationSeconds ?? fullWallSeconds) * ratio,
+          );
+          effectiveBillableMinutes = Math.ceil(effectiveDurationSeconds / 60);
+          rawAmount = Math.round(rawSessionAmount * ratio);
+        }
+      }
+
       const effectiveAmount =
         ownerKind === 'ADMIN' || ownerKind === 'MEMBER' ? 0 : rawAmount;
 
@@ -2045,10 +2360,11 @@ export class ReportsService implements OnModuleInit {
         pcId: session.pcId,
         pcName: session.pc?.name ?? 'Máy trạm',
         agentId: session.pc?.agentId ?? '-',
-        startedAt: session.startedAt,
-        endedAt: session.endedAt,
-        durationSeconds: session.durationSeconds,
-        billableMinutes: session.billableMinutes,
+        startedAt: effectiveStartedAt,
+        endedAt: effectiveEndedAt,
+        durationSeconds: effectiveDurationSeconds,
+        billableMinutes: effectiveBillableMinutes,
+        pricePerMinute: Math.max(0, Number(session.pricePerMinute ?? 0)),
         rawAmount,
         effectiveAmount,
         closedReason: session.closedReason,

@@ -1,4 +1,4 @@
-import { Controller, Delete, Get, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Put, Query } from '@nestjs/common';
 import { ReportsService } from './reports.service';
 
 @Controller('reports')
@@ -24,6 +24,23 @@ export class ReportsController {
     @Query('date') date?: string,
   ) {
     return this.reportsService.getPcRevenueStats(period, date);
+  }
+
+  @Get('power-settings')
+  async getPowerSettings() {
+    return this.reportsService.getPowerSettings();
+  }
+
+  @Put('power-settings')
+  async savePowerSettings(
+    @Body()
+    body: {
+      electricityPricePerKwh?: number;
+      defaultPlayWatts?: number;
+      groupWatts?: Array<{ groupId: string; playWatts: number }>;
+    },
+  ) {
+    return this.reportsService.savePowerSettings(body);
   }
 
   @Get('revenue/daily')

@@ -162,7 +162,7 @@ public partial class App : Application
 
         {
 
-            Text = $"Số dư hiện tại: {sourceMember.Balance:N0} VND",
+            Text = $"Số dư TK chính (có thể chuyển): {sourceMember.Balance:N0} VND\n(Không thể chuyển Tiền khuyến mãi)",
 
             Foreground = Brushes.DimGray,
 
@@ -666,7 +666,7 @@ public partial class App : Application
 
         {
 
-            Text = $"Số dư hiện tại: {sourceMember.Balance:N0} VND",
+            Text = $"Số dư TK chính (có thể chuyển): {sourceMember.Balance:N0} VND\n(Không thể chuyển Tiền khuyến mãi)",
 
             Foreground = Brushes.DimGray,
 

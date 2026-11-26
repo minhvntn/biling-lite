@@ -55,6 +55,8 @@ public sealed class MemberLoginItem
 
     public decimal Balance { get; set; }
 
+    public decimal PromoBalance { get; set; }
+
     public int PlaySeconds { get; set; }
 
     public double PlayHours { get; set; }
@@ -115,6 +117,26 @@ public sealed class ClientRuntimeSettingsResponse
     public bool DesktopWallpaperEnabled { get; set; } = false;
     public string DesktopWallpaperUrl { get; set; } = string.Empty;
     public string DesktopWallpaperStyle { get; set; } = "fill";
+
+    public bool LockScreenAnnouncementEnabled { get; set; } = false;
+    public string LockScreenAnnouncementTitle { get; set; } = string.Empty;
+    public string LockScreenAnnouncementSubtitle { get; set; } = string.Empty;
+    public string LockScreenAnnouncementContent { get; set; } = string.Empty;
+    public int LockScreenAnnouncementTitleSize { get; set; } = 22;
+    public int LockScreenAnnouncementContentSize { get; set; } = 14;
+    public string LockScreenAnnouncementTitleColor { get; set; } = "gold";
+    public string LockScreenAnnouncementSubtitleColor { get; set; } = "#38BDF8";
+    public string LockScreenAnnouncementShadowMode { get; set; } = "neon";
+
+    public bool LockScreenTopLeftEnabled { get; set; } = false;
+    public string LockScreenTopLeftText { get; set; } = string.Empty;
+    public int LockScreenTopLeftFontSize { get; set; } = 18;
+    public string LockScreenTopLeftColor { get; set; } = "#FFFFFF";
+
+    public bool LockScreenBottomLeftEnabled { get; set; } = false;
+    public string LockScreenBottomLeftText { get; set; } = string.Empty;
+    public int LockScreenBottomLeftFontSize { get; set; } = 18;
+    public string LockScreenBottomLeftColor { get; set; } = "#FFFFFF";
 
     public string ServerTime { get; set; } = string.Empty;
 }

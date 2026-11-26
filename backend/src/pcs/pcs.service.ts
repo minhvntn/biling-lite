@@ -193,6 +193,7 @@ export class PcsService implements OnModuleInit {
           select: {
             id: true,
             balance: true,
+            promoBalance: true,
             memberType: true,
             playSeconds: true,
             usePromoPlayTime: true,
@@ -201,6 +202,9 @@ export class PcsService implements OnModuleInit {
       : [];
     const activeMemberBalanceById = new Map(
       activeMembers.map((member) => [member.id, Number(member.balance)]),
+    );
+    const activeMemberPromoBalanceById = new Map(
+      activeMembers.map((member) => [member.id, Number((member as any).promoBalance ?? 0)]),
     );
     const activeMemberPlaySecondsById = new Map(
       activeMembers.map((member) => [member.id, Number(member.playSeconds)]),
@@ -296,6 +300,7 @@ export class PcsService implements OnModuleInit {
           ? {
               ...activeMemberBase,
               balance: activeMemberBalanceById.get(activeMemberBase.memberId) ?? 0,
+              promoBalance: activeMemberPromoBalanceById.get(activeMemberBase.memberId) ?? 0,
               playSeconds: activeMemberPlaySecondsById.get(activeMemberBase.memberId) ?? 0,
               memberType: activeMemberTypeById.get(activeMemberBase.memberId) ?? 'REGULAR',
               usePromoPlayTime: activeMemberUsePromoPlayTimeById.get(activeMemberBase.memberId) ?? false,
@@ -1029,7 +1034,7 @@ export class PcsService implements OnModuleInit {
 
   async getActiveMemberForPc(
     pcId: string,
-  ): Promise<{ memberId: string; username: string; fullName: string; memberType: string; rank: string; balance: number; playSeconds: number; isLimitedCombo: boolean } | null> {
+  ): Promise<{ memberId: string; username: string; fullName: string; memberType: string; rank: string; balance: number; promoBalance: number; playSeconds: number; isLimitedCombo: boolean } | null> {
     const latestPresence = await this.prisma.eventLog.findFirst({
       where: {
         pcId,
@@ -1060,6 +1065,7 @@ export class PcsService implements OnModuleInit {
         memberType: true,
         totalTopup: true,
         balance: true,
+        promoBalance: true,
         playSeconds: true,
         isLimitedCombo: true,
       },
@@ -1087,6 +1093,7 @@ export class PcsService implements OnModuleInit {
       fullName: member.fullName,
       memberType: member.memberType,
       balance: Number(member.balance),
+      promoBalance: Number(member.promoBalance ?? 0),
       playSeconds: Number(member.playSeconds ?? 0),
       isLimitedCombo: Boolean(member.isLimitedCombo),
       rank,

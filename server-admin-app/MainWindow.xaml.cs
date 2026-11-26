@@ -1059,6 +1059,21 @@ public partial class MainWindow : Window
         _appBlockSettingsInitialized = true;
     }
 
+    private void MainWindow_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && MembersOverviewModalOverlay != null && MembersOverviewModalOverlay.Visibility == Visibility.Visible)
+        {
+            MembersOverviewModalOverlay.Visibility = Visibility.Collapsed;
+            e.Handled = true;
+            return;
+        }
+
+        if (HandleTopupModalPreviewKeyDown(e))
+        {
+            return;
+        }
+    }
+
     private async void MainWindow_KeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.F5)

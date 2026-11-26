@@ -59,13 +59,22 @@ public static decimal PricingStep { get; set; } = 1000m;
 
     private int _lastSyncElapsedSeconds;
     private decimal _lastSyncMemberBalance;
+    private decimal _lastSyncPromoBalance;
     private bool _isMemberSession;
     private bool _isVipSession;
     private bool _isAdminSession;
     private bool _isPostpaidSession;
     private decimal _memberBalance;
+    private decimal _promoBalance;
     private int _playSeconds;
     private bool _usePromoPlayTime = true;
+    private bool _isUpdatingPromoToggle;
+    private DateTime? _lastPromoToggleUtc;
+    private static readonly TimeSpan PromoToggleCooldown = TimeSpan.FromMinutes(1);
+    private static readonly System.Net.Http.HttpClient _promoToggleHttpClient = new()
+    {
+        Timeout = TimeSpan.FromSeconds(5),
+    };
     private bool IsUsingPromoPlayTimeNow => IsComboMemberSession && _usePromoPlayTime && _playSeconds > 0;
     private bool IsServiceOrderAllowed => !_isAdminSession && (_isVipSession || (!_isMemberSession && _isPostpaidSession));
     private bool _withdrawActionEnabledSetting = true;
@@ -418,7 +427,8 @@ public static decimal PricingStep { get; set; } = 1000m;
         bool isPostpaid = false,
         int playSeconds = 0,
         bool usePromoPlayTime = true,
-        int? syncedElapsedSeconds = null)
+        int? syncedElapsedSeconds = null,
+        decimal promoBalance = 0m)
     {
         var elapsedSeconds = Math.Max(0, (int)GetCurrentUsedDuration().TotalSeconds);
 
@@ -446,6 +456,8 @@ public static decimal PricingStep { get; set; } = 1000m;
         {
             _lastSyncMemberBalance = memberBalance.Value;
             _memberBalance = memberBalance.Value;
+            _lastSyncPromoBalance = Math.Max(0m, promoBalance);
+            _promoBalance = Math.Max(0m, promoBalance);
             _playSeconds = playSeconds;
         }
 
@@ -458,7 +470,7 @@ public static decimal PricingStep { get; set; } = 1000m;
         SetExternalInfoVisibility(isPostpaid || _isVipSession);
         UpdateServicesActionVisibility();
 
-        UpdatePromoPlayTimeUi(playSeconds, usePromoPlayTime);
+        UpdatePromoPlayTimeUi(playSeconds, usePromoPlayTime, promoBalance);
         UpdateUsageUi();
     }
 
@@ -481,23 +493,41 @@ public static decimal PricingStep { get; set; } = 1000m;
         }
     }
 
-    public void UpdatePromoPlayTimeUi(int playSeconds, bool usePromoPlayTime)
+    public void UpdatePromoPlayTimeUi(int playSeconds, bool usePromoPlayTime, decimal? promoBalance = null)
     {
         _playSeconds = Math.Max(0, playSeconds);
         _usePromoPlayTime = usePromoPlayTime;
+        if (promoBalance.HasValue)
+        {
+            _promoBalance = Math.Max(0m, promoBalance.Value);
+        }
 
         if (_isMemberSession && !IsComboMemberSession)
         {
             PromoPlayTimeCard.Visibility = Visibility.Visible;
-            var hours = _playSeconds / 3600;
-            var mins = (_playSeconds % 3600) / 60;
-            PromoPlayTimeText.Text = hours > 0 ? $"{hours} giờ {mins:D2} phút" : $"{mins} phút";
+            PromoPlayTimeText.Text = $"{_promoBalance:N0} VND";
 
-            if (TogglePromoTimeButton.IsEnabled)
+            var hasPromo = _promoBalance > 0m;
+            var isActive = hasPromo && _usePromoPlayTime;
+            PromoPlayTimeCard.Background = isActive
+                ? new SolidColorBrush(Color.FromRgb(240, 253, 244))
+                : new SolidColorBrush(Color.FromRgb(248, 250, 252));
+            PromoPlayTimeCard.BorderBrush = isActive
+                ? new SolidColorBrush(Color.FromRgb(134, 239, 172))
+                : new SolidColorBrush(Color.FromRgb(203, 213, 225));
+            PromoPlayTimeText.Foreground = isActive
+                ? new SolidColorBrush(Color.FromRgb(5, 150, 105))
+                : new SolidColorBrush(Color.FromRgb(100, 116, 139));
+
+            if (UsePromoBalanceToggle is not null)
             {
-                TogglePromoTimeBadge.Background = new SolidColorBrush(Color.FromRgb(16, 185, 129));
-                TogglePromoTimeBadge.BorderBrush = new SolidColorBrush(Color.FromRgb(5, 150, 105));
-                TogglePromoTimeText.Text = "🎁 Đổi giờ KM";
+                _isUpdatingPromoToggle = true;
+                UsePromoBalanceToggle.IsEnabled = hasPromo;
+                UsePromoBalanceToggle.IsChecked = isActive;
+                UsePromoBalanceToggle.ToolTip = hasPromo
+                    ? (isActive ? "Đang bật sử dụng Tiền khuyến mãi (bấm để tắt)" : "Đang tắt Tiền khuyến mãi (bấm để bật)")
+                    : "Không có Tiền khuyến mãi";
+                _isUpdatingPromoToggle = false;
             }
         }
         else
@@ -1620,8 +1650,9 @@ public static decimal PricingStep { get; set; } = 1000m;
         }
 
         var pricePerMinute = _hourlyRate > 0 ? (_hourlyRate / 60m) : 0m;
+        var effectivePromoBalance = _usePromoPlayTime ? _promoBalance : 0m;
         var balanceSeconds = pricePerMinute > 0
-            ? (_memberBalance / pricePerMinute) * 60m
+            ? ((_memberBalance + effectivePromoBalance) / pricePerMinute) * 60m
             : 0m;
         var effectivePlaySeconds = (IsComboMemberSession && _usePromoPlayTime) ? Math.Max(0, _playSeconds) : 0;
         var totalRemainingSeconds = Math.Max(0m, balanceSeconds) + effectivePlaySeconds;
@@ -1641,8 +1672,9 @@ public static decimal PricingStep { get; set; } = 1000m;
         }
 
         var pricePerMinute = _hourlyRate > 0 ? (_hourlyRate / 60m) : 0m;
+        var effectivePromoBalance = _usePromoPlayTime ? _lastSyncPromoBalance : 0m;
         var balanceSecondsAtSync = pricePerMinute > 0
-            ? (_lastSyncMemberBalance / pricePerMinute) * 60m
+            ? ((_lastSyncMemberBalance + effectivePromoBalance) / pricePerMinute) * 60m
             : 0m;
         var effectivePlaySeconds = (IsComboMemberSession && _usePromoPlayTime) ? Math.Max(0, _playSeconds) : 0;
         var remainingSecondsAtSync = Math.Max(0m, balanceSecondsAtSync) + effectivePlaySeconds;
@@ -2750,9 +2782,86 @@ public static decimal PricingStep { get; set; } = 1000m;
         _ = ApplyWallpaperAsync(CurrentMemberId);
     }
 
+    private async void UsePromoBalanceToggle_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingPromoToggle || !_isMemberSession || string.IsNullOrWhiteSpace(CurrentMemberId))
+        {
+            return;
+        }
+
+        var nextValue = UsePromoBalanceToggle.IsChecked == true;
+
+        if (_lastPromoToggleUtc.HasValue)
+        {
+            var elapsed = DateTime.UtcNow - _lastPromoToggleUtc.Value;
+            if (elapsed < PromoToggleCooldown)
+            {
+                var waitSeconds = Math.Max(1, (int)Math.Ceiling((PromoToggleCooldown - elapsed).TotalSeconds));
+                UpdatePromoPlayTimeUi(_playSeconds, !nextValue, _promoBalance);
+                MessageBox.Show(
+                    this,
+                    $"Bạn chỉ có thể bật/tắt Tiền khuyến mãi 1 phút 1 lần.\nVui lòng đợi {waitSeconds} giây nữa rồi thử lại.",
+                    "Thao tác quá nhanh",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+                return;
+            }
+        }
+
+        var previousToggleTime = _lastPromoToggleUtc;
+        _lastPromoToggleUtc = DateTime.UtcNow;
+        UpdatePromoPlayTimeUi(_playSeconds, nextValue, _promoBalance);
+        UpdateUsageUi();
+
+        try
+        {
+            if (Application.Current is not App app)
+            {
+                return;
+            }
+
+            var apiUrl = app.BuildApiUrl($"/members/{CurrentMemberId}/promo-play-time-mode");
+            var body = new { usePromoPlayTime = nextValue };
+            using var request = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Patch, apiUrl)
+            {
+                Content = new System.Net.Http.StringContent(
+                    System.Text.Json.JsonSerializer.Serialize(body),
+                    System.Text.Encoding.UTF8,
+                    "application/json"),
+            };
+            request.Headers.Add("X-API-KEY", "SmbSecureLANKey2026");
+
+            var response = await _promoToggleHttpClient.SendAsync(request);
+            if (!response.IsSuccessStatusCode)
+            {
+                _lastPromoToggleUtc = previousToggleTime;
+                UpdatePromoPlayTimeUi(_playSeconds, !nextValue, _promoBalance);
+                UpdateUsageUi();
+                MessageBox.Show(
+                    this,
+                    "Bạn chỉ có thể bật/tắt Tiền khuyến mãi 1 phút 1 lần.\nVui lòng đợi một lát rồi thử lại.",
+                    "Không thể thay đổi",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            }
+        }
+        catch
+        {
+            _lastPromoToggleUtc = previousToggleTime;
+            UpdatePromoPlayTimeUi(_playSeconds, !nextValue, _promoBalance);
+            UpdateUsageUi();
+            MessageBox.Show(
+                this,
+                "Không thể kết nối máy chủ để cập nhật chế độ Tiền khuyến mãi.",
+                "Lỗi kết nối",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
+    }
+
     private void TogglePromoTimeButton_Click(object sender, RoutedEventArgs e)
     {
-        if (!_isMemberSession || string.IsNullOrWhiteSpace(CurrentMemberId) || !TogglePromoTimeButton.IsEnabled) return;
+        if (!_isMemberSession || string.IsNullOrWhiteSpace(CurrentMemberId)) return;
 
         int elapsedSecondsNow = GetUsedSeconds();
         int firstCardSeconds = _isVipSession

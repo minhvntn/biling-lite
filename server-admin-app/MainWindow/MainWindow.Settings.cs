@@ -15,6 +15,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Win32;
@@ -157,7 +158,12 @@ public partial class MainWindow : Window
 
     internal string BuildApiUrl(string path)
     {
-        var baseUri = new Uri(_settings.BackendApiBaseUrl.TrimEnd('/') + "/");
+        var rawUrl = _settings.BackendApiBaseUrl.TrimEnd('/');
+        if (rawUrl.Contains("localhost", StringComparison.OrdinalIgnoreCase))
+        {
+            rawUrl = rawUrl.Replace("localhost", "127.0.0.1", StringComparison.OrdinalIgnoreCase);
+        }
+        var baseUri = new Uri(rawUrl + "/");
         return new Uri(baseUri, path.TrimStart('/')).ToString();
     }
 
@@ -270,6 +276,8 @@ public partial class MainWindow : Window
         }
 
         ApplyMainMenuTabIconSize(e.NewValue);
+        SaveSettings();
+        TriggerAutoSaveSettings(immediate: false);
     }
 
     private static double ClampMachineTableFontSize(double value)
@@ -595,6 +603,79 @@ public partial class MainWindow : Window
             MaxMemberTopupAmountTextBox.Text = (response.MaxMemberTopupAmount > 0 ? response.MaxMemberTopupAmount : 100000m).ToString("N0", CultureInfo.InvariantCulture);
             RebuildMediaContainerFromTextBox();
             LockScreenIntervalTextBox.Text = Math.Max(1, response.LockScreenIntervalSeconds).ToString(CultureInfo.InvariantCulture);
+            if (LockScreenAnnouncementEnabledCheckBox != null)
+            {
+                LockScreenAnnouncementEnabledCheckBox.IsChecked = response.LockScreenAnnouncementEnabled;
+                LockScreenAnnouncementTitleTextBox.Text = string.IsNullOrWhiteSpace(response.LockScreenAnnouncementTitle)
+                    ? "CyberS - PHẦN MỀM QUẢN LÝ PHÒNG MÁY"
+                    : response.LockScreenAnnouncementTitle;
+                LockScreenAnnouncementSubtitleTextBox.Text = string.IsNullOrWhiteSpace(response.LockScreenAnnouncementSubtitle)
+                    ? "ĐƠN GIẢN - TỐI ƯU - HIỆU QUẢ"
+                    : response.LockScreenAnnouncementSubtitle;
+                LockScreenAnnouncementContentTextBox.Text = string.IsNullOrWhiteSpace(response.LockScreenAnnouncementContent)
+                    ? "Hệ thống quản lý máy trạm tối ưu cho Cyber Game\nMột sản phẩm của CyberS Group/Team"
+                    : response.LockScreenAnnouncementContent;
+
+                if (LockScreenAnnouncementTitleSizeSlider != null)
+                {
+                    var val = Math.Clamp(response.LockScreenAnnouncementTitleSize > 0 ? response.LockScreenAnnouncementTitleSize : 24, 20, 60);
+                    LockScreenAnnouncementTitleSizeSlider.Value = val;
+                    if (LockScreenAnnouncementTitleSizeValueTextBlock != null)
+                        LockScreenAnnouncementTitleSizeValueTextBlock.Text = $"{val}px";
+                }
+                if (LockScreenAnnouncementContentSizeSlider != null)
+                {
+                    var val = Math.Clamp(response.LockScreenAnnouncementContentSize > 0 ? response.LockScreenAnnouncementContentSize : 14, 10, 28);
+                    LockScreenAnnouncementContentSizeSlider.Value = val;
+                    if (LockScreenAnnouncementContentSizeValueTextBlock != null)
+                        LockScreenAnnouncementContentSizeValueTextBlock.Text = $"{val}px";
+                }
+                SetAnnouncementComboBoxByTag(LockScreenAnnouncementTitleColorComboBox, response.LockScreenAnnouncementTitleColor);
+                SetAnnouncementComboBoxByTag(LockScreenAnnouncementSubtitleColorComboBox, response.LockScreenAnnouncementSubtitleColor);
+                SetAnnouncementComboBoxByTag(LockScreenAnnouncementShadowModeComboBox, response.LockScreenAnnouncementShadowMode);
+
+                if (LockScreenTopLeftEnabledCheckBox != null)
+                {
+                    LockScreenTopLeftEnabledCheckBox.IsChecked = response.LockScreenTopLeftEnabled;
+                }
+                if (LockScreenTopLeftTextBox != null)
+                {
+                    LockScreenTopLeftTextBox.Text = string.IsNullOrWhiteSpace(response.LockScreenTopLeftText)
+                        ? "Cyber Game Club\nHotline: 09xx.xxx.xxx\nWifi: CyberGame / Pass: 88888888"
+                        : response.LockScreenTopLeftText;
+                }
+                if (LockScreenTopLeftFontSizeSlider != null)
+                {
+                    var val = Math.Clamp(response.LockScreenTopLeftFontSize > 0 ? response.LockScreenTopLeftFontSize : 18, 12, 48);
+                    LockScreenTopLeftFontSizeSlider.Value = val;
+                    if (LockScreenTopLeftFontSizeValueTextBlock != null)
+                    {
+                        LockScreenTopLeftFontSizeValueTextBlock.Text = $"{val}px";
+                    }
+                }
+                SetAnnouncementComboBoxByTag(LockScreenTopLeftColorComboBox, response.LockScreenTopLeftColor);
+
+                if (LockScreenBottomLeftEnabledCheckBox != null)
+                {
+                    LockScreenBottomLeftEnabledCheckBox.IsChecked = response.LockScreenBottomLeftEnabled;
+                }
+                if (LockScreenBottomLeftTextBox != null)
+                {
+                    LockScreenBottomLeftTextBox.Text = response.LockScreenBottomLeftText ?? string.Empty;
+                }
+                if (LockScreenBottomLeftFontSizeSlider != null)
+                {
+                    var val = Math.Clamp(response.LockScreenBottomLeftFontSize > 0 ? response.LockScreenBottomLeftFontSize : 18, 12, 48);
+                    LockScreenBottomLeftFontSizeSlider.Value = val;
+                    if (LockScreenBottomLeftFontSizeValueTextBlock != null)
+                    {
+                        LockScreenBottomLeftFontSizeValueTextBlock.Text = $"{val}px";
+                    }
+                }
+                SetAnnouncementComboBoxByTag(LockScreenBottomLeftColorComboBox, response.LockScreenBottomLeftColor);
+
+                UpdateLockScreenAnnouncementPreview();
+            }
 
             ReadyAutoShutdownStatusTextBlock.Text =
                 $"Dang bat: may San sang khong login qua {_readyAutoShutdownMinutes} phut se tu tat.";
@@ -634,6 +715,12 @@ public partial class MainWindow : Window
             LockScreenBackgroundStatusTextBlock.Text =
                 DescribeLockScreenBackground(_lockScreenBackgroundMode, _lockScreenBackgroundUrl);
             LockScreenBackgroundStatusTextBlock.Foreground = Brushes.DarkGreen;
+
+            if (LockScreenAnnouncementStatusTextBlock != null)
+            {
+                LockScreenAnnouncementStatusTextBlock.Text = "Sẵn sàng cấu hình Poster màn hình khóa.";
+                LockScreenAnnouncementStatusTextBlock.Foreground = Brushes.DarkGreen;
+            }
         }
         catch
         {
@@ -641,6 +728,11 @@ public partial class MainWindow : Window
             ReadyAutoShutdownStatusTextBlock.Foreground = Brushes.Firebrick;
             LockScreenBackgroundStatusTextBlock.Text = "Khong ket noi duoc backend de doc cai dat nen lock screen.";
             LockScreenBackgroundStatusTextBlock.Foreground = Brushes.Firebrick;
+            if (LockScreenAnnouncementStatusTextBlock != null)
+            {
+                LockScreenAnnouncementStatusTextBlock.Text = "Không kết nối được backend để đọc cài đặt Poster.";
+                LockScreenAnnouncementStatusTextBlock.Foreground = Brushes.Firebrick;
+            }
             AutoCollapseStatusTextBlock.Text = "Không kết nối được backend để đọc cài đặt tự động thu gọn.";
             AutoCollapseStatusTextBlock.Foreground = Brushes.Firebrick;
             GameLauncherPathStatusTextBlock.Text = "Không kết nối được backend để tải đường dẫn Menu Game.";
@@ -749,6 +841,23 @@ public partial class MainWindow : Window
                     desktopWallpaperEnabled = DesktopWallpaperEnabledCheckBox.IsChecked == true,
                     desktopWallpaperUrl = effectiveWallpaperUrl,
                     desktopWallpaperStyle = GetSelectedDesktopWallpaperStyle(),
+                    lockScreenAnnouncementEnabled = LockScreenAnnouncementEnabledCheckBox?.IsChecked == true,
+                    lockScreenAnnouncementTitle = LockScreenAnnouncementTitleTextBox?.Text?.Trim() ?? string.Empty,
+                    lockScreenAnnouncementSubtitle = LockScreenAnnouncementSubtitleTextBox?.Text?.Trim() ?? string.Empty,
+                    lockScreenAnnouncementContent = LockScreenAnnouncementContentTextBox?.Text?.Trim() ?? string.Empty,
+                    lockScreenAnnouncementTitleSize = LockScreenAnnouncementTitleSizeSlider != null ? (int)Math.Round(LockScreenAnnouncementTitleSizeSlider.Value) : 24,
+                    lockScreenAnnouncementContentSize = LockScreenAnnouncementContentSizeSlider != null ? (int)Math.Round(LockScreenAnnouncementContentSizeSlider.Value) : 14,
+                    lockScreenAnnouncementTitleColor = GetAnnouncementComboBoxTag(LockScreenAnnouncementTitleColorComboBox, "gold"),
+                    lockScreenAnnouncementSubtitleColor = GetAnnouncementComboBoxTag(LockScreenAnnouncementSubtitleColorComboBox, "#38BDF8"),
+                    lockScreenAnnouncementShadowMode = GetAnnouncementComboBoxTag(LockScreenAnnouncementShadowModeComboBox, "neon"),
+                    lockScreenTopLeftEnabled = LockScreenTopLeftEnabledCheckBox?.IsChecked == true,
+                    lockScreenTopLeftText = LockScreenTopLeftTextBox?.Text?.Trim() ?? string.Empty,
+                    lockScreenTopLeftFontSize = LockScreenTopLeftFontSizeSlider != null ? (int)Math.Round(LockScreenTopLeftFontSizeSlider.Value) : 18,
+                    lockScreenTopLeftColor = GetAnnouncementComboBoxTag(LockScreenTopLeftColorComboBox, "#FFFFFF"),
+                    lockScreenBottomLeftEnabled = LockScreenBottomLeftEnabledCheckBox?.IsChecked == true,
+                    lockScreenBottomLeftText = LockScreenBottomLeftTextBox?.Text?.Trim() ?? string.Empty,
+                    lockScreenBottomLeftFontSize = LockScreenBottomLeftFontSizeSlider != null ? (int)Math.Round(LockScreenBottomLeftFontSizeSlider.Value) : 18,
+                    lockScreenBottomLeftColor = GetAnnouncementComboBoxTag(LockScreenBottomLeftColorComboBox, "#FFFFFF"),
                 });
 
             if (!response.IsSuccessStatusCode)
@@ -759,6 +868,12 @@ public partial class MainWindow : Window
                 LockScreenBackgroundStatusTextBlock.Text =
                     $"Luu cai dat nen lock screen that bai ({(int)response.StatusCode}).";
                 LockScreenBackgroundStatusTextBlock.Foreground = Brushes.Firebrick;
+                if (LockScreenAnnouncementStatusTextBlock != null)
+                {
+                    LockScreenAnnouncementStatusTextBlock.Text =
+                        $"Lưu cài đặt Poster thất bại ({(int)response.StatusCode}).";
+                    LockScreenAnnouncementStatusTextBlock.Foreground = Brushes.Firebrick;
+                }
                 AutoCollapseStatusTextBlock.Text =
                     $"Lưu cấu hình tự động thu gọn thất bại ({(int)response.StatusCode}).";
                 AutoCollapseStatusTextBlock.Foreground = Brushes.Firebrick;
@@ -822,6 +937,63 @@ public partial class MainWindow : Window
             MaxMemberTopupAmountTextBox.Text = (payload?.MaxMemberTopupAmount > 0 ? payload.MaxMemberTopupAmount : maxTopup).ToString("N0", CultureInfo.InvariantCulture);
             RebuildMediaContainerFromTextBox();
             LockScreenIntervalTextBox.Text = Math.Max(1, payload?.LockScreenIntervalSeconds ?? intervalSeconds).ToString(CultureInfo.InvariantCulture);
+            if (LockScreenAnnouncementEnabledCheckBox != null && payload != null)
+            {
+                LockScreenAnnouncementEnabledCheckBox.IsChecked = payload.LockScreenAnnouncementEnabled;
+                if (!string.IsNullOrWhiteSpace(payload.LockScreenAnnouncementTitle) && LockScreenAnnouncementTitleTextBox != null)
+                    LockScreenAnnouncementTitleTextBox.Text = payload.LockScreenAnnouncementTitle;
+                if (!string.IsNullOrWhiteSpace(payload.LockScreenAnnouncementSubtitle) && LockScreenAnnouncementSubtitleTextBox != null)
+                    LockScreenAnnouncementSubtitleTextBox.Text = payload.LockScreenAnnouncementSubtitle;
+                if (!string.IsNullOrWhiteSpace(payload.LockScreenAnnouncementContent) && LockScreenAnnouncementContentTextBox != null)
+                    LockScreenAnnouncementContentTextBox.Text = payload.LockScreenAnnouncementContent;
+                if (payload.LockScreenAnnouncementTitleSize > 0 && LockScreenAnnouncementTitleSizeSlider != null)
+                {
+                    var val = Math.Clamp(payload.LockScreenAnnouncementTitleSize, 20, 60);
+                    LockScreenAnnouncementTitleSizeSlider.Value = val;
+                    if (LockScreenAnnouncementTitleSizeValueTextBlock != null)
+                        LockScreenAnnouncementTitleSizeValueTextBlock.Text = $"{val}px";
+                }
+                if (payload.LockScreenAnnouncementContentSize > 0 && LockScreenAnnouncementContentSizeSlider != null)
+                {
+                    var val = Math.Clamp(payload.LockScreenAnnouncementContentSize, 10, 28);
+                    LockScreenAnnouncementContentSizeSlider.Value = val;
+                    if (LockScreenAnnouncementContentSizeValueTextBlock != null)
+                        LockScreenAnnouncementContentSizeValueTextBlock.Text = $"{val}px";
+                }
+                if (!string.IsNullOrWhiteSpace(payload.LockScreenAnnouncementTitleColor))
+                    SetAnnouncementComboBoxByTag(LockScreenAnnouncementTitleColorComboBox, payload.LockScreenAnnouncementTitleColor);
+                if (!string.IsNullOrWhiteSpace(payload.LockScreenAnnouncementSubtitleColor))
+                    SetAnnouncementComboBoxByTag(LockScreenAnnouncementSubtitleColorComboBox, payload.LockScreenAnnouncementSubtitleColor);
+                if (!string.IsNullOrWhiteSpace(payload.LockScreenAnnouncementShadowMode))
+                    SetAnnouncementComboBoxByTag(LockScreenAnnouncementShadowModeComboBox, payload.LockScreenAnnouncementShadowMode);
+                if (LockScreenTopLeftEnabledCheckBox != null)
+                    LockScreenTopLeftEnabledCheckBox.IsChecked = payload.LockScreenTopLeftEnabled;
+                if (!string.IsNullOrWhiteSpace(payload.LockScreenTopLeftText) && LockScreenTopLeftTextBox != null)
+                    LockScreenTopLeftTextBox.Text = payload.LockScreenTopLeftText;
+                if (payload.LockScreenTopLeftFontSize > 0 && LockScreenTopLeftFontSizeSlider != null)
+                {
+                    var val = Math.Clamp(payload.LockScreenTopLeftFontSize, 12, 48);
+                    LockScreenTopLeftFontSizeSlider.Value = val;
+                    if (LockScreenTopLeftFontSizeValueTextBlock != null)
+                        LockScreenTopLeftFontSizeValueTextBlock.Text = $"{val}px";
+                }
+                if (!string.IsNullOrWhiteSpace(payload.LockScreenTopLeftColor))
+                    SetAnnouncementComboBoxByTag(LockScreenTopLeftColorComboBox, payload.LockScreenTopLeftColor);
+                if (LockScreenBottomLeftEnabledCheckBox != null)
+                    LockScreenBottomLeftEnabledCheckBox.IsChecked = payload.LockScreenBottomLeftEnabled;
+                if (!string.IsNullOrWhiteSpace(payload.LockScreenBottomLeftText) && LockScreenBottomLeftTextBox != null)
+                    LockScreenBottomLeftTextBox.Text = payload.LockScreenBottomLeftText;
+                if (payload.LockScreenBottomLeftFontSize > 0 && LockScreenBottomLeftFontSizeSlider != null)
+                {
+                    var val = Math.Clamp(payload.LockScreenBottomLeftFontSize, 12, 48);
+                    LockScreenBottomLeftFontSizeSlider.Value = val;
+                    if (LockScreenBottomLeftFontSizeValueTextBlock != null)
+                        LockScreenBottomLeftFontSizeValueTextBlock.Text = $"{val}px";
+                }
+                if (!string.IsNullOrWhiteSpace(payload.LockScreenBottomLeftColor))
+                    SetAnnouncementComboBoxByTag(LockScreenBottomLeftColorComboBox, payload.LockScreenBottomLeftColor);
+                UpdateLockScreenAnnouncementPreview();
+            }
 
             ReadyAutoShutdownStatusTextBlock.Text =
                 $"Da luu: may San sang khong login qua {_readyAutoShutdownMinutes} phut se tu tat.";
@@ -844,6 +1016,12 @@ public partial class MainWindow : Window
             DesktopWallpaperStatusTextBlock.Foreground = Brushes.DarkGreen;
 
             LockScreenBackgroundStatusTextBlock.Foreground = Brushes.DarkGreen;
+
+            if (LockScreenAnnouncementStatusTextBlock != null)
+            {
+                LockScreenAnnouncementStatusTextBlock.Text = "✅ Đã lưu cài đặt Poster màn hình khóa thành công!";
+                LockScreenAnnouncementStatusTextBlock.Foreground = Brushes.DarkGreen;
+            }
             
             GameLauncherPathStatusTextBlock.Text = "Đã lưu đường dẫn Menu Game.";
             GameLauncherPathStatusTextBlock.Foreground = Brushes.DarkGreen;
@@ -991,12 +1169,13 @@ public partial class MainWindow : Window
         if (TryParseReadyAutoShutdownMinutes(out var minutes))
         {
             ReadyAutoShutdownStatusTextBlock.Text =
-                $"Da thay doi thanh {minutes} phut. Bam \"Luu cai dat\" de ap dung.";
+                $"Đã thay đổi thành {minutes} phút (Đang tự động lưu...)";
             ReadyAutoShutdownStatusTextBlock.Foreground = Brushes.DarkGoldenrod;
+            TriggerAutoSaveSettings(immediate: false);
             return;
         }
 
-        ReadyAutoShutdownStatusTextBlock.Text = "So phut tu tat khong hop le (1 - 240).";
+        ReadyAutoShutdownStatusTextBlock.Text = "Số phút tự tắt không hợp lệ (1 - 240).";
         ReadyAutoShutdownStatusTextBlock.Foreground = Brushes.Firebrick;
     }
 
@@ -1007,8 +1186,9 @@ public partial class MainWindow : Window
             return;
         }
 
-        LockScreenBackgroundStatusTextBlock.Text = "Da thay doi loai nen lock screen. Bam \"Luu cai dat\" de ap dung.";
+        LockScreenBackgroundStatusTextBlock.Text = "Đã thay đổi loại nền lock screen (Đang tự động lưu...)";
         LockScreenBackgroundStatusTextBlock.Foreground = Brushes.DarkGoldenrod;
+        TriggerAutoSaveSettings(immediate: true);
     }
 
     private bool _isSyncingMediaContainer = false;
@@ -1020,10 +1200,11 @@ public partial class MainWindow : Window
             return;
         }
 
-        LockScreenBackgroundStatusTextBlock.Text = "Da thay doi duong dan nen lock screen. Bam \"Luu cai dat\" de ap dung.";
+        LockScreenBackgroundStatusTextBlock.Text = "Đã thay đổi đường dẫn nền lock screen (Đang tự động lưu...)";
         LockScreenBackgroundStatusTextBlock.Foreground = Brushes.DarkGoldenrod;
 
         RebuildMediaContainerFromTextBox();
+        TriggerAutoSaveSettings(immediate: false);
     }
 
     private void RebuildMediaContainerFromTextBox()
@@ -1350,8 +1531,9 @@ public partial class MainWindow : Window
 
         if (_readyShutdownSettingsInitialized && !_isLoadingReadyShutdownSettings)
         {
-            LockScreenBackgroundStatusTextBlock.Text = "Đã thay đổi danh sách file lock screen. Bấm \"Lưu cài đặt hình nền\" để áp dụng.";
+            LockScreenBackgroundStatusTextBlock.Text = "Đã thay đổi danh sách file lock screen (Đang tự động lưu...)";
             LockScreenBackgroundStatusTextBlock.Foreground = Brushes.DarkGoldenrod;
+            TriggerAutoSaveSettings(immediate: true);
         }
     }
 
@@ -1368,8 +1550,9 @@ public partial class MainWindow : Window
             return;
         }
 
-        LockScreenBackgroundStatusTextBlock.Text = "Đã thay đổi thời gian chờ lock screen. Bấm \"Lưu cài đặt hình nền\" để áp dụng.";
+        LockScreenBackgroundStatusTextBlock.Text = "Đã thay đổi thời gian chờ lock screen (Đang tự động lưu...)";
         LockScreenBackgroundStatusTextBlock.Foreground = Brushes.DarkGoldenrod;
+        TriggerAutoSaveSettings(immediate: false);
     }
 
     private void IntervalPresetButton_Click(object sender, RoutedEventArgs e)
@@ -1377,8 +1560,9 @@ public partial class MainWindow : Window
         if (sender is Button btn && btn.Tag is string tag)
         {
             LockScreenIntervalTextBox.Text = tag;
-            LockScreenBackgroundStatusTextBlock.Text = $"Đã chọn thời gian {tag} giây. Bấm \"Lưu cài đặt hình nền\" để áp dụng.";
+            LockScreenBackgroundStatusTextBlock.Text = $"Đã chọn thời gian {tag} giây (Đang tự động lưu...)";
             LockScreenBackgroundStatusTextBlock.Foreground = Brushes.DarkGoldenrod;
+            TriggerAutoSaveSettings(immediate: true);
         }
     }
 
@@ -1394,6 +1578,12 @@ public partial class MainWindow : Window
 
             LockScreenBackgroundStatusTextBlock.Text = "✅ Đã lưu cài đặt hình nền lock screen thành công!";
             LockScreenBackgroundStatusTextBlock.Foreground = Brushes.DarkGreen;
+
+            if (LockScreenAnnouncementStatusTextBlock != null)
+            {
+                LockScreenAnnouncementStatusTextBlock.Text = "✅ Đã lưu cài đặt Poster màn hình khóa thành công!";
+                LockScreenAnnouncementStatusTextBlock.Foreground = Brushes.DarkGreen;
+            }
         }
         catch (Exception ex)
         {
@@ -1403,6 +1593,39 @@ public partial class MainWindow : Window
         finally
         {
             SaveLockScreenTabButton.IsEnabled = true;
+        }
+    }
+
+    private async void SavePosterTabButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (sender is Button btn) btn.IsEnabled = false;
+            if (LockScreenAnnouncementStatusTextBlock != null)
+            {
+                LockScreenAnnouncementStatusTextBlock.Text = "Đang lưu cài đặt Poster và đồng bộ máy trạm...";
+                LockScreenAnnouncementStatusTextBlock.Foreground = Brushes.DarkGoldenrod;
+            }
+
+            await SaveClientRuntimeSettingsAsync();
+
+            if (LockScreenAnnouncementStatusTextBlock != null)
+            {
+                LockScreenAnnouncementStatusTextBlock.Text = "✅ Đã lưu cài đặt Poster màn hình khóa thành công!";
+                LockScreenAnnouncementStatusTextBlock.Foreground = Brushes.DarkGreen;
+            }
+        }
+        catch (Exception ex)
+        {
+            if (LockScreenAnnouncementStatusTextBlock != null)
+            {
+                LockScreenAnnouncementStatusTextBlock.Text = $"Lưu thất bại: {ex.Message}";
+                LockScreenAnnouncementStatusTextBlock.Foreground = Brushes.Firebrick;
+            }
+        }
+        finally
+        {
+            if (sender is Button btn) btn.IsEnabled = true;
         }
     }
 
@@ -1426,7 +1649,8 @@ public partial class MainWindow : Window
 
         var isEnabled = MemberWithdrawEnabledCheckBox.IsChecked == true;
         AppendServiceLog(
-            $"[{DateTime.Now:HH:mm:ss}] Tinh nang rut tien hoi vien da thay doi: {(isEnabled ? "BAT" : "TAT")}. Bam \"Luu cai dat\" de ap dung.");
+            $"[{DateTime.Now:HH:mm:ss}] Tính năng rút tiền hội viên đã thay đổi: {(isEnabled ? "BẬT" : "TẮT")}. (Đang tự động lưu...)");
+        TriggerAutoSaveSettings(immediate: true);
     }
 
     private void MemberTopupRequestEnabledCheckBox_Changed(object sender, RoutedEventArgs e)
@@ -1438,7 +1662,8 @@ public partial class MainWindow : Window
 
         var isEnabled = MemberTopupRequestEnabledCheckBox.IsChecked == true;
         AppendServiceLog(
-            $"[{DateTime.Now:HH:mm:ss}] Tinh nang nap tien nhanh hoi vien da thay doi: {(isEnabled ? "BAT" : "TAT")}. Bam \"Luu cai dat\" de ap dung.");
+            $"[{DateTime.Now:HH:mm:ss}] Tính năng nạp tiền nhanh hội viên đã thay đổi: {(isEnabled ? "BẬT" : "TẮT")}. (Đang tự động lưu...)");
+        TriggerAutoSaveSettings(immediate: true);
     }
 
     private void ClientSystemTabEnabledCheckBox_Changed(object sender, RoutedEventArgs e)
@@ -1450,7 +1675,8 @@ public partial class MainWindow : Window
 
         var isEnabled = ClientSystemTabEnabledCheckBox.IsChecked == true;
         AppendServiceLog(
-            $"[{DateTime.Now:HH:mm:ss}] Cài đặt hiển thị tab Hệ thống máy trạm đã thay đổi: {(isEnabled ? "BẬT" : "TẮT")}. Bấm \"Lưu cài đặt\" để áp dụng.");
+            $"[{DateTime.Now:HH:mm:ss}] Cài đặt hiển thị tab Hệ thống máy trạm đã thay đổi: {(isEnabled ? "BẬT" : "TẮT")}. (Đang tự động lưu...)");
+        TriggerAutoSaveSettings(immediate: true);
     }
 
     private void RamCleanerEnabledCheckBox_Changed(object sender, RoutedEventArgs e)
@@ -1469,13 +1695,14 @@ public partial class MainWindow : Window
         if (RamCleanerSettingsStatusTextBlock is not null)
         {
             RamCleanerSettingsStatusTextBlock.Text = isEnabled
-                ? "Đã bật Giải phóng RAM máy trạm. Bấm \"Lưu cài đặt\" để áp dụng."
-                : "Đã tắt Giải phóng RAM máy trạm. Bấm \"Lưu cài đặt\" để áp dụng.";
+                ? "Đã bật Giải phóng RAM máy trạm (Đang tự động lưu...)"
+                : "Đã tắt Giải phóng RAM máy trạm (Đang tự động lưu...)";
             RamCleanerSettingsStatusTextBlock.Foreground = Brushes.DarkGoldenrod;
         }
 
         AppendServiceLog(
-            $"[{DateTime.Now:HH:mm:ss}] Tính năng Giải phóng RAM máy trạm đã thay đổi: {(isEnabled ? "BẬT" : "TẮT")}. Bấm \"Lưu cài đặt\" để áp dụng.");
+            $"[{DateTime.Now:HH:mm:ss}] Tính năng Giải phóng RAM máy trạm đã thay đổi: {(isEnabled ? "BẬT" : "TẮT")}.");
+        TriggerAutoSaveSettings(immediate: true);
     }
 
     private void AutoCleanRamOnLockCheckBox_Changed(object sender, RoutedEventArgs e)
@@ -1489,13 +1716,14 @@ public partial class MainWindow : Window
         if (RamCleanerSettingsStatusTextBlock is not null)
         {
             RamCleanerSettingsStatusTextBlock.Text = isAuto
-                ? "Đã bật tự động dọn RAM khi khóa máy. Bấm \"Lưu cài đặt\" để áp dụng."
-                : "Đã tắt tự động dọn RAM khi khóa máy. Bấm \"Lưu cài đặt\" để áp dụng.";
+                ? "Đã bật tự động dọn RAM khi khóa máy (Đang tự động lưu...)"
+                : "Đã tắt tự động dọn RAM khi khóa máy (Đang tự động lưu...)";
             RamCleanerSettingsStatusTextBlock.Foreground = Brushes.DarkGoldenrod;
         }
 
         AppendServiceLog(
-            $"[{DateTime.Now:HH:mm:ss}] Tự động giải phóng RAM khi khóa máy đã thay đổi: {(isAuto ? "BẬT" : "TẮT")}. Bấm \"Lưu cài đặt\" để áp dụng.");
+            $"[{DateTime.Now:HH:mm:ss}] Tự động giải phóng RAM khi khóa máy đã thay đổi: {(isAuto ? "BẬT" : "TẮT")}.");
+        TriggerAutoSaveSettings(immediate: true);
     }
 
     private void CleanServerRamNowButton_Click(object sender, RoutedEventArgs e)
@@ -1972,6 +2200,94 @@ public partial class MainWindow : Window
         }
     }
 
+    private DispatcherTimer? _autoSaveSettingsTimer;
+    private bool _isAutoSavingSettings;
+
+    private void TriggerAutoSaveSettings(bool immediate = false)
+    {
+        if (!_readyShutdownSettingsInitialized || _isLoadingReadyShutdownSettings || _isAutoSavingSettings)
+        {
+            return;
+        }
+
+        if (_autoSaveSettingsTimer == null)
+        {
+            _autoSaveSettingsTimer = new DispatcherTimer();
+            _autoSaveSettingsTimer.Tick += async (_, _) =>
+            {
+                _autoSaveSettingsTimer.Stop();
+                await ExecuteAutoSaveSettingsAsync();
+            };
+        }
+
+        _autoSaveSettingsTimer.Stop();
+        _autoSaveSettingsTimer.Interval = TimeSpan.FromMilliseconds(immediate ? 80 : 450);
+        _autoSaveSettingsTimer.Start();
+
+        if (SystemSettingsSaveStatusTextBlock is not null)
+        {
+            SystemSettingsSaveStatusTextBlock.Text = "⏳ Đang tự động lưu...";
+            SystemSettingsSaveStatusTextBlock.Foreground = Brushes.DimGray;
+            SystemSettingsSaveStatusTextBlock.Visibility = Visibility.Visible;
+        }
+    }
+
+    private async Task ExecuteAutoSaveSettingsAsync()
+    {
+        if (_isAutoSavingSettings || !_readyShutdownSettingsInitialized || _isLoadingReadyShutdownSettings)
+        {
+            return;
+        }
+
+        try
+        {
+            _isAutoSavingSettings = true;
+
+            if (SystemSettingsSaveStatusTextBlock is not null)
+            {
+                SystemSettingsSaveStatusTextBlock.Text = "⏳ Đang lưu cài đặt...";
+                SystemSettingsSaveStatusTextBlock.Foreground = Brushes.DimGray;
+                SystemSettingsSaveStatusTextBlock.Visibility = Visibility.Visible;
+            }
+
+            SaveSettings();
+            await SaveClientRuntimeSettingsAsync();
+
+            if (_loyaltySettingsInitialized && !_isLoadingLoyaltySettings)
+            {
+                try { await SaveLoyaltySettingsAsync(); } catch { }
+            }
+            if (_guestLoginSettingsInitialized && !_isLoadingGuestLoginSettings)
+            {
+                try { await SaveGuestLoginSettingsAsync(); } catch { }
+            }
+            if (_topupPromoSettingsInitialized && !_isLoadingTopupPromoSettings)
+            {
+                try { await SaveTopupPromoSettingsAsync(); } catch { }
+            }
+
+            if (SystemSettingsSaveStatusTextBlock is not null)
+            {
+                SystemSettingsSaveStatusTextBlock.Text = $"✔ Tự động lưu lúc {DateTime.Now:HH:mm:ss}";
+                SystemSettingsSaveStatusTextBlock.Foreground = Brushes.DarkGreen;
+                SystemSettingsSaveStatusTextBlock.Visibility = Visibility.Visible;
+            }
+        }
+        catch (Exception ex)
+        {
+            if (SystemSettingsSaveStatusTextBlock is not null)
+            {
+                SystemSettingsSaveStatusTextBlock.Text = $"⚠ Tự động lưu: {ex.Message}";
+                SystemSettingsSaveStatusTextBlock.Foreground = Brushes.Firebrick;
+                SystemSettingsSaveStatusTextBlock.Visibility = Visibility.Visible;
+            }
+        }
+        finally
+        {
+            _isAutoSavingSettings = false;
+        }
+    }
+
     private void DesktopWallpaperConfig_Changed(object sender, RoutedEventArgs e)
     {
         if (!_readyShutdownSettingsInitialized || _isLoadingReadyShutdownSettings)
@@ -1981,9 +2297,10 @@ public partial class MainWindow : Window
 
         var isEnabled = DesktopWallpaperEnabledCheckBox.IsChecked == true;
         DesktopWallpaperStatusTextBlock.Text = isEnabled
-            ? "Đã bật hình nền desktop. Bấm \"Lưu cài đặt hình nền\" hoặc \"Áp dụng ngay\" để áp dụng."
-            : "Đã tắt hình nền desktop. Bấm \"Lưu cài đặt hình nền\" hoặc \"Áp dụng ngay\" để áp dụng.";
+            ? "Đã bật hình nền desktop (Đang tự động lưu...)"
+            : "Đã tắt hình nền desktop (Đang tự động lưu...)";
         DesktopWallpaperStatusTextBlock.Foreground = Brushes.DarkGoldenrod;
+        TriggerAutoSaveSettings(immediate: true);
     }
 
     private void DesktopWallpaperUrlTextBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -1994,8 +2311,9 @@ public partial class MainWindow : Window
         }
 
         UpdateDesktopWallpaperPreview(DesktopWallpaperUrlTextBox.Text);
-        DesktopWallpaperStatusTextBlock.Text = "Đã thay đổi đường dẫn hình nền. Bấm \"Lưu cài đặt hình nền\" hoặc \"Áp dụng ngay\" để áp dụng.";
+        DesktopWallpaperStatusTextBlock.Text = "Đã thay đổi đường dẫn hình nền (Đang tự động lưu...)";
         DesktopWallpaperStatusTextBlock.Foreground = Brushes.DarkGoldenrod;
+        TriggerAutoSaveSettings(immediate: false);
     }
 
     private void DesktopWallpaperStyleComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -2005,8 +2323,508 @@ public partial class MainWindow : Window
             return;
         }
 
-        DesktopWallpaperStatusTextBlock.Text = "Đã thay đổi kiểu hiển thị hình nền. Bấm \"Lưu cài đặt hình nền\" hoặc \"Áp dụng ngay\" để áp dụng.";
+        DesktopWallpaperStatusTextBlock.Text = "Đã thay đổi kiểu hiển thị hình nền (Đang tự động lưu...)";
         DesktopWallpaperStatusTextBlock.Foreground = Brushes.DarkGoldenrod;
+        TriggerAutoSaveSettings(immediate: true);
+    }
+
+    private void LockScreenAnnouncementConfig_Changed(object sender, RoutedEventArgs e)
+    {
+        UpdateLockScreenAnnouncementPreview();
+        if (!_readyShutdownSettingsInitialized || _isLoadingReadyShutdownSettings)
+        {
+            return;
+        }
+
+        if (LockScreenAnnouncementStatusTextBlock != null)
+        {
+            LockScreenAnnouncementStatusTextBlock.Text = "Đang tự động lưu thông tin quảng bá màn hình khóa...";
+            LockScreenAnnouncementStatusTextBlock.Foreground = Brushes.DarkGoldenrod;
+        }
+        TriggerAutoSaveSettings(immediate: sender is CheckBox);
+    }
+
+    private void LockScreenAnnouncementConfig_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        UpdateLockScreenAnnouncementPreview();
+        if (!_readyShutdownSettingsInitialized || _isLoadingReadyShutdownSettings)
+        {
+            return;
+        }
+
+        if (LockScreenAnnouncementStatusTextBlock != null)
+        {
+            LockScreenAnnouncementStatusTextBlock.Text = "Đang tự động lưu kiểu hiển thị thông tin màn hình khóa...";
+            LockScreenAnnouncementStatusTextBlock.Foreground = Brushes.DarkGoldenrod;
+        }
+        TriggerAutoSaveSettings(immediate: true);
+    }
+
+    private void LockScreenAnnouncementTitleSizeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (LockScreenAnnouncementTitleSizeValueTextBlock != null)
+        {
+            var val = (int)Math.Round(e.NewValue);
+            LockScreenAnnouncementTitleSizeValueTextBlock.Text = $"{val}px";
+        }
+        UpdateLockScreenAnnouncementPreview();
+        if (!_readyShutdownSettingsInitialized || _isLoadingReadyShutdownSettings)
+        {
+            return;
+        }
+        if (LockScreenAnnouncementStatusTextBlock != null)
+        {
+            LockScreenAnnouncementStatusTextBlock.Text = "Đang tự động lưu kích cỡ chữ tiêu đề...";
+            LockScreenAnnouncementStatusTextBlock.Foreground = Brushes.DarkGoldenrod;
+        }
+        TriggerAutoSaveSettings(immediate: false);
+    }
+
+    private void LockScreenAnnouncementContentSizeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (LockScreenAnnouncementContentSizeValueTextBlock != null)
+        {
+            var val = (int)Math.Round(e.NewValue);
+            LockScreenAnnouncementContentSizeValueTextBlock.Text = $"{val}px";
+        }
+        UpdateLockScreenAnnouncementPreview();
+        if (!_readyShutdownSettingsInitialized || _isLoadingReadyShutdownSettings)
+        {
+            return;
+        }
+        if (LockScreenAnnouncementStatusTextBlock != null)
+        {
+            LockScreenAnnouncementStatusTextBlock.Text = "Đang tự động lưu kích cỡ chữ nội dung...";
+            LockScreenAnnouncementStatusTextBlock.Foreground = Brushes.DarkGoldenrod;
+        }
+        TriggerAutoSaveSettings(immediate: false);
+    }
+
+    private void LockScreenTopLeftConfig_Changed(object sender, RoutedEventArgs e)
+    {
+        UpdateLockScreenAnnouncementPreview();
+        if (!_readyShutdownSettingsInitialized || _isLoadingReadyShutdownSettings)
+        {
+            return;
+        }
+
+        if (LockScreenAnnouncementStatusTextBlock != null)
+        {
+            LockScreenAnnouncementStatusTextBlock.Text = "Đang tự động lưu poster góc trái...";
+            LockScreenAnnouncementStatusTextBlock.Foreground = Brushes.DarkGoldenrod;
+        }
+        TriggerAutoSaveSettings(immediate: sender is CheckBox);
+    }
+
+    private void LockScreenTopLeftConfig_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        UpdateLockScreenAnnouncementPreview();
+        if (!_readyShutdownSettingsInitialized || _isLoadingReadyShutdownSettings)
+        {
+            return;
+        }
+
+        if (LockScreenAnnouncementStatusTextBlock != null)
+        {
+            LockScreenAnnouncementStatusTextBlock.Text = "Đang tự động lưu màu sắc poster góc trái...";
+            LockScreenAnnouncementStatusTextBlock.Foreground = Brushes.DarkGoldenrod;
+        }
+        TriggerAutoSaveSettings(immediate: true);
+    }
+
+    private void LockScreenTopLeftFontSizeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (LockScreenTopLeftFontSizeValueTextBlock != null)
+        {
+            var val = (int)Math.Round(e.NewValue);
+            LockScreenTopLeftFontSizeValueTextBlock.Text = $"{val}px";
+        }
+        UpdateLockScreenAnnouncementPreview();
+        if (!_readyShutdownSettingsInitialized || _isLoadingReadyShutdownSettings)
+        {
+            return;
+        }
+        if (LockScreenAnnouncementStatusTextBlock != null)
+        {
+            LockScreenAnnouncementStatusTextBlock.Text = "Đang tự động lưu cỡ chữ poster góc trái...";
+            LockScreenAnnouncementStatusTextBlock.Foreground = Brushes.DarkGoldenrod;
+        }
+        TriggerAutoSaveSettings(immediate: false);
+    }
+
+    private void LockScreenBottomLeftConfig_Changed(object sender, RoutedEventArgs e)
+    {
+        UpdateLockScreenAnnouncementPreview();
+        if (!_readyShutdownSettingsInitialized || _isLoadingReadyShutdownSettings)
+        {
+            return;
+        }
+
+        if (LockScreenAnnouncementStatusTextBlock != null)
+        {
+            LockScreenAnnouncementStatusTextBlock.Text = "Đang tự động lưu poster góc dưới trái...";
+            LockScreenAnnouncementStatusTextBlock.Foreground = Brushes.DarkGoldenrod;
+        }
+        TriggerAutoSaveSettings(immediate: sender is CheckBox);
+    }
+
+    private void LockScreenBottomLeftConfig_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        UpdateLockScreenAnnouncementPreview();
+        if (!_readyShutdownSettingsInitialized || _isLoadingReadyShutdownSettings)
+        {
+            return;
+        }
+
+        if (LockScreenAnnouncementStatusTextBlock != null)
+        {
+            LockScreenAnnouncementStatusTextBlock.Text = "Đang tự động lưu màu sắc poster góc dưới trái...";
+            LockScreenAnnouncementStatusTextBlock.Foreground = Brushes.DarkGoldenrod;
+        }
+        TriggerAutoSaveSettings(immediate: true);
+    }
+
+    private void LockScreenBottomLeftFontSizeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (LockScreenBottomLeftFontSizeValueTextBlock != null)
+        {
+            var val = (int)Math.Round(e.NewValue);
+            LockScreenBottomLeftFontSizeValueTextBlock.Text = $"{val}px";
+        }
+        UpdateLockScreenAnnouncementPreview();
+        if (!_readyShutdownSettingsInitialized || _isLoadingReadyShutdownSettings)
+        {
+            return;
+        }
+        if (LockScreenAnnouncementStatusTextBlock != null)
+        {
+            LockScreenAnnouncementStatusTextBlock.Text = "Đang tự động lưu cỡ chữ poster góc dưới trái...";
+            LockScreenAnnouncementStatusTextBlock.Foreground = Brushes.DarkGoldenrod;
+        }
+        TriggerAutoSaveSettings(immediate: false);
+    }
+
+    private void UpdateLockScreenAnnouncementPreview()
+    {
+        if (LockScreenAnnouncementPreviewContainer == null)
+        {
+            return;
+        }
+
+        try
+        {
+            var isEnabled = LockScreenAnnouncementEnabledCheckBox?.IsChecked == true;
+            if (LockScreenAnnouncementPreviewStatusTextBlock != null)
+            {
+                if (isEnabled)
+                {
+                    LockScreenAnnouncementPreviewStatusTextBlock.Text = "✨ Đang hiển thị trực tiếp trên máy trạm";
+                    LockScreenAnnouncementPreviewStatusTextBlock.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#4ADE80"));
+                }
+                else
+                {
+                    LockScreenAnnouncementPreviewStatusTextBlock.Text = "⚠️ Đang tắt hiển thị (Bật checkbox phía trên để kích hoạt)";
+                    LockScreenAnnouncementPreviewStatusTextBlock.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#94A3B8"));
+                }
+            }
+
+            LockScreenAnnouncementPreviewContainer.Opacity = isEnabled ? 1.0 : 0.55;
+
+            var titleText = LockScreenAnnouncementTitleTextBox?.Text?.Trim();
+            if (string.IsNullOrWhiteSpace(titleText))
+            {
+                titleText = "CyberS - PHẦN MỀM QUẢN LÝ PHÒNG MÁY";
+            }
+
+            var subtitleText = LockScreenAnnouncementSubtitleTextBox?.Text?.Trim() ?? string.Empty;
+            var contentText = LockScreenAnnouncementContentTextBox?.Text?.Trim() ?? string.Empty;
+
+            var titleSize = LockScreenAnnouncementTitleSizeSlider != null ? LockScreenAnnouncementTitleSizeSlider.Value : 24;
+            var contentSize = LockScreenAnnouncementContentSizeSlider != null ? LockScreenAnnouncementContentSizeSlider.Value : 14;
+
+            var titleColorTag = GetAnnouncementComboBoxTag(LockScreenAnnouncementTitleColorComboBox, "gold");
+            var subtitleColorTag = GetAnnouncementComboBoxTag(LockScreenAnnouncementSubtitleColorComboBox, "#38BDF8");
+            var shadowModeTag = GetAnnouncementComboBoxTag(LockScreenAnnouncementShadowModeComboBox, "neon");
+
+            // 1. Title TextBlock
+            if (LockScreenAnnouncementPreviewTitleTextBlock != null)
+            {
+                LockScreenAnnouncementPreviewTitleTextBlock.Text = titleText;
+                LockScreenAnnouncementPreviewTitleTextBlock.FontSize = titleSize;
+                LockScreenAnnouncementPreviewTitleTextBlock.LineHeight = Math.Max(titleSize + 6, titleSize * 1.25);
+                ApplyAnnouncementPreviewTitleColor(LockScreenAnnouncementPreviewTitleTextBlock, titleColorTag);
+            }
+
+            // 2. Subtitle Color & Laser Divider
+            TryParsePreviewBrush(subtitleColorTag, out var subtitleBrush, out var subtitleColor);
+
+            if (LockScreenAnnouncementPreviewDividerRectangle != null)
+            {
+                LockScreenAnnouncementPreviewDividerRectangle.Fill = CreatePreviewDividerBrush(subtitleColor);
+                LockScreenAnnouncementPreviewDividerRectangle.Visibility = string.IsNullOrWhiteSpace(subtitleText) ? Visibility.Collapsed : Visibility.Visible;
+            }
+
+            // 3. Subtitle TextBlock
+            if (LockScreenAnnouncementPreviewSubtitleTextBlock != null)
+            {
+                LockScreenAnnouncementPreviewSubtitleTextBlock.Text = subtitleText;
+                LockScreenAnnouncementPreviewSubtitleTextBlock.Visibility = string.IsNullOrWhiteSpace(subtitleText) ? Visibility.Collapsed : Visibility.Visible;
+                var subSize = Math.Max(12.0, Math.Round(titleSize * 0.58));
+                LockScreenAnnouncementPreviewSubtitleTextBlock.FontSize = subSize;
+                LockScreenAnnouncementPreviewSubtitleTextBlock.Foreground = subtitleBrush;
+            }
+
+            // 4. Content TextBlock
+            if (LockScreenAnnouncementPreviewContentTextBlock != null)
+            {
+                LockScreenAnnouncementPreviewContentTextBlock.Text = contentText;
+                LockScreenAnnouncementPreviewContentTextBlock.Visibility = string.IsNullOrWhiteSpace(contentText) ? Visibility.Collapsed : Visibility.Visible;
+                LockScreenAnnouncementPreviewContentTextBlock.FontSize = contentSize;
+                LockScreenAnnouncementPreviewContentTextBlock.LineHeight = Math.Max(contentSize + 6, contentSize * 1.45);
+            }
+
+            // 5. Top-Left Poster Preview
+            if (LockScreenTopLeftPreviewTextBlock != null)
+            {
+                var isTopLeftEnabled = LockScreenTopLeftEnabledCheckBox?.IsChecked == true;
+                var topLeftText = LockScreenTopLeftTextBox?.Text?.Trim() ?? string.Empty;
+                var topLeftFontSize = LockScreenTopLeftFontSizeSlider != null ? LockScreenTopLeftFontSizeSlider.Value : 18;
+                var topLeftColorTag = GetAnnouncementComboBoxTag(LockScreenTopLeftColorComboBox, "#FFFFFF");
+
+                if (isTopLeftEnabled && !string.IsNullOrWhiteSpace(topLeftText))
+                {
+                    LockScreenTopLeftPreviewTextBlock.Text = topLeftText;
+                    LockScreenTopLeftPreviewTextBlock.FontSize = topLeftFontSize;
+                    LockScreenTopLeftPreviewTextBlock.LineHeight = Math.Max(topLeftFontSize + 4, topLeftFontSize * 1.35);
+                    ApplyAnnouncementPreviewTitleColor(LockScreenTopLeftPreviewTextBlock, topLeftColorTag);
+                    LockScreenTopLeftPreviewTextBlock.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    LockScreenTopLeftPreviewTextBlock.Visibility = Visibility.Collapsed;
+                }
+            }
+
+            if (LockScreenBottomLeftPreviewTextBlock != null)
+            {
+                var isBottomLeftEnabled = LockScreenBottomLeftEnabledCheckBox?.IsChecked == true;
+                var bottomLeftText = LockScreenBottomLeftTextBox?.Text?.Trim() ?? string.Empty;
+                var bottomLeftFontSize = LockScreenBottomLeftFontSizeSlider != null ? LockScreenBottomLeftFontSizeSlider.Value : 18;
+                var bottomLeftColorTag = GetAnnouncementComboBoxTag(LockScreenBottomLeftColorComboBox, "#FFFFFF");
+
+                if (isBottomLeftEnabled && !string.IsNullOrWhiteSpace(bottomLeftText))
+                {
+                    LockScreenBottomLeftPreviewTextBlock.Text = bottomLeftText;
+                    LockScreenBottomLeftPreviewTextBlock.FontSize = bottomLeftFontSize;
+                    LockScreenBottomLeftPreviewTextBlock.LineHeight = Math.Max(bottomLeftFontSize + 4, bottomLeftFontSize * 1.35);
+                    ApplyAnnouncementPreviewTitleColor(LockScreenBottomLeftPreviewTextBlock, bottomLeftColorTag);
+                    LockScreenBottomLeftPreviewTextBlock.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    LockScreenBottomLeftPreviewTextBlock.Visibility = Visibility.Collapsed;
+                }
+            }
+
+            // 6. Shadow & Glow Effects
+            ApplyPreviewShadowEffects(shadowModeTag, subtitleColor);
+        }
+        catch
+        {
+            // Safeguard against UI preview exceptions
+        }
+    }
+
+    private static void ApplyAnnouncementPreviewTitleColor(TextBlock textBlock, string colorTag)
+    {
+        if (string.Equals(colorTag, "gold", StringComparison.OrdinalIgnoreCase))
+        {
+            var brush = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(1, 1)
+            };
+            brush.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#FFFFFF"), 0.0));
+            brush.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#FDE047"), 0.4));
+            brush.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#F59E0B"), 1.0));
+            textBlock.Foreground = brush;
+        }
+        else
+        {
+            if (TryParsePreviewBrush(colorTag, out var solidBrush, out _))
+            {
+                textBlock.Foreground = solidBrush;
+            }
+            else
+            {
+                textBlock.Foreground = Brushes.White;
+            }
+        }
+    }
+
+    private static bool TryParsePreviewBrush(string colorTag, out Brush brush, out Color color)
+    {
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(colorTag))
+            {
+                var converted = (Color)ColorConverter.ConvertFromString(colorTag);
+                color = converted;
+                brush = new SolidColorBrush(converted);
+                return true;
+            }
+        }
+        catch
+        {
+        }
+
+        color = (Color)ColorConverter.ConvertFromString("#38BDF8");
+        brush = new SolidColorBrush(color);
+        return false;
+    }
+
+    private static LinearGradientBrush CreatePreviewDividerBrush(Color baseColor)
+    {
+        var brush = new LinearGradientBrush
+        {
+            StartPoint = new Point(0, 0),
+            EndPoint = new Point(1, 0)
+        };
+        brush.GradientStops.Add(new GradientStop(Color.FromArgb(0, baseColor.R, baseColor.G, baseColor.B), 0.0));
+        brush.GradientStops.Add(new GradientStop(Color.FromArgb(200, baseColor.R, baseColor.G, baseColor.B), 0.25));
+        brush.GradientStops.Add(new GradientStop(Color.FromArgb(255, 255, 255, 255), 0.5));
+        brush.GradientStops.Add(new GradientStop(Color.FromArgb(200, baseColor.R, baseColor.G, baseColor.B), 0.75));
+        brush.GradientStops.Add(new GradientStop(Color.FromArgb(0, baseColor.R, baseColor.G, baseColor.B), 1.0));
+        return brush;
+    }
+
+    private void ApplyPreviewShadowEffects(string shadowMode, Color glowColor)
+    {
+        if (LockScreenAnnouncementPreviewTitleTextBlock == null) return;
+
+        switch (shadowMode.ToLowerInvariant())
+        {
+            case "neon":
+                LockScreenAnnouncementPreviewTitleTextBlock.Effect = new DropShadowEffect
+                {
+                    Color = (Color)ColorConverter.ConvertFromString("#F59E0B"),
+                    BlurRadius = 14,
+                    ShadowDepth = 0,
+                    Opacity = 0.85
+                };
+                if (LockScreenAnnouncementPreviewDividerRectangle != null)
+                {
+                    LockScreenAnnouncementPreviewDividerRectangle.Effect = new DropShadowEffect
+                    {
+                        Color = glowColor,
+                        BlurRadius = 12,
+                        ShadowDepth = 0,
+                        Opacity = 0.9
+                    };
+                }
+                if (LockScreenAnnouncementPreviewSubtitleTextBlock != null)
+                {
+                    LockScreenAnnouncementPreviewSubtitleTextBlock.Effect = new DropShadowEffect
+                    {
+                        Color = glowColor,
+                        BlurRadius = 12,
+                        ShadowDepth = 0,
+                        Opacity = 0.85
+                    };
+                }
+                if (LockScreenAnnouncementPreviewContentTextBlock != null)
+                {
+                    LockScreenAnnouncementPreviewContentTextBlock.Effect = new DropShadowEffect
+                    {
+                        Color = Colors.Black,
+                        BlurRadius = 8,
+                        ShadowDepth = 2,
+                        Direction = 315,
+                        Opacity = 0.85
+                    };
+                }
+                break;
+
+            case "dark":
+                var darkShadow = new DropShadowEffect
+                {
+                    Color = Colors.Black,
+                    BlurRadius = 10,
+                    ShadowDepth = 3,
+                    Direction = 315,
+                    Opacity = 0.95
+                };
+                LockScreenAnnouncementPreviewTitleTextBlock.Effect = darkShadow;
+                if (LockScreenAnnouncementPreviewDividerRectangle != null) LockScreenAnnouncementPreviewDividerRectangle.Effect = null;
+                if (LockScreenAnnouncementPreviewSubtitleTextBlock != null)
+                {
+                    LockScreenAnnouncementPreviewSubtitleTextBlock.Effect = new DropShadowEffect
+                    {
+                        Color = Colors.Black,
+                        BlurRadius = 8,
+                        ShadowDepth = 2,
+                        Direction = 315,
+                        Opacity = 0.95
+                    };
+                }
+                if (LockScreenAnnouncementPreviewContentTextBlock != null)
+                {
+                    LockScreenAnnouncementPreviewContentTextBlock.Effect = new DropShadowEffect
+                    {
+                        Color = Colors.Black,
+                        BlurRadius = 6,
+                        ShadowDepth = 2,
+                        Direction = 315,
+                        Opacity = 0.9
+                    };
+                }
+                break;
+
+            case "subtle":
+                var subtleShadow = new DropShadowEffect
+                {
+                    Color = Colors.Black,
+                    BlurRadius = 4,
+                    ShadowDepth = 1,
+                    Direction = 315,
+                    Opacity = 0.65
+                };
+                LockScreenAnnouncementPreviewTitleTextBlock.Effect = subtleShadow;
+                if (LockScreenAnnouncementPreviewDividerRectangle != null) LockScreenAnnouncementPreviewDividerRectangle.Effect = null;
+                if (LockScreenAnnouncementPreviewSubtitleTextBlock != null) LockScreenAnnouncementPreviewSubtitleTextBlock.Effect = subtleShadow;
+                if (LockScreenAnnouncementPreviewContentTextBlock != null) LockScreenAnnouncementPreviewContentTextBlock.Effect = subtleShadow;
+                break;
+
+            case "none":
+            default:
+                LockScreenAnnouncementPreviewTitleTextBlock.Effect = null;
+                if (LockScreenAnnouncementPreviewDividerRectangle != null) LockScreenAnnouncementPreviewDividerRectangle.Effect = null;
+                if (LockScreenAnnouncementPreviewSubtitleTextBlock != null) LockScreenAnnouncementPreviewSubtitleTextBlock.Effect = null;
+                if (LockScreenAnnouncementPreviewContentTextBlock != null) LockScreenAnnouncementPreviewContentTextBlock.Effect = null;
+                break;
+        }
+    }
+
+    private static void SetAnnouncementComboBoxByTag(ComboBox? comboBox, string? tagValue)
+    {
+        if (comboBox == null || string.IsNullOrWhiteSpace(tagValue)) return;
+        foreach (var item in comboBox.Items)
+        {
+            if (item is ComboBoxItem cbi && string.Equals(cbi.Tag?.ToString(), tagValue, StringComparison.OrdinalIgnoreCase))
+            {
+                comboBox.SelectedItem = cbi;
+                return;
+            }
+        }
+    }
+
+    private static string GetAnnouncementComboBoxTag(ComboBox? comboBox, string fallback)
+    {
+        if (comboBox?.SelectedItem is ComboBoxItem cbi && cbi.Tag != null)
+        {
+            return cbi.Tag.ToString() ?? fallback;
+        }
+        return fallback;
     }
 
     private async Task LoadLoyaltySettingsAsync()
@@ -2251,8 +3069,9 @@ public partial class MainWindow : Window
         }
 
         LoyaltySettingsStatusTextBlock.Text =
-            "Đã thay đổi thông số tích lũy. Bấm \"Lưu cài đặt\" để áp dụng lên backend.";
+            "Đã thay đổi thông số tích lũy (Đang tự động lưu...)";
         LoyaltySettingsStatusTextBlock.Foreground = Brushes.DarkGoldenrod;
+        TriggerAutoSaveSettings(immediate: false);
     }
 
     private void HorseRaceMinRankComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -2263,8 +3082,9 @@ public partial class MainWindow : Window
         }
 
         LoyaltySettingsStatusTextBlock.Text =
-            "Đã thay đổi điều kiện hạng chơi đua ngựa. Bấm \"Lưu cài đặt\" để áp dụng lên backend.";
+            "Đã thay đổi điều kiện hạng chơi đua ngựa (Đang tự động lưu...)";
         LoyaltySettingsStatusTextBlock.Foreground = Brushes.DarkGoldenrod;
+        TriggerAutoSaveSettings(immediate: true);
     }
 
     private static bool TryParsePositiveInt(string value, out int parsed)
@@ -2372,7 +3192,8 @@ public partial class MainWindow : Window
     private void GuestLoginEnabledCheckBox_Changed(object sender, RoutedEventArgs e)
     {
         if (!_guestLoginSettingsInitialized || _isLoadingGuestLoginSettings) return;
-        AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Tr\u1ea1ng th\u00e1i Kh\u00e1ch v\u00e3ng lai thay \u0111\u1edbi. B\u1ea5m \"L\u01b0u c\u00e0i \u0111\u1eb7t\" \u0111\u1ec3 \u00e1p d\u1ee5ng.");
+        AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Trạng thái Khách vãng lai thay đổi (Đang tự động lưu...)");
+        TriggerAutoSaveSettings(immediate: true);
     }
 
     private async Task LoadBackupSettingsAsync()
@@ -3094,6 +3915,7 @@ public partial class MainWindow : Window
 
         ApplyUiFontSize(e.NewValue);
         SaveSettings();
+        TriggerAutoSaveSettings(immediate: false);
     }
 
     private void AppFontFamilyComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -3107,6 +3929,7 @@ public partial class MainWindow : Window
         ApplyUiFontFamily(fontName);
         SaveSettings();
         AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Đã đổi phông chữ giao diện sang: {fontName}");
+        TriggerAutoSaveSettings(immediate: true);
     }
 
     private void MachineTableFontSizeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -3117,6 +3940,8 @@ public partial class MainWindow : Window
         }
 
         ApplyMachineTableFontSize(e.NewValue);
+        SaveSettings();
+        TriggerAutoSaveSettings(immediate: false);
     }
 
     private void MachineTableIconSizeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -3127,6 +3952,8 @@ public partial class MainWindow : Window
         }
 
         ApplyMachineTableIconSize(e.NewValue);
+        SaveSettings();
+        TriggerAutoSaveSettings(immediate: false);
     }
 
     private void MachineTableItemSpacingSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -3137,6 +3964,8 @@ public partial class MainWindow : Window
         }
 
         ApplyMachineTableItemSpacing(e.NewValue);
+        SaveSettings();
+        TriggerAutoSaveSettings(immediate: false);
     }
 
     private void MachineContextMenuPaddingSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -3147,6 +3976,8 @@ public partial class MainWindow : Window
         }
 
         ApplyMachineContextMenuPadding(e.NewValue);
+        SaveSettings();
+        TriggerAutoSaveSettings(immediate: false);
     }
 
     private void MachineContextMenuFontSizeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -3157,6 +3988,8 @@ public partial class MainWindow : Window
         }
 
         ApplyMachineContextMenuFontSize(e.NewValue);
+        SaveSettings();
+        TriggerAutoSaveSettings(immediate: false);
     }
 
     private async void SaveFontSizeButton_Click(object sender, RoutedEventArgs e)
@@ -3310,7 +4143,7 @@ public partial class MainWindow : Window
 
     private async Task ShowChangeAdminCredentialPopupAsync()
     {
-        var currentUsername = "admin";
+        var currentUsername = "administrator";
         try
         {
             var settings = await _httpClient.GetFromJsonAsync<Dictionary<string, string>>(
@@ -3328,183 +4161,21 @@ public partial class MainWindow : Window
             // Keep default value if loading current username fails.
         }
 
-        var dialog = new Window
+        var dialog = new Windows.ChangeAgentAdminCredentialWindow(_httpClient, _settings.BackendApiBaseUrl, currentUsername)
         {
-            Title = "Doi tai khoan Admin may tram",
-            Width = 470,
-            Height = 280,
-            ResizeMode = ResizeMode.NoResize,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            WindowStyle = WindowStyle.SingleBorderWindow,
-            ShowInTaskbar = false,
-            Owner = this,
+            Owner = this
         };
 
-        var root = new Grid { Margin = new Thickness(16) };
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-
-        var titleText = new TextBlock
+        if (dialog.ShowDialog() == true && !string.IsNullOrWhiteSpace(dialog.UpdatedUsername))
         {
-            Text = "Cap nhat tai khoan dang nhap Admin may tram",
-            FontSize = 18,
-            FontWeight = FontWeights.SemiBold,
-            Margin = new Thickness(0, 0, 0, 10),
-        };
-        Grid.SetRow(titleText, 0);
-        root.Children.Add(titleText);
-
-        var usernameLabel = new TextBlock
-        {
-            Text = "Username:",
-            Margin = new Thickness(0, 0, 0, 4),
-        };
-        Grid.SetRow(usernameLabel, 1);
-        root.Children.Add(usernameLabel);
-
-        var usernameBox = new TextBox
-        {
-            Height = 32,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            Text = currentUsername,
-            Margin = new Thickness(0, 0, 0, 10),
-        };
-        Grid.SetRow(usernameBox, 2);
-        root.Children.Add(usernameBox);
-
-        var passwordLabel = new TextBlock
-        {
-            Text = "Password moi:",
-            Margin = new Thickness(0, 0, 0, 4),
-        };
-        Grid.SetRow(passwordLabel, 3);
-        root.Children.Add(passwordLabel);
-
-        var passwordBox = new PasswordBox
-        {
-            Height = 32,
-            Padding = new Thickness(6, 4, 6, 4),
-            Margin = new Thickness(0, 0, 0, 8),
-        };
-        Grid.SetRow(passwordBox, 4);
-        root.Children.Add(passwordBox);
-
-        var hintText = new TextBlock
-        {
-            Text = "Mat khau toi thieu 4 ky tu.",
-            Foreground = Brushes.DimGray,
-            Margin = new Thickness(0, 0, 0, 8),
-        };
-        Grid.SetRow(hintText, 5);
-        root.Children.Add(hintText);
-
-        var errorText = new TextBlock
-        {
-            Foreground = Brushes.Firebrick,
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 8),
-        };
-        Grid.SetRow(errorText, 6);
-        root.Children.Add(errorText);
-
-        var actions = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right,
-        };
-        var saveButton = new Button
-        {
-            Content = "Luu",
-            Width = 92,
-            Margin = new Thickness(0, 0, 8, 0),
-            IsDefault = true,
-        };
-        var cancelButton = new Button
-        {
-            Content = "Huy",
-            Width = 92,
-            IsCancel = true,
-            Style = (Style)FindResource("DangerButtonStyle"),
-        };
-        actions.Children.Add(saveButton);
-        actions.Children.Add(cancelButton);
-        Grid.SetRow(actions, 7);
-        root.Children.Add(actions);
-
-        saveButton.Click += async (_, _) =>
-        {
-            var newUsername = usernameBox.Text.Trim();
-            var newPassword = passwordBox.Password;
-
-            if (string.IsNullOrWhiteSpace(newUsername))
+            AdminCredentialStatusTextBlock.Text = $"Đã cập nhật tài khoản Admin máy trạm: {dialog.UpdatedUsername}";
+            AdminCredentialStatusTextBlock.Foreground = Brushes.DarkGreen;
+            if (ClientAdminUsernameTextBlock != null)
             {
-                errorText.Text = "Vui long nhap username.";
-                return;
+                ClientAdminUsernameTextBlock.Text = dialog.UpdatedUsername;
             }
-
-            if (string.IsNullOrWhiteSpace(newPassword))
-            {
-                errorText.Text = "Vui long nhap password.";
-                return;
-            }
-
-            if (newPassword.Length < 4)
-            {
-                errorText.Text = "Mat khau moi phai co it nhat 4 ky tu.";
-                return;
-            }
-
-            try
-            {
-                saveButton.IsEnabled = false;
-                cancelButton.IsEnabled = false;
-                errorText.Text = string.Empty;
-
-                using var resp = await _httpClient.PostAsJsonAsync(
-                    BuildApiUrl("/settings/agent-admin/update-credentials"),
-                    new
-                    {
-                        username = newUsername,
-                        password = newPassword,
-                    });
-
-                if (!resp.IsSuccessStatusCode)
-                {
-                    var body = await resp.Content.ReadAsStringAsync();
-                    errorText.Text = string.IsNullOrWhiteSpace(body)
-                        ? $"Cap nhat that bai ({(int)resp.StatusCode})."
-                        : body;
-                    saveButton.IsEnabled = true;
-                    cancelButton.IsEnabled = true;
-                    return;
-                }
-
-                AdminCredentialStatusTextBlock.Text = $"Da cap nhat tai khoan admin: {newUsername}";
-                AdminCredentialStatusTextBlock.Foreground = Brushes.DarkGreen;
-                if (ClientAdminUsernameTextBlock != null)
-                {
-                    ClientAdminUsernameTextBlock.Text = newUsername;
-                }
-                AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Da doi tai khoan admin may tram -> {newUsername}");
-                dialog.DialogResult = true;
-                dialog.Close();
-            }
-            catch (Exception ex)
-            {
-                errorText.Text = $"Khong ket noi duoc server: {ex.Message}";
-                saveButton.IsEnabled = true;
-                cancelButton.IsEnabled = true;
-            }
-        };
-
-        dialog.Content = root;
-        dialog.ShowModal(this);
+            AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] 🔐 Đã đổi tài khoản Admin máy trạm -> {dialog.UpdatedUsername}");
+        }
     }
 
     private readonly ObservableCollection<ClientAdminAuditRow> _clientAdminAuditRows = new();
@@ -3793,8 +4464,9 @@ public partial class MainWindow : Window
     private void TopupPromoConfigControl_Changed(object sender, RoutedEventArgs e)
     {
         if (!_topupPromoSettingsInitialized || _isLoadingTopupPromoSettings) return;
-        TopupPromoStatusTextBlock.Text = "Cài đặt đã thay đổi. Bấm \"Lưu cài đặt khuyến mãi\" để áp dụng.";
+        TopupPromoStatusTextBlock.Text = "Cài đặt đã thay đổi (Đang tự động lưu...)";
         TopupPromoStatusTextBlock.Foreground = Brushes.DarkGoldenrod;
+        TriggerAutoSaveSettings(immediate: true);
     }
 
     private async void SaveTopupPromoSettingsButton_Click(object sender, RoutedEventArgs e)

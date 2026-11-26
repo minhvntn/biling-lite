@@ -9,7 +9,7 @@ public sealed class AdminShellSettings
 {
     public string AdminBaseUrl { get; set; } = "http://127.0.0.1:5400";
 
-    public string BackendApiBaseUrl { get; set; } = "http://localhost:39090/api/v1";
+    public string BackendApiBaseUrl { get; set; } = "http://127.0.0.1:39090/api/v1";
 
     public string StartPath { get; set; } = "/pcs";
 
@@ -43,6 +43,12 @@ public sealed class AdminShellSettings
     public bool EnableMembersPagination { get; set; } = false;
 
     public bool FilterTopFrequentTopupMembers { get; set; } = true;
+
+    public int PurgeInactiveMonths { get; set; } = 6;
+
+    public decimal PurgeMaxBalance { get; set; } = 500m;
+
+    public decimal PurgeMaxTotalTopup { get; set; } = 100000m;
 
     public bool AutoBackupOnExit { get; set; } = true;
 
@@ -122,6 +128,7 @@ public sealed class ActiveMemberInfo
     public string Username { get; set; } = string.Empty;
     public string FullName { get; set; } = string.Empty;
     public decimal Balance { get; set; }
+    public decimal PromoBalance { get; set; }
     public int PlaySeconds { get; set; }
     public bool UsePromoPlayTime { get; set; }
     public string MemberType { get; set; } = "REGULAR";
@@ -347,6 +354,7 @@ public sealed class MemberItem
     public bool HasPassword { get; set; }
     public bool IsActive { get; set; }
     public decimal Balance { get; set; }
+    public decimal PromoBalance { get; set; }
     public double PlayHours { get; set; }
     public string Rank { get; set; } = string.Empty;
     public decimal TotalTopup { get; set; }
@@ -431,6 +439,23 @@ public sealed class ClientRuntimeSettingsResponse
     public bool DesktopWallpaperEnabled { get; set; }
     public string? DesktopWallpaperUrl { get; set; }
     public string? DesktopWallpaperStyle { get; set; }
+    public bool LockScreenAnnouncementEnabled { get; set; }
+    public string LockScreenAnnouncementTitle { get; set; } = string.Empty;
+    public string LockScreenAnnouncementSubtitle { get; set; } = string.Empty;
+    public string LockScreenAnnouncementContent { get; set; } = string.Empty;
+    public int LockScreenAnnouncementTitleSize { get; set; } = 22;
+    public int LockScreenAnnouncementContentSize { get; set; } = 14;
+    public string LockScreenAnnouncementTitleColor { get; set; } = "gold";
+    public string LockScreenAnnouncementSubtitleColor { get; set; } = "#38BDF8";
+    public string LockScreenAnnouncementShadowMode { get; set; } = "neon";
+    public bool LockScreenTopLeftEnabled { get; set; }
+    public string LockScreenTopLeftText { get; set; } = string.Empty;
+    public int LockScreenTopLeftFontSize { get; set; } = 18;
+    public string LockScreenTopLeftColor { get; set; } = "#FFFFFF";
+    public bool LockScreenBottomLeftEnabled { get; set; }
+    public string LockScreenBottomLeftText { get; set; } = string.Empty;
+    public int LockScreenBottomLeftFontSize { get; set; } = 18;
+    public string LockScreenBottomLeftColor { get; set; } = "#FFFFFF";
     public string ServerTime { get; set; } = string.Empty;
 }
 
@@ -555,8 +580,10 @@ public sealed class MemberRow : System.ComponentModel.INotifyPropertyChanged
     public bool HasPassword { get; set; }
     public bool IsActive { get; set; } = true;
     public decimal BalanceRaw { get; set; }
+    public decimal PromoBalanceRaw { get; set; }
     public double PlayHoursRaw { get; set; }
     public string BalanceText { get; set; } = "0";
+    public string PromoBalanceText { get; set; } = "0";
     public string PlayHoursText { get; set; } = "0";
     public string Rank { get; set; } = "S\u1eaft";
     public decimal TotalTopupRaw { get; set; }

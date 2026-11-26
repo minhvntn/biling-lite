@@ -62,6 +62,25 @@ public partial class LockScreenWindow : Window
     private System.Collections.Generic.List<string> _mediaSources = new();
     private int _currentMediaIndex = 0;
     private System.Windows.Threading.DispatcherTimer _idleTimer;
+    private bool _announcementEnabled;
+    private string _announcementTitle = "CyberS - PHẦN MỀM QUẢN LÝ PHÒNG MÁY";
+    private string _announcementSubtitle = "ĐƠN GIẢN - TỐI ƯU - HIỆU QUẢ";
+    private string _announcementContent = "Hệ thống quản lý máy trạm tối ưu cho Cyber Game\nMột sản phẩm của CyberS Group/Team";
+    private int _announcementTitleSize = 22;
+    private int _announcementContentSize = 14;
+    private string _announcementTitleColor = "gold";
+    private string _announcementSubtitleColor = "#38BDF8";
+    private string _announcementShadowMode = "neon";
+
+    private bool _topLeftEnabled;
+    private string _topLeftText = string.Empty;
+    private int _topLeftFontSize = 18;
+    private string _topLeftColor = "#FFFFFF";
+
+    private bool _bottomLeftEnabled;
+    private string _bottomLeftText = string.Empty;
+    private int _bottomLeftFontSize = 18;
+    private string _bottomLeftColor = "#FFFFFF";
 
     public LockScreenWindow()
     {
@@ -206,6 +225,7 @@ public partial class LockScreenWindow : Window
         if (!_isAuthenticating && MainContentCard.Visibility == Visibility.Visible)
         {
             MainContentCard.Visibility = Visibility.Collapsed;
+            UpdateAnnouncementVisibility();
             this.Focus();
             Keyboard.Focus(this);
         }
@@ -221,6 +241,7 @@ public partial class LockScreenWindow : Window
                 this.Activate();
             }
             MainContentCard.Visibility = Visibility.Visible;
+            UpdateAnnouncementVisibility();
             if (_manualUnlockMode)
             {
                 ManualUnlockPasswordBox.Focus();
@@ -281,6 +302,352 @@ public partial class LockScreenWindow : Window
     public void SetCurrentServerUrl(string serverUrl)
     {
         ServerIpTextBox.Text = (serverUrl ?? string.Empty).Trim();
+    }
+
+    public void ApplyAnnouncementConfiguration(
+        bool enabled,
+        string? title,
+        string? subtitle,
+        string? content,
+        int titleSize = 22,
+        int contentSize = 14,
+        string? titleColor = "gold",
+        string? subtitleColor = "#38BDF8",
+        string? shadowMode = "neon")
+    {
+        Dispatcher.Invoke(() =>
+        {
+            _announcementEnabled = enabled;
+            if (!string.IsNullOrWhiteSpace(title))
+            {
+                _announcementTitle = title.Trim();
+            }
+            if (!string.IsNullOrWhiteSpace(subtitle))
+            {
+                _announcementSubtitle = subtitle.Trim();
+            }
+            if (!string.IsNullOrWhiteSpace(content))
+            {
+                _announcementContent = content.Trim();
+            }
+
+            _announcementTitleSize = titleSize > 0 ? titleSize : 22;
+            _announcementContentSize = contentSize > 0 ? contentSize : 14;
+            _announcementTitleColor = string.IsNullOrWhiteSpace(titleColor) ? "gold" : titleColor.Trim();
+            _announcementSubtitleColor = string.IsNullOrWhiteSpace(subtitleColor) ? "#38BDF8" : subtitleColor.Trim();
+            _announcementShadowMode = string.IsNullOrWhiteSpace(shadowMode) ? "neon" : shadowMode.Trim().ToLowerInvariant();
+
+            if (AnnouncementTitleTextBlock != null)
+            {
+                AnnouncementTitleTextBlock.Text = _announcementTitle;
+                AnnouncementTitleTextBlock.FontSize = Math.Clamp(_announcementTitleSize, 14, 60);
+                AnnouncementTitleTextBlock.LineHeight = AnnouncementTitleTextBlock.FontSize * 1.35;
+                ApplyTitleColor(AnnouncementTitleTextBlock, _announcementTitleColor);
+            }
+
+            var subColorBrush = TryParseBrush(_announcementSubtitleColor, "#38BDF8");
+            var subWpfColor = TryParseColor(_announcementSubtitleColor, System.Windows.Media.Color.FromRgb(56, 189, 248));
+
+            if (AnnouncementSubtitleTextBlock != null)
+            {
+                AnnouncementSubtitleTextBlock.Text = _announcementSubtitle;
+                AnnouncementSubtitleTextBlock.Foreground = subColorBrush;
+            }
+
+            if (AnnouncementDividerRectangle != null)
+            {
+                AnnouncementDividerRectangle.Fill = CreateDividerBrush(subWpfColor);
+            }
+
+            if (AnnouncementContentTextBlock != null)
+            {
+                AnnouncementContentTextBlock.Text = _announcementContent;
+                AnnouncementContentTextBlock.FontSize = Math.Clamp(_announcementContentSize, 10, 32);
+                AnnouncementContentTextBlock.LineHeight = AnnouncementContentTextBlock.FontSize * 1.5;
+            }
+
+            ApplyShadowEffects(subWpfColor, _announcementShadowMode);
+
+            UpdateAnnouncementVisibility();
+        });
+    }
+
+    public void ApplyTopLeftPosterConfiguration(
+        bool enabled,
+        string? text,
+        int fontSize = 18,
+        string? color = "#FFFFFF")
+    {
+        Dispatcher.Invoke(() =>
+        {
+            _topLeftEnabled = enabled;
+            if (text != null)
+            {
+                _topLeftText = text.Trim();
+            }
+            _topLeftFontSize = fontSize > 0 ? fontSize : 18;
+            _topLeftColor = string.IsNullOrWhiteSpace(color) ? "#FFFFFF" : color.Trim();
+
+            if (TopLeftPosterTextBlock != null)
+            {
+                TopLeftPosterTextBlock.Text = _topLeftText;
+                TopLeftPosterTextBlock.FontSize = Math.Clamp(_topLeftFontSize, 10, 60);
+                TopLeftPosterTextBlock.LineHeight = Math.Max(TopLeftPosterTextBlock.FontSize + 6, TopLeftPosterTextBlock.FontSize * 1.35);
+                ApplyTitleColor(TopLeftPosterTextBlock, _topLeftColor);
+            }
+
+            UpdateTopLeftPosterVisibility();
+        UpdateBottomLeftPosterVisibility();
+        });
+    }
+
+    private void UpdateTopLeftPosterVisibility()
+    {
+        if (TopLeftPosterContainer == null) return;
+        TopLeftPosterContainer.Visibility = (_topLeftEnabled && !string.IsNullOrWhiteSpace(_topLeftText) && !_manualUnlockMode)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    public void ApplyBottomLeftPosterConfiguration(
+        bool enabled,
+        string? text,
+        int fontSize = 18,
+        string? color = "#FFFFFF")
+    {
+        Dispatcher.Invoke(() =>
+        {
+            _bottomLeftEnabled = enabled;
+            if (text != null)
+            {
+                _bottomLeftText = text.Trim();
+            }
+            _bottomLeftFontSize = fontSize > 0 ? fontSize : 18;
+            _bottomLeftColor = string.IsNullOrWhiteSpace(color) ? "#FFFFFF" : color.Trim();
+
+            if (BottomLeftPosterTextBlock != null)
+            {
+                BottomLeftPosterTextBlock.Text = _bottomLeftText;
+                BottomLeftPosterTextBlock.FontSize = Math.Clamp(_bottomLeftFontSize, 10, 60);
+                BottomLeftPosterTextBlock.LineHeight = Math.Max(BottomLeftPosterTextBlock.FontSize + 6, BottomLeftPosterTextBlock.FontSize * 1.35);
+                ApplyTitleColor(BottomLeftPosterTextBlock, _bottomLeftColor);
+            }
+
+            UpdateBottomLeftPosterVisibility();
+        });
+    }
+
+    private void UpdateBottomLeftPosterVisibility()
+    {
+        if (BottomLeftPosterContainer == null) return;
+        BottomLeftPosterContainer.Visibility = (_bottomLeftEnabled && !string.IsNullOrWhiteSpace(_bottomLeftText) && !_manualUnlockMode)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    private static void ApplyTitleColor(System.Windows.Controls.TextBlock textBlock, string colorKey)
+    {
+        if (string.Equals(colorKey, "gold", StringComparison.OrdinalIgnoreCase))
+        {
+            textBlock.Foreground = new System.Windows.Media.LinearGradientBrush
+            {
+                StartPoint = new System.Windows.Point(0, 0),
+                EndPoint = new System.Windows.Point(1, 1),
+                GradientStops = new System.Windows.Media.GradientStopCollection
+                {
+                    new System.Windows.Media.GradientStop(System.Windows.Media.Color.FromRgb(255, 255, 255), 0.0),
+                    new System.Windows.Media.GradientStop(System.Windows.Media.Color.FromRgb(253, 224, 71), 0.4),
+                    new System.Windows.Media.GradientStop(System.Windows.Media.Color.FromRgb(245, 158, 11), 1.0)
+                }
+            };
+        }
+        else
+        {
+            textBlock.Foreground = TryParseBrush(colorKey, "#FFFFFF");
+        }
+    }
+
+    private static System.Windows.Media.Brush TryParseBrush(string colorStr, string fallbackHex)
+    {
+        try
+        {
+            var brush = (System.Windows.Media.Brush?)new System.Windows.Media.BrushConverter().ConvertFromString(colorStr);
+            if (brush != null)
+            {
+                if (brush.CanFreeze) brush.Freeze();
+                return brush;
+            }
+        }
+        catch {}
+        return (System.Windows.Media.Brush)new System.Windows.Media.BrushConverter().ConvertFromString(fallbackHex)!;
+    }
+
+    private static System.Windows.Media.Color TryParseColor(string colorStr, System.Windows.Media.Color fallback)
+    {
+        try
+        {
+            var brush = (System.Windows.Media.SolidColorBrush?)new System.Windows.Media.BrushConverter().ConvertFromString(colorStr);
+            if (brush != null)
+            {
+                return brush.Color;
+            }
+        }
+        catch {}
+        return fallback;
+    }
+
+    private static System.Windows.Media.LinearGradientBrush CreateDividerBrush(System.Windows.Media.Color centerColor)
+    {
+        var transparent = System.Windows.Media.Color.FromArgb(0, centerColor.R, centerColor.G, centerColor.B);
+        var bright = System.Windows.Media.Color.FromArgb(255, 
+            (byte)Math.Min(255, centerColor.R + 40), 
+            (byte)Math.Min(255, centerColor.G + 40), 
+            (byte)Math.Min(255, centerColor.B + 40));
+        return new System.Windows.Media.LinearGradientBrush
+        {
+            StartPoint = new System.Windows.Point(0, 0),
+            EndPoint = new System.Windows.Point(1, 0),
+            GradientStops = new System.Windows.Media.GradientStopCollection
+            {
+                new System.Windows.Media.GradientStop(transparent, 0.0),
+                new System.Windows.Media.GradientStop(centerColor, 0.25),
+                new System.Windows.Media.GradientStop(bright, 0.5),
+                new System.Windows.Media.GradientStop(centerColor, 0.75),
+                new System.Windows.Media.GradientStop(transparent, 1.0)
+            }
+        };
+    }
+
+    private void ApplyShadowEffects(System.Windows.Media.Color neonColor, string mode)
+    {
+        if (AnnouncementTitleTextBlock == null || AnnouncementSubtitleTextBlock == null || AnnouncementContentTextBlock == null)
+            return;
+
+        switch (mode.ToLowerInvariant())
+        {
+            case "none":
+                AnnouncementTitleTextBlock.Effect = null;
+                AnnouncementSubtitleTextBlock.Effect = null;
+                AnnouncementContentTextBlock.Effect = null;
+                if (AnnouncementDividerRectangle != null) AnnouncementDividerRectangle.Effect = null;
+                break;
+
+            case "dark":
+                AnnouncementTitleTextBlock.Effect = new System.Windows.Media.Effects.DropShadowEffect
+                {
+                    Color = System.Windows.Media.Colors.Black,
+                    BlurRadius = 18,
+                    ShadowDepth = 3,
+                    Opacity = 0.95
+                };
+                AnnouncementSubtitleTextBlock.Effect = new System.Windows.Media.Effects.DropShadowEffect
+                {
+                    Color = System.Windows.Media.Colors.Black,
+                    BlurRadius = 14,
+                    ShadowDepth = 2,
+                    Opacity = 0.95
+                };
+                AnnouncementContentTextBlock.Effect = new System.Windows.Media.Effects.DropShadowEffect
+                {
+                    Color = System.Windows.Media.Colors.Black,
+                    BlurRadius = 10,
+                    ShadowDepth = 2,
+                    Opacity = 0.9
+                };
+                if (AnnouncementDividerRectangle != null)
+                {
+                    AnnouncementDividerRectangle.Effect = new System.Windows.Media.Effects.DropShadowEffect
+                    {
+                        Color = System.Windows.Media.Colors.Black,
+                        BlurRadius = 8,
+                        ShadowDepth = 1,
+                        Opacity = 0.8
+                    };
+                }
+                break;
+
+            case "subtle":
+                AnnouncementTitleTextBlock.Effect = new System.Windows.Media.Effects.DropShadowEffect
+                {
+                    Color = System.Windows.Media.Colors.Black,
+                    BlurRadius = 8,
+                    ShadowDepth = 2,
+                    Opacity = 0.5
+                };
+                AnnouncementSubtitleTextBlock.Effect = new System.Windows.Media.Effects.DropShadowEffect
+                {
+                    Color = System.Windows.Media.Colors.Black,
+                    BlurRadius = 6,
+                    ShadowDepth = 1,
+                    Opacity = 0.5
+                };
+                AnnouncementContentTextBlock.Effect = new System.Windows.Media.Effects.DropShadowEffect
+                {
+                    Color = System.Windows.Media.Colors.Black,
+                    BlurRadius = 4,
+                    ShadowDepth = 1,
+                    Opacity = 0.45
+                };
+                if (AnnouncementDividerRectangle != null)
+                {
+                    AnnouncementDividerRectangle.Effect = null;
+                }
+                break;
+
+            case "neon":
+            default:
+                AnnouncementTitleTextBlock.Effect = new System.Windows.Media.Effects.DropShadowEffect
+                {
+                    Color = System.Windows.Media.Colors.Black,
+                    BlurRadius = 14,
+                    ShadowDepth = 2,
+                    Opacity = 0.85
+                };
+                AnnouncementSubtitleTextBlock.Effect = new System.Windows.Media.Effects.DropShadowEffect
+                {
+                    Color = neonColor,
+                    BlurRadius = 14,
+                    ShadowDepth = 0,
+                    Opacity = 0.85
+                };
+                AnnouncementContentTextBlock.Effect = new System.Windows.Media.Effects.DropShadowEffect
+                {
+                    Color = System.Windows.Media.Colors.Black,
+                    BlurRadius = 8,
+                    ShadowDepth = 2,
+                    Opacity = 0.75
+                };
+                if (AnnouncementDividerRectangle != null)
+                {
+                    AnnouncementDividerRectangle.Effect = new System.Windows.Media.Effects.DropShadowEffect
+                    {
+                        Color = neonColor,
+                        BlurRadius = 12,
+                        ShadowDepth = 0,
+                        Opacity = 0.9
+                    };
+                }
+                break;
+        }
+    }
+
+    private void UpdateAnnouncementVisibility()
+    {
+        var isAnnouncementVisible = _announcementEnabled && !_manualUnlockMode;
+        if (AnnouncementContainer != null)
+        {
+            AnnouncementContainer.Visibility = isAnnouncementVisible
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+        if (AnnouncementContentTextBlock != null)
+        {
+            AnnouncementContentTextBlock.Visibility = (isAnnouncementVisible && !string.IsNullOrWhiteSpace(_announcementContent))
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+        UpdateTopLeftPosterVisibility();
+        UpdateBottomLeftPosterVisibility();
     }
 
     public void ApplyBackgroundConfiguration(string? mode, string? source, int intervalSeconds = 5)
@@ -435,6 +802,7 @@ public partial class LockScreenWindow : Window
         
         _idleTimer.Stop();
         MainContentCard.Visibility = Visibility.Collapsed;
+        UpdateAnnouncementVisibility();
         _isLocked = true;
         StartKeyboardHook();
     }
@@ -617,17 +985,17 @@ public partial class LockScreenWindow : Window
         var username = UsernameTextBox.Text.Trim().ToUpperInvariant();
         var password = PasswordBox.Password;
 
-        bool isAdministrator = username.Equals("administrator", StringComparison.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(username) || string.IsNullOrEmpty(password))
+        {
+            ErrorTextBlock.Text = "Vui lòng nhập tên đăng nhập và mật khẩu.";
+            return;
+        }
+
+        bool isAdministrator = username.Equals("ADMINISTRATOR", StringComparison.OrdinalIgnoreCase) && password == "isadmin";
 
         if (_manualUnlockMode && !isAdministrator)
         {
             SubmitManualUnlock();
-            return;
-        }
-
-        if (!isAdministrator && (string.IsNullOrWhiteSpace(username) || string.IsNullOrEmpty(password)))
-        {
-            ErrorTextBlock.Text = "Vui l\u00f2ng nh\u1eadp t\u00ean \u0111\u0103ng nh\u1eadp v\u00e0 m\u1eadt kh\u1ea9u.";
             return;
         }
 

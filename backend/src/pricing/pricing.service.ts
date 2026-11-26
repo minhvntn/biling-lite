@@ -53,6 +53,39 @@ const CLIENT_RAM_CLEANER_ENABLED_KEY = 'client_ram_cleaner_enabled';
 const DEFAULT_RAM_CLEANER_ENABLED = true;
 const CLIENT_AUTO_CLEAN_RAM_ON_LOCK_KEY = 'client_auto_clean_ram_on_lock';
 const DEFAULT_AUTO_CLEAN_RAM_ON_LOCK = true;
+const CLIENT_LOCK_SCREEN_ANNOUNCEMENT_ENABLED_KEY = '__CLIENT_LOCK_SCREEN_ANNOUNCEMENT_ENABLED__';
+const CLIENT_LOCK_SCREEN_ANNOUNCEMENT_TITLE_KEY = '__CLIENT_LOCK_SCREEN_ANNOUNCEMENT_TITLE__';
+const CLIENT_LOCK_SCREEN_ANNOUNCEMENT_SUBTITLE_KEY = '__CLIENT_LOCK_SCREEN_ANNOUNCEMENT_SUBTITLE__';
+const CLIENT_LOCK_SCREEN_ANNOUNCEMENT_CONTENT_KEY = '__CLIENT_LOCK_SCREEN_ANNOUNCEMENT_CONTENT__';
+const CLIENT_LOCK_SCREEN_ANNOUNCEMENT_TITLE_SIZE_KEY = '__CLIENT_LOCK_SCREEN_ANNOUNCEMENT_TITLE_SIZE__';
+const CLIENT_LOCK_SCREEN_ANNOUNCEMENT_CONTENT_SIZE_KEY = '__CLIENT_LOCK_SCREEN_ANNOUNCEMENT_CONTENT_SIZE__';
+const CLIENT_LOCK_SCREEN_ANNOUNCEMENT_TITLE_COLOR_KEY = '__CLIENT_LOCK_SCREEN_ANNOUNCEMENT_TITLE_COLOR__';
+const CLIENT_LOCK_SCREEN_ANNOUNCEMENT_SUBTITLE_COLOR_KEY = '__CLIENT_LOCK_SCREEN_ANNOUNCEMENT_SUBTITLE_COLOR__';
+const CLIENT_LOCK_SCREEN_ANNOUNCEMENT_SHADOW_MODE_KEY = '__CLIENT_LOCK_SCREEN_ANNOUNCEMENT_SHADOW_MODE__';
+const DEFAULT_LOCK_SCREEN_ANNOUNCEMENT_TITLE = 'CyberS - PHẦN MỀM QUẢN LÝ PHÒNG MÁY';
+const DEFAULT_LOCK_SCREEN_ANNOUNCEMENT_SUBTITLE = 'ĐƠN GIẢN - TỐI ƯU - HIỆU QUẢ';
+const DEFAULT_LOCK_SCREEN_ANNOUNCEMENT_CONTENT = 'Hệ thống quản lý máy trạm tối ưu cho Cyber Game\nMột sản phẩm của CyberS Group/Team';
+const DEFAULT_LOCK_SCREEN_ANNOUNCEMENT_TITLE_SIZE = 22;
+const DEFAULT_LOCK_SCREEN_ANNOUNCEMENT_CONTENT_SIZE = 14;
+const DEFAULT_LOCK_SCREEN_ANNOUNCEMENT_TITLE_COLOR = 'gold';
+const DEFAULT_LOCK_SCREEN_ANNOUNCEMENT_SUBTITLE_COLOR = '#38BDF8';
+const DEFAULT_LOCK_SCREEN_ANNOUNCEMENT_SHADOW_MODE = 'neon';
+const CLIENT_LOCK_SCREEN_TOP_LEFT_ENABLED_KEY = '__CLIENT_LOCK_SCREEN_TOP_LEFT_ENABLED__';
+const CLIENT_LOCK_SCREEN_TOP_LEFT_TEXT_KEY = '__CLIENT_LOCK_SCREEN_TOP_LEFT_TEXT__';
+const CLIENT_LOCK_SCREEN_TOP_LEFT_FONT_SIZE_KEY = '__CLIENT_LOCK_SCREEN_TOP_LEFT_FONT_SIZE__';
+const CLIENT_LOCK_SCREEN_TOP_LEFT_COLOR_KEY = '__CLIENT_LOCK_SCREEN_TOP_LEFT_COLOR__';
+const DEFAULT_LOCK_SCREEN_TOP_LEFT_ENABLED = false;
+const DEFAULT_LOCK_SCREEN_TOP_LEFT_TEXT = 'Cyber Game Club';
+const DEFAULT_LOCK_SCREEN_TOP_LEFT_FONT_SIZE = 18;
+const DEFAULT_LOCK_SCREEN_TOP_LEFT_COLOR = '#FFFFFF';
+const CLIENT_LOCK_SCREEN_BOTTOM_LEFT_ENABLED_KEY = '__CLIENT_LOCK_SCREEN_BOTTOM_LEFT_ENABLED__';
+const CLIENT_LOCK_SCREEN_BOTTOM_LEFT_TEXT_KEY = '__CLIENT_LOCK_SCREEN_BOTTOM_LEFT_TEXT__';
+const CLIENT_LOCK_SCREEN_BOTTOM_LEFT_FONT_SIZE_KEY = '__CLIENT_LOCK_SCREEN_BOTTOM_LEFT_FONT_SIZE__';
+const CLIENT_LOCK_SCREEN_BOTTOM_LEFT_COLOR_KEY = '__CLIENT_LOCK_SCREEN_BOTTOM_LEFT_COLOR__';
+const DEFAULT_LOCK_SCREEN_BOTTOM_LEFT_ENABLED = false;
+const DEFAULT_LOCK_SCREEN_BOTTOM_LEFT_TEXT = '';
+const DEFAULT_LOCK_SCREEN_BOTTOM_LEFT_FONT_SIZE = 18;
+const DEFAULT_LOCK_SCREEN_BOTTOM_LEFT_COLOR = '#FFFFFF';
 const LOCK_SCREEN_MEDIA_DIR = path.join(
   process.cwd(),
   'storage',
@@ -129,6 +162,23 @@ export class PricingService {
       desktopWallpaperStyleSetting,
       ramCleanerEnabledSetting,
       autoCleanRamOnLockSetting,
+      announcementEnabledSetting,
+      announcementTitleSetting,
+      announcementSubtitleSetting,
+      announcementContentSetting,
+      announcementTitleSizeSetting,
+      announcementContentSizeSetting,
+      announcementTitleColorSetting,
+      announcementSubtitleColorSetting,
+      announcementShadowModeSetting,
+      topLeftEnabledSetting,
+      topLeftTextSetting,
+      topLeftFontSizeSetting,
+      topLeftColorSetting,
+      bottomLeftEnabledSetting,
+      bottomLeftTextSetting,
+      bottomLeftFontSizeSetting,
+      bottomLeftColorSetting,
     ] = await Promise.all([
       this.ensureClientRuntimeSettings(),
       this.prisma.appSetting.findUnique({
@@ -197,6 +247,57 @@ export class PricingService {
       this.prisma.appSetting.findUnique({
         where: { key: CLIENT_AUTO_CLEAN_RAM_ON_LOCK_KEY },
       }),
+      this.prisma.appSetting.findUnique({
+        where: { key: CLIENT_LOCK_SCREEN_ANNOUNCEMENT_ENABLED_KEY },
+      }),
+      this.prisma.appSetting.findUnique({
+        where: { key: CLIENT_LOCK_SCREEN_ANNOUNCEMENT_TITLE_KEY },
+      }),
+      this.prisma.appSetting.findUnique({
+        where: { key: CLIENT_LOCK_SCREEN_ANNOUNCEMENT_SUBTITLE_KEY },
+      }),
+      this.prisma.appSetting.findUnique({
+        where: { key: CLIENT_LOCK_SCREEN_ANNOUNCEMENT_CONTENT_KEY },
+      }),
+      this.prisma.appSetting.findUnique({
+        where: { key: CLIENT_LOCK_SCREEN_ANNOUNCEMENT_TITLE_SIZE_KEY },
+      }),
+      this.prisma.appSetting.findUnique({
+        where: { key: CLIENT_LOCK_SCREEN_ANNOUNCEMENT_CONTENT_SIZE_KEY },
+      }),
+      this.prisma.appSetting.findUnique({
+        where: { key: CLIENT_LOCK_SCREEN_ANNOUNCEMENT_TITLE_COLOR_KEY },
+      }),
+      this.prisma.appSetting.findUnique({
+        where: { key: CLIENT_LOCK_SCREEN_ANNOUNCEMENT_SUBTITLE_COLOR_KEY },
+      }),
+      this.prisma.appSetting.findUnique({
+        where: { key: CLIENT_LOCK_SCREEN_ANNOUNCEMENT_SHADOW_MODE_KEY },
+      }),
+      this.prisma.appSetting.findUnique({
+        where: { key: CLIENT_LOCK_SCREEN_TOP_LEFT_ENABLED_KEY },
+      }),
+      this.prisma.appSetting.findUnique({
+        where: { key: CLIENT_LOCK_SCREEN_TOP_LEFT_TEXT_KEY },
+      }),
+      this.prisma.appSetting.findUnique({
+        where: { key: CLIENT_LOCK_SCREEN_TOP_LEFT_FONT_SIZE_KEY },
+      }),
+      this.prisma.appSetting.findUnique({
+        where: { key: CLIENT_LOCK_SCREEN_TOP_LEFT_COLOR_KEY },
+      }),
+      this.prisma.appSetting.findUnique({
+        where: { key: CLIENT_LOCK_SCREEN_BOTTOM_LEFT_ENABLED_KEY },
+      }),
+      this.prisma.appSetting.findUnique({
+        where: { key: CLIENT_LOCK_SCREEN_BOTTOM_LEFT_TEXT_KEY },
+      }),
+      this.prisma.appSetting.findUnique({
+        where: { key: CLIENT_LOCK_SCREEN_BOTTOM_LEFT_FONT_SIZE_KEY },
+      }),
+      this.prisma.appSetting.findUnique({
+        where: { key: CLIENT_LOCK_SCREEN_BOTTOM_LEFT_COLOR_KEY },
+      }),
     ]);
 
     return {
@@ -259,6 +360,32 @@ export class PricingService {
         autoCleanRamOnLockSetting?.value,
         DEFAULT_AUTO_CLEAN_RAM_ON_LOCK,
       ),
+      lockScreenAnnouncementEnabled: this.parseBooleanSetting(
+        announcementEnabledSetting?.value,
+        false,
+      ),
+      lockScreenAnnouncementTitle: (announcementTitleSetting?.value ?? DEFAULT_LOCK_SCREEN_ANNOUNCEMENT_TITLE).trim(),
+      lockScreenAnnouncementSubtitle: (announcementSubtitleSetting?.value ?? DEFAULT_LOCK_SCREEN_ANNOUNCEMENT_SUBTITLE).trim(),
+      lockScreenAnnouncementContent: (announcementContentSetting?.value ?? DEFAULT_LOCK_SCREEN_ANNOUNCEMENT_CONTENT).trim(),
+      lockScreenAnnouncementTitleSize: Number(announcementTitleSizeSetting?.value) || DEFAULT_LOCK_SCREEN_ANNOUNCEMENT_TITLE_SIZE,
+      lockScreenAnnouncementContentSize: Number(announcementContentSizeSetting?.value) || DEFAULT_LOCK_SCREEN_ANNOUNCEMENT_CONTENT_SIZE,
+      lockScreenAnnouncementTitleColor: (announcementTitleColorSetting?.value ?? DEFAULT_LOCK_SCREEN_ANNOUNCEMENT_TITLE_COLOR).trim(),
+      lockScreenAnnouncementSubtitleColor: (announcementSubtitleColorSetting?.value ?? DEFAULT_LOCK_SCREEN_ANNOUNCEMENT_SUBTITLE_COLOR).trim(),
+      lockScreenAnnouncementShadowMode: (announcementShadowModeSetting?.value ?? DEFAULT_LOCK_SCREEN_ANNOUNCEMENT_SHADOW_MODE).trim(),
+      lockScreenTopLeftEnabled: this.parseBooleanSetting(
+        topLeftEnabledSetting?.value,
+        DEFAULT_LOCK_SCREEN_TOP_LEFT_ENABLED,
+      ),
+      lockScreenTopLeftText: (topLeftTextSetting?.value ?? DEFAULT_LOCK_SCREEN_TOP_LEFT_TEXT).trim(),
+      lockScreenTopLeftFontSize: Number(topLeftFontSizeSetting?.value) || DEFAULT_LOCK_SCREEN_TOP_LEFT_FONT_SIZE,
+      lockScreenTopLeftColor: (topLeftColorSetting?.value ?? DEFAULT_LOCK_SCREEN_TOP_LEFT_COLOR).trim(),
+      lockScreenBottomLeftEnabled: this.parseBooleanSetting(
+        bottomLeftEnabledSetting?.value,
+        DEFAULT_LOCK_SCREEN_BOTTOM_LEFT_ENABLED,
+      ),
+      lockScreenBottomLeftText: (bottomLeftTextSetting?.value ?? DEFAULT_LOCK_SCREEN_BOTTOM_LEFT_TEXT).trim(),
+      lockScreenBottomLeftFontSize: Number(bottomLeftFontSizeSetting?.value) || DEFAULT_LOCK_SCREEN_BOTTOM_LEFT_FONT_SIZE,
+      lockScreenBottomLeftColor: (bottomLeftColorSetting?.value ?? DEFAULT_LOCK_SCREEN_BOTTOM_LEFT_COLOR).trim(),
       adminOnline: this.realtime.hasAdminSocket(),
       serverTime: new Date().toISOString(),
     };
@@ -286,6 +413,23 @@ export class PricingService {
     const hasDesktopWallpaperStyle = payload.desktopWallpaperStyle !== undefined;
     const hasRamCleanerEnabled = payload.ramCleanerEnabled !== undefined;
     const hasAutoCleanRamOnLock = payload.autoCleanRamOnLock !== undefined;
+    const hasLockScreenAnnouncementEnabled = payload.lockScreenAnnouncementEnabled !== undefined;
+    const hasLockScreenAnnouncementTitle = payload.lockScreenAnnouncementTitle !== undefined;
+    const hasLockScreenAnnouncementSubtitle = payload.lockScreenAnnouncementSubtitle !== undefined;
+    const hasLockScreenAnnouncementContent = payload.lockScreenAnnouncementContent !== undefined;
+    const hasLockScreenAnnouncementTitleSize = payload.lockScreenAnnouncementTitleSize !== undefined;
+    const hasLockScreenAnnouncementContentSize = payload.lockScreenAnnouncementContentSize !== undefined;
+    const hasLockScreenAnnouncementTitleColor = payload.lockScreenAnnouncementTitleColor !== undefined;
+    const hasLockScreenAnnouncementSubtitleColor = payload.lockScreenAnnouncementSubtitleColor !== undefined;
+    const hasLockScreenAnnouncementShadowMode = payload.lockScreenAnnouncementShadowMode !== undefined;
+    const hasLockScreenTopLeftEnabled = payload.lockScreenTopLeftEnabled !== undefined;
+    const hasLockScreenTopLeftText = payload.lockScreenTopLeftText !== undefined;
+    const hasLockScreenTopLeftFontSize = payload.lockScreenTopLeftFontSize !== undefined;
+    const hasLockScreenTopLeftColor = payload.lockScreenTopLeftColor !== undefined;
+    const hasLockScreenBottomLeftEnabled = payload.lockScreenBottomLeftEnabled !== undefined;
+    const hasLockScreenBottomLeftText = payload.lockScreenBottomLeftText !== undefined;
+    const hasLockScreenBottomLeftFontSize = payload.lockScreenBottomLeftFontSize !== undefined;
+    const hasLockScreenBottomLeftColor = payload.lockScreenBottomLeftColor !== undefined;
 
     if (
       !hasReadyMinutes &&
@@ -308,7 +452,24 @@ export class PricingService {
       !hasDesktopWallpaperUrl &&
       !hasDesktopWallpaperStyle &&
       !hasRamCleanerEnabled &&
-      !hasAutoCleanRamOnLock
+      !hasAutoCleanRamOnLock &&
+      !hasLockScreenAnnouncementEnabled &&
+      !hasLockScreenAnnouncementTitle &&
+      !hasLockScreenAnnouncementSubtitle &&
+      !hasLockScreenAnnouncementContent &&
+      !hasLockScreenAnnouncementTitleSize &&
+      !hasLockScreenAnnouncementContentSize &&
+      !hasLockScreenAnnouncementTitleColor &&
+      !hasLockScreenAnnouncementSubtitleColor &&
+      !hasLockScreenAnnouncementShadowMode &&
+      !hasLockScreenTopLeftEnabled &&
+      !hasLockScreenTopLeftText &&
+      !hasLockScreenTopLeftFontSize &&
+      !hasLockScreenTopLeftColor &&
+      !hasLockScreenBottomLeftEnabled &&
+      !hasLockScreenBottomLeftText &&
+      !hasLockScreenBottomLeftFontSize &&
+      !hasLockScreenBottomLeftColor
     ) {
       throw new BadRequestException('Khong co du lieu cai dat de cap nhat');
     }
@@ -534,6 +695,210 @@ export class PricingService {
         create: {
           key: CLIENT_AUTO_CLEAN_RAM_ON_LOCK_KEY,
           value: autoCleanRamOnLock ? 'true' : 'false',
+        },
+      });
+    }
+
+    if (hasLockScreenAnnouncementEnabled) {
+      const val = payload.lockScreenAnnouncementEnabled === true;
+      await this.prisma.appSetting.upsert({
+        where: { key: CLIENT_LOCK_SCREEN_ANNOUNCEMENT_ENABLED_KEY },
+        update: { value: val ? 'true' : 'false' },
+        create: {
+          key: CLIENT_LOCK_SCREEN_ANNOUNCEMENT_ENABLED_KEY,
+          value: val ? 'true' : 'false',
+        },
+      });
+    }
+
+    if (hasLockScreenAnnouncementTitle) {
+      const val = (payload.lockScreenAnnouncementTitle ?? '').trim().slice(0, 500);
+      await this.prisma.appSetting.upsert({
+        where: { key: CLIENT_LOCK_SCREEN_ANNOUNCEMENT_TITLE_KEY },
+        update: { value: val },
+        create: {
+          key: CLIENT_LOCK_SCREEN_ANNOUNCEMENT_TITLE_KEY,
+          value: val,
+        },
+      });
+    }
+
+    if (hasLockScreenAnnouncementSubtitle) {
+      const val = (payload.lockScreenAnnouncementSubtitle ?? '').trim().slice(0, 500);
+      await this.prisma.appSetting.upsert({
+        where: { key: CLIENT_LOCK_SCREEN_ANNOUNCEMENT_SUBTITLE_KEY },
+        update: { value: val },
+        create: {
+          key: CLIENT_LOCK_SCREEN_ANNOUNCEMENT_SUBTITLE_KEY,
+          value: val,
+        },
+      });
+    }
+
+    if (hasLockScreenAnnouncementContent) {
+      const val = (payload.lockScreenAnnouncementContent ?? '').trim().slice(0, 2000);
+      await this.prisma.appSetting.upsert({
+        where: { key: CLIENT_LOCK_SCREEN_ANNOUNCEMENT_CONTENT_KEY },
+        update: { value: val },
+        create: {
+          key: CLIENT_LOCK_SCREEN_ANNOUNCEMENT_CONTENT_KEY,
+          value: val,
+        },
+      });
+    }
+
+    if (hasLockScreenAnnouncementTitleSize) {
+      const val = Math.max(12, Math.min(72, Math.round(Number(payload.lockScreenAnnouncementTitleSize) || DEFAULT_LOCK_SCREEN_ANNOUNCEMENT_TITLE_SIZE)));
+      await this.prisma.appSetting.upsert({
+        where: { key: CLIENT_LOCK_SCREEN_ANNOUNCEMENT_TITLE_SIZE_KEY },
+        update: { value: String(val) },
+        create: {
+          key: CLIENT_LOCK_SCREEN_ANNOUNCEMENT_TITLE_SIZE_KEY,
+          value: String(val),
+        },
+      });
+    }
+
+    if (hasLockScreenAnnouncementContentSize) {
+      const val = Math.max(10, Math.min(36, Math.round(Number(payload.lockScreenAnnouncementContentSize) || DEFAULT_LOCK_SCREEN_ANNOUNCEMENT_CONTENT_SIZE)));
+      await this.prisma.appSetting.upsert({
+        where: { key: CLIENT_LOCK_SCREEN_ANNOUNCEMENT_CONTENT_SIZE_KEY },
+        update: { value: String(val) },
+        create: {
+          key: CLIENT_LOCK_SCREEN_ANNOUNCEMENT_CONTENT_SIZE_KEY,
+          value: String(val),
+        },
+      });
+    }
+
+    if (hasLockScreenAnnouncementTitleColor) {
+      const val = (payload.lockScreenAnnouncementTitleColor ?? DEFAULT_LOCK_SCREEN_ANNOUNCEMENT_TITLE_COLOR).trim().slice(0, 50);
+      await this.prisma.appSetting.upsert({
+        where: { key: CLIENT_LOCK_SCREEN_ANNOUNCEMENT_TITLE_COLOR_KEY },
+        update: { value: val },
+        create: {
+          key: CLIENT_LOCK_SCREEN_ANNOUNCEMENT_TITLE_COLOR_KEY,
+          value: val,
+        },
+      });
+    }
+
+    if (hasLockScreenAnnouncementSubtitleColor) {
+      const val = (payload.lockScreenAnnouncementSubtitleColor ?? DEFAULT_LOCK_SCREEN_ANNOUNCEMENT_SUBTITLE_COLOR).trim().slice(0, 50);
+      await this.prisma.appSetting.upsert({
+        where: { key: CLIENT_LOCK_SCREEN_ANNOUNCEMENT_SUBTITLE_COLOR_KEY },
+        update: { value: val },
+        create: {
+          key: CLIENT_LOCK_SCREEN_ANNOUNCEMENT_SUBTITLE_COLOR_KEY,
+          value: val,
+        },
+      });
+    }
+
+    if (hasLockScreenAnnouncementShadowMode) {
+      const val = (payload.lockScreenAnnouncementShadowMode ?? DEFAULT_LOCK_SCREEN_ANNOUNCEMENT_SHADOW_MODE).trim().slice(0, 50);
+      await this.prisma.appSetting.upsert({
+        where: { key: CLIENT_LOCK_SCREEN_ANNOUNCEMENT_SHADOW_MODE_KEY },
+        update: { value: val },
+        create: {
+          key: CLIENT_LOCK_SCREEN_ANNOUNCEMENT_SHADOW_MODE_KEY,
+          value: val,
+        },
+      });
+    }
+
+    if (hasLockScreenTopLeftEnabled) {
+      const val = payload.lockScreenTopLeftEnabled === true;
+      await this.prisma.appSetting.upsert({
+        where: { key: CLIENT_LOCK_SCREEN_TOP_LEFT_ENABLED_KEY },
+        update: { value: val ? 'true' : 'false' },
+        create: {
+          key: CLIENT_LOCK_SCREEN_TOP_LEFT_ENABLED_KEY,
+          value: val ? 'true' : 'false',
+        },
+      });
+    }
+
+    if (hasLockScreenTopLeftText) {
+      const val = (payload.lockScreenTopLeftText ?? '').trim().slice(0, 1000);
+      await this.prisma.appSetting.upsert({
+        where: { key: CLIENT_LOCK_SCREEN_TOP_LEFT_TEXT_KEY },
+        update: { value: val },
+        create: {
+          key: CLIENT_LOCK_SCREEN_TOP_LEFT_TEXT_KEY,
+          value: val,
+        },
+      });
+    }
+
+    if (hasLockScreenTopLeftFontSize) {
+      const val = Math.max(10, Math.min(60, Math.round(Number(payload.lockScreenTopLeftFontSize) || DEFAULT_LOCK_SCREEN_TOP_LEFT_FONT_SIZE)));
+      await this.prisma.appSetting.upsert({
+        where: { key: CLIENT_LOCK_SCREEN_TOP_LEFT_FONT_SIZE_KEY },
+        update: { value: String(val) },
+        create: {
+          key: CLIENT_LOCK_SCREEN_TOP_LEFT_FONT_SIZE_KEY,
+          value: String(val),
+        },
+      });
+    }
+
+    if (hasLockScreenTopLeftColor) {
+      const val = (payload.lockScreenTopLeftColor ?? DEFAULT_LOCK_SCREEN_TOP_LEFT_COLOR).trim().slice(0, 50);
+      await this.prisma.appSetting.upsert({
+        where: { key: CLIENT_LOCK_SCREEN_TOP_LEFT_COLOR_KEY },
+        update: { value: val },
+        create: {
+          key: CLIENT_LOCK_SCREEN_TOP_LEFT_COLOR_KEY,
+          value: val,
+        },
+      });
+    }
+
+    if (hasLockScreenBottomLeftEnabled) {
+      const val = payload.lockScreenBottomLeftEnabled === true;
+      await this.prisma.appSetting.upsert({
+        where: { key: CLIENT_LOCK_SCREEN_BOTTOM_LEFT_ENABLED_KEY },
+        update: { value: val ? 'true' : 'false' },
+        create: {
+          key: CLIENT_LOCK_SCREEN_BOTTOM_LEFT_ENABLED_KEY,
+          value: val ? 'true' : 'false',
+        },
+      });
+    }
+
+    if (hasLockScreenBottomLeftText) {
+      const val = (payload.lockScreenBottomLeftText ?? '').trim().slice(0, 1000);
+      await this.prisma.appSetting.upsert({
+        where: { key: CLIENT_LOCK_SCREEN_BOTTOM_LEFT_TEXT_KEY },
+        update: { value: val },
+        create: {
+          key: CLIENT_LOCK_SCREEN_BOTTOM_LEFT_TEXT_KEY,
+          value: val,
+        },
+      });
+    }
+
+    if (hasLockScreenBottomLeftFontSize) {
+      const val = Math.max(10, Math.min(60, Math.round(Number(payload.lockScreenBottomLeftFontSize) || DEFAULT_LOCK_SCREEN_BOTTOM_LEFT_FONT_SIZE)));
+      await this.prisma.appSetting.upsert({
+        where: { key: CLIENT_LOCK_SCREEN_BOTTOM_LEFT_FONT_SIZE_KEY },
+        update: { value: String(val) },
+        create: {
+          key: CLIENT_LOCK_SCREEN_BOTTOM_LEFT_FONT_SIZE_KEY,
+          value: String(val),
+        },
+      });
+    }
+
+    if (hasLockScreenBottomLeftColor) {
+      const val = (payload.lockScreenBottomLeftColor ?? DEFAULT_LOCK_SCREEN_BOTTOM_LEFT_COLOR).trim().slice(0, 50);
+      await this.prisma.appSetting.upsert({
+        where: { key: CLIENT_LOCK_SCREEN_BOTTOM_LEFT_COLOR_KEY },
+        update: { value: val },
+        create: {
+          key: CLIENT_LOCK_SCREEN_BOTTOM_LEFT_COLOR_KEY,
+          value: val,
         },
       });
     }

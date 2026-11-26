@@ -480,7 +480,12 @@ export class SessionsService {
     const effectiveStartedAt = new Date(
       Math.max(session.startedAt.getTime(), session.createdAt.getTime()),
     );
-    const endedAt = new Date();
+    const now = new Date();
+    const lastSeenAt = session.pc.lastSeenAt;
+    const endedAt =
+      lastSeenAt && lastSeenAt.getTime() < now.getTime()
+        ? new Date(Math.max(effectiveStartedAt.getTime(), lastSeenAt.getTime()))
+        : now;
     const durationSeconds = Math.max(
       0,
       Math.floor((endedAt.getTime() - effectiveStartedAt.getTime()) / 1000),

@@ -1490,6 +1490,9 @@ public sealed class MemberAccountSnapshot
     [JsonPropertyName("balance")]
     public decimal Balance { get; set; }
 
+    [JsonPropertyName("promoBalance")]
+    public decimal PromoBalance { get; set; }
+
     [JsonPropertyName("playSeconds")]
     public int PlaySeconds { get; set; }
 

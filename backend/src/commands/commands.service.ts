@@ -1180,7 +1180,7 @@ export class CommandsService {
 
           const member = await this.prisma.member.findUnique({
             where: { id: memberId },
-            select: { id: true, isActive: true, memberType: true, balance: true, playSeconds: true, comboExpiresAt: true, isLimitedCombo: true },
+            select: { id: true, isActive: true, memberType: true, balance: true, promoBalance: true, usePromoPlayTime: true, playSeconds: true, comboExpiresAt: true, isLimitedCombo: true },
           });
 
           if (!member) continue;
@@ -1199,8 +1199,9 @@ export class CommandsService {
               isExpired = Number(member.playSeconds) <= 0 && Number(member.balance) <= 0;
             }
           } else {
-            // Hội viên thường: playSeconds chỉ được đổi thủ công sang balance qua hộp thoại Đổi giờ KM
-            if (Number(member.balance) <= 0) {
+            // Hội viên thường: hết tài khoản chính (và hết tiền KM nếu đang bật dùng KM) mới khóa
+            const effectivePromo = member.usePromoPlayTime !== false ? Number(member.promoBalance) : 0;
+            if (Number(member.balance) <= 0 && effectivePromo <= 0) {
               isExpired = true;
             }
           }
@@ -2285,26 +2286,46 @@ export class CommandsService {
         if (closedReason === 'ADMIN_LOCK') {
           const vipBalance = Number(member.balance);
           if (vipBalance > 0) {
-            const covered = Math.round(Math.min(vipBalance, playAmount) * 100) / 100;
+            let covered = Math.round(Math.min(vipBalance, playAmount) * 100) / 100;
             if (covered > 0) {
-              await tx.member.update({
-                where: { id: member.id },
+              const updateResult = await tx.member.updateMany({
+                where: {
+                  id: member.id,
+                  balance: { gte: covered },
+                },
                 data: {
                   balance: {
                     decrement: covered,
                   },
                 },
               });
-              await tx.memberTransaction.create({
-                data: {
-                  memberId: member.id,
-                  type: MemberTransactionType.ADJUSTMENT,
-                  amountDelta: -covered,
-                  playSecondsDelta: 0,
-                  note: 'Trừ tiền giờ chơi VIP',
-                  createdBy: 'admin.desktop',
-                },
-              });
+
+              if (updateResult.count === 0) {
+                const latest = await tx.member.findUnique({ where: { id: member.id } });
+                const actualVipBal = latest ? Math.max(0, Number(latest.balance)) : 0;
+                if (actualVipBal > 0) {
+                  covered = actualVipBal;
+                  await tx.member.update({
+                    where: { id: member.id },
+                    data: { balance: 0 },
+                  });
+                } else {
+                  covered = 0;
+                }
+              }
+
+              if (covered > 0) {
+                await tx.memberTransaction.create({
+                  data: {
+                    memberId: member.id,
+                    type: MemberTransactionType.ADJUSTMENT,
+                    amountDelta: -covered,
+                    playSecondsDelta: 0,
+                    note: 'Trừ tiền giờ chơi VIP',
+                    createdBy: 'admin.desktop',
+                  },
+                });
+              }
             }
             amount = Math.max(0, Math.round((playAmount - covered) * 100) / 100);
           } else if (vipBalance < 0) {

@@ -8,7 +8,10 @@ namespace Server.Admin.App;
 
 public partial class LoginWindow : Window
 {
-    private readonly HttpClient _httpClient;
+    private static readonly HttpClient _sharedHttpClient = new()
+    {
+        Timeout = TimeSpan.FromSeconds(10)
+    };
     
     public bool UserChoseLiteMode { get; private set; }
 
@@ -16,8 +19,10 @@ public partial class LoginWindow : Window
     {
         InitializeComponent();
         
-        _httpClient = new HttpClient();
-        _httpClient.DefaultRequestHeaders.Add("X-API-KEY", "SmbSecureLANKey2026");
+        if (!_sharedHttpClient.DefaultRequestHeaders.Contains("X-API-KEY"))
+        {
+            _sharedHttpClient.DefaultRequestHeaders.Add("X-API-KEY", "SmbSecureLANKey2026");
+        }
 
         Loaded += (s, e) =>
         {
@@ -31,7 +36,7 @@ public partial class LoginWindow : Window
 
     private string BuildLoginUrl()
     {
-        var baseAddress = "http://localhost:39090/api/v1";
+        var baseAddress = "http://127.0.0.1:39090/api/v1";
         try
         {
             var path = System.IO.Path.Combine(AppContext.BaseDirectory, "appsettings.json");
@@ -46,6 +51,12 @@ public partial class LoginWindow : Window
             }
         }
         catch { }
+
+        // Bỏ qua phân giải IPv6 bị trễ trên Windows khi gọi 'localhost' -> chuyển thẳng sang 127.0.0.1
+        if (baseAddress.Contains("localhost", StringComparison.OrdinalIgnoreCase))
+        {
+            baseAddress = baseAddress.Replace("localhost", "127.0.0.1", StringComparison.OrdinalIgnoreCase);
+        }
 
         if (!baseAddress.EndsWith("/")) baseAddress += "/";
         var baseUri = new Uri(baseAddress);
@@ -127,7 +138,7 @@ public partial class LoginWindow : Window
         try
         {
             var loginUrl = BuildLoginUrl();
-            var response = await _httpClient.PostAsJsonAsync(loginUrl, new { username, password });
+            var response = await _sharedHttpClient.PostAsJsonAsync(loginUrl, new { username, password });
             
             if (response.IsSuccessStatusCode)
             {

@@ -178,6 +178,16 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void MemberRowTopupButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.DataContext is MemberRow row)
+        {
+            MembersDataGrid.SelectedItem = row;
+            _selectedMemberId = row.Id;
+            await TopupMemberByRowAsync(row);
+        }
+    }
+
     private void MemberRowOptionsButton_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button btn && btn.DataContext is MemberRow row)
@@ -362,8 +372,10 @@ public partial class MainWindow : Window
             HasPassword = item.HasPassword,
             IsActive = item.IsActive,
             BalanceRaw = item.Balance,
+            PromoBalanceRaw = item.PromoBalance,
             PlayHoursRaw = item.PlayHours,
             BalanceText = item.Balance.ToString("N0", CultureInfo.InvariantCulture),
+            PromoBalanceText = item.PromoBalance.ToString("N0", CultureInfo.InvariantCulture),
             PlayHoursText = FormatPlayHoursText((double)item.PlayHours),
             Rank = string.IsNullOrWhiteSpace(item.Rank) ? "S\u1eaft" : item.Rank,
             TotalTopupRaw = item.TotalTopup,
@@ -471,6 +483,30 @@ public partial class MainWindow : Window
         }
     }
 
+    private void MembersOverviewButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (MembersOverviewModalOverlay != null)
+        {
+            MembersOverviewModalOverlay.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void MembersOverviewCloseButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (MembersOverviewModalOverlay != null)
+        {
+            MembersOverviewModalOverlay.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void MembersOverviewBackdrop_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource == MembersOverviewModalOverlay)
+        {
+            MembersOverviewModalOverlay.Visibility = Visibility.Collapsed;
+        }
+    }
+
     private void ToggleTotalTopupEyeButton_Click(object sender, RoutedEventArgs e)
     {
         _isTotalTopupRevealed = !_isTotalTopupRevealed;
@@ -546,24 +582,35 @@ public partial class MainWindow : Window
 
     private async void PurgeInactiveMembersButton_Click(object sender, RoutedEventArgs e)
     {
-        var confirm = MessageBox.Show(
-            "⚠️ XÁC NHẬN DỌN RÁC HỘI VIÊN:\n\n" +
-            "Hệ thống sẽ kiểm tra và xóa vĩnh viễn các hội viên thỏa mãn TẤT CẢ các điều kiện sau:\n" +
-            "1. Không đăng nhập trong vòng 6 tháng qua.\n" +
-            "2. Số dư tài khoản dưới 500 VNĐ.\n" +
-            "3. Tổng tiền đã nạp dưới 100.000 VNĐ.\n\n" +
-            "Các hội viên có tiền (>=500đ) hoặc nạp nhiều (>=100.000đ) hoặc mới chơi sẽ được giữ nguyên an toàn.\n\n" +
-            "Bạn có chắc chắn muốn tiến hành dọn dẹp?",
-            "Dọn rác hội viên không hoạt động",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Question);
+        var dialog = new Server.Admin.App.Windows.PurgeInactiveMembersWindow(
+            _settings.PurgeInactiveMonths,
+            _settings.PurgeMaxBalance,
+            _settings.PurgeMaxTotalTopup)
+        {
+            Owner = this,
+        };
 
-        if (confirm != MessageBoxResult.Yes) return;
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        _settings.PurgeInactiveMonths = dialog.InactiveMonths;
+        _settings.PurgeMaxBalance = dialog.MaxBalance;
+        _settings.PurgeMaxTotalTopup = dialog.MaxTotalTopup;
+        SaveSettings();
 
         try
         {
             var url = BuildApiUrl("/members/cleanup-inactive");
-            var response = await _httpClient.PostAsync(url, null);
+            var response = await _httpClient.PostAsJsonAsync(
+                url,
+                new
+                {
+                    inactiveMonths = dialog.InactiveMonths,
+                    maxBalance = Convert.ToDouble(dialog.MaxBalance),
+                    maxTotalTopup = Convert.ToDouble(dialog.MaxTotalTopup),
+                });
             var json = await response.Content.ReadAsStringAsync();
 
             if (!response.IsSuccessStatusCode)
@@ -974,10 +1021,12 @@ public partial class MainWindow : Window
         if (amount.Value >= 0)
         {
             AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] N\u1ea1p ti\u1ec1n {amount.Value:N0} cho h\u1ed9i vi\u00ean {_selectedMemberId}");
+            ShowTopupResultToast("Đã nạp", selectedMember.Username, $"{amount.Value:N0} VND");
         }
         else
         {
             AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Tr\u1eeb ti\u1ec1n {Math.Abs(amount.Value):N0} cho h\u1ed9i vi\u00ean {_selectedMemberId}");
+            ShowTopupResultToast("Đã trừ", selectedMember.Username, $"{Math.Abs(amount.Value):N0} VND", isWarning: true);
         }
 
         InvalidateMembersCache();
@@ -1058,6 +1107,7 @@ public partial class MainWindow : Window
 
         TopupModalOverlay.Visibility = Visibility.Visible;
         Activate();
+        TopupModalOverlay.Focus();
 
         _topupModalTcs = new TaskCompletionSource<decimal?>();
         UpdateTopupModalUi();
@@ -1099,7 +1149,7 @@ public partial class MainWindow : Window
                     ? $"{Math.Floor(grantHours)}h{Math.Round(grantMinutes % 60):00}p"
                     : $"{grantMinutes:0.#} phút";
 
-                TopupModalBonusTextBlock.Text = $"Quy đổi: ~{timeText} vào TK Giờ KM (không tính KM)";
+                TopupModalBonusTextBlock.Text = $"Tặng {_topupModalAmount:N0} VND vào TK Khuyến mãi";
                 TopupModalBonusTextBlock.Visibility = Visibility.Visible;
             }
             else
@@ -1117,9 +1167,7 @@ public partial class MainWindow : Window
             if (!_topupModalIsDeduct && bonus > 0)
             {
                 var bonusMinutes = _topupModalRatePerHour > 0 ? (bonus / _topupModalRatePerHour) * 60m : 0m;
-                TopupModalBonusTextBlock.Text = bonusMinutes > 0
-                    ? $"+ Khuyến mãi: {bonus:N0} VND (~{bonusMinutes:0.#} phút vào TK KM)"
-                    : $"+ Khuyến mãi: {bonus:N0} VND (vào TK KM)";
+                TopupModalBonusTextBlock.Text = $"+ Khuyến mãi: {bonus:N0} VND (vào TK Khuyến mãi)";
                 TopupModalBonusTextBlock.Visibility = Visibility.Visible;
             }
             else
@@ -1167,6 +1215,151 @@ public partial class MainWindow : Window
         TopupSubmitButton.IsEnabled = _topupModalAmount > 0m;
     }
 
+    private const int MaxVisibleTopupToasts = 6;
+    private static readonly TimeSpan TopupToastDisplayDuration = TimeSpan.FromSeconds(15);
+
+    private void ShowTopupResultToast(
+        string actionText,
+        string targetName,
+        string amountText,
+        bool isWarning = false,
+        string targetLabel = "hội viên")
+    {
+        if (TopupToastStackPanel is null)
+        {
+            return;
+        }
+
+        var bgColor = isWarning
+            ? Color.FromRgb(254, 242, 242)
+            : Color.FromRgb(236, 253, 245);
+        var borderColor = isWarning
+            ? Color.FromRgb(239, 68, 68)
+            : Color.FromRgb(16, 185, 129);
+        var textColor = isWarning
+            ? Color.FromRgb(127, 29, 29)
+            : Color.FromRgb(6, 78, 59);
+
+        var toastCard = new Border
+        {
+            Background = new SolidColorBrush(bgColor),
+            BorderBrush = new SolidColorBrush(borderColor),
+            BorderThickness = new Thickness(1.5),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(12, 9, 10, 9),
+            Margin = new Thickness(0, 0, 0, 8),
+            Opacity = 0,
+            Effect = new System.Windows.Media.Effects.DropShadowEffect
+            {
+                Color = Color.FromRgb(15, 23, 42),
+                Opacity = 0.16,
+                BlurRadius = 16,
+                ShadowDepth = 4,
+            },
+        };
+
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var iconText = new TextBlock
+        {
+            Text = isWarning ? "⚠️" : "✅",
+            FontSize = 14,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 1, 8, 0),
+        };
+        Grid.SetColumn(iconText, 0);
+
+        var messageText = new TextBlock
+        {
+            FontSize = 12.5,
+            Foreground = new SolidColorBrush(textColor),
+            TextWrapping = TextWrapping.Wrap,
+            VerticalAlignment = VerticalAlignment.Center,
+            LineHeight = 18,
+        };
+        messageText.Inlines.Add(new System.Windows.Documents.Run($"{actionText} "));
+        messageText.Inlines.Add(new System.Windows.Documents.Run(amountText) { FontWeight = FontWeights.Bold });
+        messageText.Inlines.Add(new System.Windows.Documents.Run($" cho {targetLabel} "));
+        messageText.Inlines.Add(new System.Windows.Documents.Run(targetName) { FontWeight = FontWeights.Bold });
+        messageText.Inlines.Add(new System.Windows.Documents.Run($"\nLúc {DateTime.Now:HH:mm:ss}")
+        {
+            Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
+            FontSize = 11,
+        });
+        Grid.SetColumn(messageText, 1);
+
+        var closeButton = new Button
+        {
+            Content = "✕",
+            ToolTip = "Đóng thông báo",
+            Cursor = Cursors.Hand,
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
+            FontSize = 12,
+            FontWeight = FontWeights.Bold,
+            Padding = new Thickness(6, 2, 4, 2),
+            Margin = new Thickness(6, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Top,
+        };
+        Grid.SetColumn(closeButton, 2);
+
+        grid.Children.Add(iconText);
+        grid.Children.Add(messageText);
+        grid.Children.Add(closeButton);
+        toastCard.Child = grid;
+
+        var timer = new DispatcherTimer
+        {
+            Interval = TopupToastDisplayDuration,
+        };
+        var isClosing = false;
+
+        void DismissToast()
+        {
+            if (isClosing)
+            {
+                return;
+            }
+
+            isClosing = true;
+            timer.Stop();
+
+            var fadeOut = new System.Windows.Media.Animation.DoubleAnimation
+            {
+                To = 0,
+                Duration = TimeSpan.FromMilliseconds(350),
+            };
+            fadeOut.Completed += (_, _) =>
+            {
+                TopupToastStackPanel.Children.Remove(toastCard);
+            };
+            toastCard.BeginAnimation(UIElement.OpacityProperty, fadeOut);
+        }
+
+        timer.Tick += (_, _) => DismissToast();
+        closeButton.Click += (_, _) => DismissToast();
+
+        while (TopupToastStackPanel.Children.Count >= MaxVisibleTopupToasts)
+        {
+            TopupToastStackPanel.Children.RemoveAt(TopupToastStackPanel.Children.Count - 1);
+        }
+
+        TopupToastStackPanel.Children.Insert(0, toastCard);
+
+        var fadeIn = new System.Windows.Media.Animation.DoubleAnimation
+        {
+            From = 0,
+            To = 1,
+            Duration = TimeSpan.FromMilliseconds(180),
+        };
+        toastCard.BeginAnimation(UIElement.OpacityProperty, fadeIn);
+        timer.Start();
+    }
+
     private void CloseTopupModal(decimal? amount)
     {
         if (_topupModalTcs is null)
@@ -1192,6 +1385,98 @@ public partial class MainWindow : Window
         tcs.TrySetResult(amount);
     }
 
+    private bool HandleTopupModalPreviewKeyDown(KeyEventArgs e)
+    {
+        if (_topupModalTcs is null || TopupModalOverlay.Visibility != Visibility.Visible)
+        {
+            return false;
+        }
+
+        if (e.Key == Key.Escape)
+        {
+            CloseTopupModal(null);
+            e.Handled = true;
+            return true;
+        }
+
+        var isTextBoxFocused = Keyboard.FocusedElement is TextBox;
+
+        if (e.Key == Key.Enter)
+        {
+            if (isTextBoxFocused)
+            {
+                if (Keyboard.FocusedElement == TopupCustomAmountTextBox)
+                {
+                    ApplyCustomTopupAmount();
+                }
+                else if (Keyboard.FocusedElement == TopupMinutesTextBox)
+                {
+                    ApplyTopupAmountFromMinutes();
+                }
+
+                if (!string.IsNullOrEmpty(TopupModalErrorTextBlock.Text))
+                {
+                    e.Handled = true;
+                    return true;
+                }
+            }
+
+            if (_topupModalAmount > 0m)
+            {
+                TopupSubmitButton_Click(TopupSubmitButton, new RoutedEventArgs());
+            }
+            else if (!isTextBoxFocused)
+            {
+                TopupModalErrorTextBlock.Text = "Vui lòng nhập số tiền lớn hơn 0 VND.";
+            }
+
+            e.Handled = true;
+            return true;
+        }
+
+        if (isTextBoxFocused || Keyboard.Modifiers != ModifierKeys.None)
+        {
+            return false;
+        }
+
+        var quickMultiplier = e.Key switch
+        {
+            Key.D1 or Key.NumPad1 => 1,
+            Key.D2 or Key.NumPad2 => 2,
+            Key.D3 or Key.NumPad3 => 3,
+            Key.D4 or Key.NumPad4 => 4,
+            Key.D5 or Key.NumPad5 => 5,
+            Key.D6 or Key.NumPad6 => 6,
+            Key.D7 or Key.NumPad7 => 7,
+            Key.D8 or Key.NumPad8 => 8,
+            Key.D9 or Key.NumPad9 => 9,
+            _ => 0,
+        };
+
+        if (quickMultiplier <= 0)
+        {
+            return false;
+        }
+
+        AddTopupQuickAmount(quickMultiplier * 1000m);
+        e.Handled = true;
+        return true;
+    }
+
+    private void AddTopupQuickAmount(decimal value)
+    {
+        if (_topupModalTcs is null || value <= 0)
+        {
+            return;
+        }
+
+        _topupModalAmount += value;
+        _topupModalHistory.Push(value);
+        TopupModalErrorTextBlock.Text = string.Empty;
+        ResetMemberModalTimer();
+        UpdateTopupModalUi();
+    }
+
     private void TopupQuickAmountButton_Click(object sender, RoutedEventArgs e)
     {
         if (_topupModalTcs is null || sender is not Button button || button.Tag is null)
@@ -1204,11 +1489,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        _topupModalAmount += value;
-        _topupModalHistory.Push(value);
-        TopupModalErrorTextBlock.Text = string.Empty;
-        ResetMemberModalTimer();
-        UpdateTopupModalUi();
+        AddTopupQuickAmount(value);
     }
 
     private void TopupUndoButton_Click(object sender, RoutedEventArgs e)
@@ -1540,6 +1821,7 @@ public partial class MainWindow : Window
         }
 
         AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] {actionLabel} {amount:N0} cho hội viên {_selectedMemberId}");
+        ShowTopupResultToast("Đã tặng", selectedMember.Username, $"{amount.Value:N0} VND");
         InvalidateMembersCache();
         await RefreshMembersAsync(forceRefresh: true);
         _ = RefreshMachinesAsync();
@@ -1609,6 +1891,7 @@ public partial class MainWindow : Window
         }
 
         AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Mua giờ {boughtHours:0.##}h cho hội viên {_selectedMemberId}");
+        ShowTopupResultToast("Đã mua giờ", selectedMember.Username, $"{boughtHours:0.##}h ({amount.Value:N0} VND)");
         InvalidateMembersCache();
         await RefreshMembersAsync(forceRefresh: true);
         _ = RefreshMachinesAsync();
@@ -1664,6 +1947,7 @@ public partial class MainWindow : Window
         }
 
         AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Trả lại {amount.Value:N0} cho hội viên {_selectedMemberId}");
+        ShowTopupResultToast("Đã hoàn tiền", selectedMember.Username, $"{amount.Value:N0} VND", isWarning: true);
         InvalidateMembersCache();
         await RefreshMembersAsync(forceRefresh: true);
         _ = RefreshMachinesAsync();

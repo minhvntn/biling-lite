@@ -276,7 +276,8 @@ public partial class MainWindow : Window
                 {
                     var isCombo = string.Equals(activeMember.MemberType, "COMBO", StringComparison.OrdinalIgnoreCase);
                     var pricePerMinute = (item.ActiveSession?.PricePerMinute > 0) ? item.ActiveSession.PricePerMinute : (item.HourlyRate / 60m);
-                    var balanceSeconds = pricePerMinute > 0 ? (activeMember.Balance / pricePerMinute) * 60m : 0m;
+                    var effectivePromoBalance = activeMember.UsePromoPlayTime ? activeMember.PromoBalance : 0m;
+                    var balanceSeconds = pricePerMinute > 0 ? ((activeMember.Balance + effectivePromoBalance) / pricePerMinute) * 60m : 0m;
                     var totalRemainingSeconds = Math.Max(0m, balanceSeconds) + (isCombo ? Math.Max(0, activeMember.PlaySeconds) : 0);
                     var remainingMinutes = totalRemainingSeconds <= 0m
                         ? 0
@@ -289,10 +290,18 @@ public partial class MainWindow : Window
         
         var promoTimeText = "-";
         var hasPromoHighlight = false;
-        if (!isOffline && activeMember is not null && activeMember.PlaySeconds > 0)
+        if (!isOffline && activeMember is not null)
         {
-            promoTimeText = FormatRemainingTime(activeMember.PlaySeconds);
-            hasPromoHighlight = true;
+            if (activeMember.PromoBalance > 0)
+            {
+                promoTimeText = $"{activeMember.PromoBalance:N0} VND";
+                hasPromoHighlight = true;
+            }
+            else if (activeMember.PlaySeconds > 0)
+            {
+                promoTimeText = FormatRemainingTime(activeMember.PlaySeconds);
+                hasPromoHighlight = true;
+            }
         }
 
         var moneyText = "-";
@@ -3632,6 +3641,7 @@ public partial class MainWindow : Window
             }
 
             AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] Mở máy khách vãng lai {selected.Name} ({amount.Value:N0} VND)");
+            ShowTopupResultToast("Đã mở máy khách vãng lai", selected.Name, $"{amount.Value:N0} VND", targetLabel: "máy");
             await RefreshMachinesAsync();
             await RefreshTransactionLogsAsync();
         }
@@ -3745,6 +3755,7 @@ public partial class MainWindow : Window
             }
 
             AppendServiceLog($"[{DateTime.Now:HH:mm:ss}] {actionLabel} máy {selected.Name} ({absAmount:N0} VND)");
+            ShowTopupResultToast($"Đã {actionLabel.ToLowerInvariant()}", selected.Name, $"{absAmount:N0} VND", isWarning: isDeduct, targetLabel: "máy");
             await RefreshMachinesAsync();
             await RefreshTransactionLogsAsync();
         }

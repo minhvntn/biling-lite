@@ -121,4 +121,97 @@ export class SetClientRuntimeSettingsDto {
   @Type(() => Boolean)
   @IsBoolean()
   autoCleanRamOnLock?: boolean;
+
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  lockScreenAnnouncementEnabled?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  lockScreenAnnouncementTitle?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  lockScreenAnnouncementSubtitle?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  lockScreenAnnouncementContent?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(12)
+  @Max(72)
+  lockScreenAnnouncementTitleSize?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(10)
+  @Max(36)
+  lockScreenAnnouncementContentSize?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  lockScreenAnnouncementTitleColor?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  lockScreenAnnouncementSubtitleColor?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  lockScreenAnnouncementShadowMode?: string;
+
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  lockScreenTopLeftEnabled?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  lockScreenTopLeftText?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(10)
+  @Max(60)
+  lockScreenTopLeftFontSize?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  lockScreenTopLeftColor?: string;
+
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  lockScreenBottomLeftEnabled?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  lockScreenBottomLeftText?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(10)
+  @Max(60)
+  lockScreenBottomLeftFontSize?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  lockScreenBottomLeftColor?: string;
 }

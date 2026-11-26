@@ -16,6 +16,7 @@
         MinWidth="1024"
         PreviewMouseDown="Window_PreviewMouseDown"
         WindowStartupLocation="CenterScreen"
+        PreviewKeyDown="MainWindow_PreviewKeyDown"
         KeyDown="MainWindow_KeyDown"
         Activated="MainWindow_Activated"
         UseLayoutRounding="True"
@@ -2630,111 +2631,30 @@
                                 </Button>
                             </StackPanel>
 
-                            <Grid Grid.Column="1" HorizontalAlignment="Right">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-
-                                <!-- Total Members -->
-                                <Border Grid.Column="0" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="7" Padding="7,4" Margin="0,0,5,0">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto"/>
-                                            <ColumnDefinition Width="*"/>
-                                        </Grid.ColumnDefinitions>
-                                        <Border Width="26" Height="26" CornerRadius="6" Background="#EFF6FF" VerticalAlignment="Center">
-                                            <TextBlock Text="&#x1F465;" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                        </Border>
-                                        <StackPanel Grid.Column="1" Margin="6,0,2,0" VerticalAlignment="Center">
-                                            <TextBlock Text="Tổng hội viên" FontSize="10" Foreground="#64748B" Margin="0,0,0,1"/>
-                                            <TextBlock x:Name="StatTotalMembersTextBlock" Text="0" FontWeight="Bold" FontSize="13" Foreground="#0F172A"/>
-                                            <TextBlock x:Name="StatTotalMembersTodayTextBlock" Visibility="Collapsed"/>
-                                        </StackPanel>
-                                    </Grid>
-                                </Border>
-
-                                <!-- VIP Members -->
-                                <Border Grid.Column="1" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="7" Padding="7,4" Margin="0,0,5,0">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto"/>
-                                            <ColumnDefinition Width="*"/>
-                                        </Grid.ColumnDefinitions>
-                                        <Border Width="26" Height="26" CornerRadius="6" Background="#F3E8FF" VerticalAlignment="Center">
-                                            <TextBlock Text="&#x1F451;" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                        </Border>
-                                        <StackPanel Grid.Column="1" Margin="6,0,2,0" VerticalAlignment="Center">
-                                            <TextBlock Text="Hội viên VIP" FontSize="10" Foreground="#64748B" Margin="0,0,0,1"/>
-                                            <StackPanel Orientation="Horizontal">
-                                                <TextBlock x:Name="StatVipMembersTextBlock" Text="0" FontWeight="Bold" FontSize="13" Foreground="#0F172A"/>
-                                                <TextBlock x:Name="StatVipPercentTextBlock" Text=" (0%)" FontSize="9.5" Foreground="#64748B" VerticalAlignment="Bottom" Margin="2,0,0,1"/>
-                                            </StackPanel>
-                                        </StackPanel>
-                                    </Grid>
-                                </Border>
-
-                                <!-- Total Balance -->
-                                <Border x:Name="StatTotalBalanceCardBorder" Grid.Column="2" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="7" Padding="7,4" Margin="0,0,5,0">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto"/>
-                                            <ColumnDefinition Width="*"/>
-                                        </Grid.ColumnDefinitions>
-                                        <Border Width="26" Height="26" CornerRadius="6" Background="#ECFDF5" VerticalAlignment="Center">
-                                            <TextBlock Text="&#x1F4B5;" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                        </Border>
-                                        <StackPanel Grid.Column="1" Margin="6,0,2,0" VerticalAlignment="Center">
-                                            <TextBlock Text="Tổng số dư" FontSize="10" Foreground="#64748B" Margin="0,0,0,1"/>
-                                            <TextBlock x:Name="StatTotalBalanceTextBlock" Text="0" FontWeight="Bold" FontSize="13" Foreground="#0F172A"/>
-                                            <TextBlock x:Name="StatTotalBalanceTodayTextBlock" Visibility="Collapsed"/>
-                                        </StackPanel>
-                                    </Grid>
-                                </Border>
-
-                                <!-- Total Play Hours -->
-                                <Border x:Name="StatTotalHoursCardBorder" Grid.Column="3" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="7" Padding="7,4" Margin="0,0,5,0">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto"/>
-                                            <ColumnDefinition Width="*"/>
-                                        </Grid.ColumnDefinitions>
-                                        <Border Width="26" Height="26" CornerRadius="6" Background="#FFFBEB" VerticalAlignment="Center">
-                                            <TextBlock Text="&#x23F2;" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                        </Border>
-                                        <StackPanel Grid.Column="1" Margin="6,0,2,0" VerticalAlignment="Center">
-                                            <TextBlock Text="Tổng giờ chơi" FontSize="10" Foreground="#64748B" Margin="0,0,0,1"/>
-                                            <TextBlock x:Name="StatTotalHoursTextBlock" Text="0h" FontWeight="Bold" FontSize="13" Foreground="#0F172A"/>
-                                            <TextBlock x:Name="StatTotalHoursTodayTextBlock" Visibility="Collapsed"/>
-                                        </StackPanel>
-                                    </Grid>
-                                </Border>
-
-                                <!-- Total Topup -->
-                                <Border x:Name="StatTotalTopupCardBorder" Grid.Column="4" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="7" Padding="7,4">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto"/>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                        </Grid.ColumnDefinitions>
-                                        <Border Width="26" Height="26" CornerRadius="6" Background="#FEF2F2" VerticalAlignment="Center">
-                                            <TextBlock Text="&#x1F4CA;" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                        </Border>
-                                        <StackPanel Grid.Column="1" Margin="6,0,4,0" VerticalAlignment="Center">
-                                            <TextBlock Text="Tổng nạp" FontSize="10" Foreground="#64748B" Margin="0,0,0,1"/>
-                                            <TextBlock x:Name="StatTotalTopupTextBlock" Text="*****" FontWeight="Bold" FontSize="13" Foreground="#0F172A"/>
-                                            <TextBlock x:Name="StatTotalTopupTodayTextBlock" Visibility="Collapsed"/>
-                                        </StackPanel>
-                                        <Button Grid.Column="2" x:Name="ToggleTotalTopupEyeButton" Click="ToggleTotalTopupEyeButton_Click" Background="Transparent" BorderThickness="0" Cursor="Hand" Padding="2,0" VerticalAlignment="Center" ToolTip="Bấm để ẩn / hiện số tiền tổng nạp">
-                                            <TextBlock x:Name="TotalTopupEyeIcon" Text="&#x1F441;" FontSize="12.5" Foreground="#64748B" Opacity="0.6"/>
-                                        </Button>
-                                    </Grid>
-                                </Border>
-                            </Grid>
+                            <Button x:Name="MembersOverviewButton"
+                                    Grid.Column="1"
+                                    HorizontalAlignment="Right"
+                                    Height="32"
+                                    Background="White"
+                                    BorderBrush="#CBD5E1"
+                                    BorderThickness="1"
+                                    Foreground="#1E293B"
+                                    Padding="12,0"
+                                    FontSize="12.5"
+                                    FontWeight="SemiBold"
+                                    Cursor="Hand"
+                                    ToolTip="Xem thống kê tổng quan hội viên"
+                                    Click="MembersOverviewButton_Click">
+                                <Button.Resources>
+                                    <Style TargetType="Border">
+                                        <Setter Property="CornerRadius" Value="7" />
+                                    </Style>
+                                </Button.Resources>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="&#x1F4CA;" FontSize="13" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="Xem tổng quan" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
                         </Grid>
 
                         <!-- Content Area -->
@@ -2881,36 +2801,41 @@
                                             </DataGridTemplateColumn>
                                             <DataGridTextColumn Header="Số dư (VND)" Binding="{Binding BalanceText}" Width="1*" MinWidth="130" ElementStyle="{StaticResource BoldBlackDataGridText}" />
                                             <DataGridTextColumn x:Name="MemberTotalTopupColumn" Header="Tổng nạp (VND)" Binding="{Binding TotalTopupText}" Width="1.2*" MinWidth="140" ElementStyle="{StaticResource BoldBlackDataGridText}" />
-                                            <DataGridTextColumn Header="Giờ chơi KM" Binding="{Binding PlayHoursText}" Width="1.1*" MinWidth="110" ElementStyle="{StaticResource BoldBlackDataGridText}" />
-                                            <DataGridTemplateColumn Header="Trạng thái" Width="1*" MinWidth="120">
+                                            <DataGridTextColumn Header="Tiền KM (VND)" Binding="{Binding PromoBalanceText}" Width="1.1*" MinWidth="120" ElementStyle="{StaticResource BoldBlackDataGridText}" />
+                                            <DataGridTemplateColumn Header="Trạng thái" Width="0.6*" MinWidth="85">
                                                 <DataGridTemplateColumn.CellTemplate>
                                                     <DataTemplate>
-                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                            <Ellipse Width="8" Height="8" Fill="{Binding StatusDotColor}" Margin="0,0,6,0"/>
-                                                            <TextBlock Text="{Binding ActiveText}" FontSize="12">
-                                                                <TextBlock.Style>
-                                                                    <Style TargetType="TextBlock">
-                                                                        <Setter Property="Foreground" Value="#0F172A"/>
-                                                                        <Setter Property="FontWeight" Value="Bold"/>
-                                                                        <Style.Triggers>
-                                                                            <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
-                                                                                <Setter Property="Foreground" Value="White"/>
-                                                                            </DataTrigger>
-                                                                        </Style.Triggers>
-                                                                    </Style>
-                                                                </TextBlock.Style>
-                                                            </TextBlock>
-                                                        </StackPanel>
+                                                        <Ellipse Width="10"
+                                                                 Height="10"
+                                                                 Fill="{Binding StatusDotColor}"
+                                                                 HorizontalAlignment="Center"
+                                                                 VerticalAlignment="Center"
+                                                                 ToolTip="{Binding ActiveText}" />
                                                     </DataTemplate>
                                                 </DataGridTemplateColumn.CellTemplate>
                                             </DataGridTemplateColumn>
-                                            <DataGridTemplateColumn Header="Thao tác" Width="0.6*" MinWidth="100">
+                                            <DataGridTemplateColumn Header="Thao tác" Width="0.7*" MinWidth="116">
                                                 <DataGridTemplateColumn.CellTemplate>
                                                     <DataTemplate>
-                                                        <Button Width="32" Height="32" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" Foreground="#64748B" HorizontalAlignment="Center" Click="MemberRowOptionsButton_Click">
-                                                            <Button.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="6"/></Style></Button.Resources>
-                                                            <TextBlock Text="⋮" FontSize="16"/>
-                                                        </Button>
+                                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                            <Button Width="42"
+                                                                    Height="32"
+                                                                    Margin="0,0,6,0"
+                                                                    Background="#ECFDF5"
+                                                                    BorderBrush="#10B981"
+                                                                    BorderThickness="1"
+                                                                    Foreground="#059669"
+                                                                    Cursor="Hand"
+                                                                    ToolTip="Nạp tiền nhanh"
+                                                                    Click="MemberRowTopupButton_Click">
+                                                                <Button.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="6"/></Style></Button.Resources>
+                                                                <TextBlock Text="&#x1F4B5;" FontSize="15" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                                                            </Button>
+                                                            <Button Width="32" Height="32" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" Foreground="#64748B" Cursor="Hand" ToolTip="Tùy chọn khác" Click="MemberRowOptionsButton_Click">
+                                                                <Button.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="6"/></Style></Button.Resources>
+                                                                <TextBlock Text="⋮" FontSize="16"/>
+                                                            </Button>
+                                                        </StackPanel>
                                                     </DataTemplate>
                                                 </DataGridTemplateColumn.CellTemplate>
                                             </DataGridTemplateColumn>
@@ -6928,6 +6853,7 @@
                                             <TextBlock Text="Khoảng thời gian:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="13.5" Foreground="#334155" Margin="0,0,12,0" />
                                             <Border Background="#F1F5F9" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="3">
                                                 <StackPanel Orientation="Horizontal">
+                                                    <Button x:Name="StatsDayButton" Content="Hôm nay" Margin="0,0,4,0" Style="{StaticResource ModernFilterButtonStyle}" Click="StatsFilterButton_Click" Tag="day" />
                                                     <Button x:Name="StatsWeekButton" Content="Tuần này" Margin="0,0,4,0" Style="{StaticResource ModernFilterButtonStyle}" Click="StatsFilterButton_Click" Tag="week" />
                                                     <Button x:Name="StatsMonthButton" Content="Tháng này" Margin="0,0,4,0" Style="{StaticResource ModernFilterButtonStyle}" Click="StatsFilterButton_Click" Tag="month" />
                                                     <Button x:Name="StatsYearButton" Content="Năm nay" Style="{StaticResource ModernFilterButtonStyle}" Click="StatsFilterButton_Click" Tag="year" />
@@ -6940,67 +6866,83 @@
                                     <Grid Grid.Row="1" Margin="0,0,0,16">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="14" />
+                                            <ColumnDefinition Width="12" />
                                             <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="14" />
+                                            <ColumnDefinition Width="12" />
                                             <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="14" />
+                                            <ColumnDefinition Width="12" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="12" />
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
 
-                                        <!-- KPI 1: Doanh thu Giờ chơi -->
-                                        <Border Grid.Column="0" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="16,14">
+                                        <!-- KPI 1: Doanh thu Đã nạp -->
+                                        <Border Grid.Column="0" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="14,12" ToolTip="Tổng tiền mặt/chuyển khoản hội viên đã nạp thực tế trong kỳ">
                                             <StackPanel>
                                                 <DockPanel LastChildFill="False">
-                                                    <TextBlock Text="DOANH THU GIỜ CHƠI" Foreground="#64748B" FontSize="11" FontWeight="Bold" DockPanel.Dock="Left" VerticalAlignment="Center" />
-                                                    <Border DockPanel.Dock="Right" Background="#EFF6FF" CornerRadius="8" Width="30" Height="30" VerticalAlignment="Center">
-                                                        <TextBlock Text="🎮" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    <TextBlock Text="DOANH THU ĐÃ NẠP" Foreground="#64748B" FontSize="10.5" FontWeight="Bold" DockPanel.Dock="Left" VerticalAlignment="Center" />
+                                                    <Border DockPanel.Dock="Right" Background="#EFF6FF" CornerRadius="8" Width="28" Height="28" VerticalAlignment="Center">
+                                                        <TextBlock Text="💳" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                     </Border>
                                                 </DockPanel>
-                                                <TextBlock x:Name="PlaytimeRevenueTextBlock" Text="-" FontSize="22" FontWeight="Bold" Foreground="#1E3A8A" Margin="0,8,0,0" />
-                                                <TextBlock x:Name="PlaytimeGrowthTextBlock" Text="+ +12.5% so với kỳ trước" FontSize="11.5" FontWeight="SemiBold" Foreground="#16A34A" Margin="0,4,0,0" />
+                                                <TextBlock x:Name="TopupRevenueTextBlock" Text="-" FontSize="20" FontWeight="Bold" Foreground="#1E3A8A" Margin="0,8,0,0" />
+                                                <TextBlock x:Name="TopupGrowthTextBlock" Text="0.0%" FontSize="11" FontWeight="SemiBold" Foreground="#16A34A" Margin="0,4,0,0" />
                                             </StackPanel>
                                         </Border>
 
-                                        <!-- KPI 2: Doanh thu Dịch vụ -->
-                                        <Border Grid.Column="2" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="16,14">
+                                        <!-- KPI 2: Doanh thu Đã chơi -->
+                                        <Border Grid.Column="2" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="14,12" ToolTip="Tổng giá trị giờ chơi đã sử dụng trên máy (hội viên + vãng lai + VIP)">
                                             <StackPanel>
                                                 <DockPanel LastChildFill="False">
-                                                    <TextBlock Text="DOANH THU DỊCH VỤ" Foreground="#64748B" FontSize="11" FontWeight="Bold" DockPanel.Dock="Left" VerticalAlignment="Center" />
-                                                    <Border DockPanel.Dock="Right" Background="#ECFDF5" CornerRadius="8" Width="30" Height="30" VerticalAlignment="Center">
-                                                        <TextBlock Text="🍹" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    <TextBlock Text="DOANH THU ĐÃ CHƠI" Foreground="#64748B" FontSize="10.5" FontWeight="Bold" DockPanel.Dock="Left" VerticalAlignment="Center" />
+                                                    <Border DockPanel.Dock="Right" Background="#E0F2FE" CornerRadius="8" Width="28" Height="28" VerticalAlignment="Center">
+                                                        <TextBlock Text="🎮" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                     </Border>
                                                 </DockPanel>
-                                                <TextBlock x:Name="ServiceRevenueTextBlock" Text="-" FontSize="22" FontWeight="Bold" Foreground="#064E3B" Margin="0,8,0,0" />
-                                                <TextBlock x:Name="ServiceGrowthTextBlock" Text="+ +8.2% so với kỳ trước" FontSize="11.5" FontWeight="SemiBold" Foreground="#16A34A" Margin="0,4,0,0" />
+                                                <TextBlock x:Name="PlayedRevenueTextBlock" Text="-" FontSize="20" FontWeight="Bold" Foreground="#0369A1" Margin="0,8,0,0" />
+                                                <TextBlock x:Name="PlayedGrowthTextBlock" Text="0.0%" FontSize="11" FontWeight="SemiBold" Foreground="#16A34A" Margin="0,4,0,0" />
                                             </StackPanel>
                                         </Border>
 
-                                        <!-- KPI 3: Tổng Doanh thu -->
-                                        <Border Grid.Column="4" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="16,14">
+                                        <!-- KPI 3: Doanh thu Dịch vụ -->
+                                        <Border Grid.Column="4" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="14,12">
                                             <StackPanel>
                                                 <DockPanel LastChildFill="False">
-                                                    <TextBlock Text="TỔNG DOANH THU" Foreground="#64748B" FontSize="11" FontWeight="Bold" DockPanel.Dock="Left" VerticalAlignment="Center" />
-                                                    <Border DockPanel.Dock="Right" Background="#FAF5FF" CornerRadius="8" Width="30" Height="30" VerticalAlignment="Center">
-                                                        <TextBlock Text="💰" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    <TextBlock Text="DOANH THU DỊCH VỤ" Foreground="#64748B" FontSize="10.5" FontWeight="Bold" DockPanel.Dock="Left" VerticalAlignment="Center" />
+                                                    <Border DockPanel.Dock="Right" Background="#ECFDF5" CornerRadius="8" Width="28" Height="28" VerticalAlignment="Center">
+                                                        <TextBlock Text="🍹" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                     </Border>
                                                 </DockPanel>
-                                                <TextBlock x:Name="TotalRevenueTextBlock" Text="-" FontSize="22" FontWeight="Bold" Foreground="#6D28D9" Margin="0,8,0,0" />
-                                                <TextBlock x:Name="TotalGrowthTextBlock" Text="+ +11.3% so với kỳ trước" FontSize="11.5" FontWeight="SemiBold" Foreground="#16A34A" Margin="0,4,0,0" />
+                                                <TextBlock x:Name="ServiceRevenueTextBlock" Text="-" FontSize="20" FontWeight="Bold" Foreground="#064E3B" Margin="0,8,0,0" />
+                                                <TextBlock x:Name="ServiceGrowthTextBlock" Text="0.0%" FontSize="11" FontWeight="SemiBold" Foreground="#16A34A" Margin="0,4,0,0" />
                                             </StackPanel>
                                         </Border>
 
-                                        <!-- KPI 4: Tổng Giờ chơi -->
-                                        <Border Grid.Column="6" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="16,14">
+                                        <!-- KPI 4: Tổng Doanh thu thực thu -->
+                                        <Border Grid.Column="6" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="14,12" ToolTip="Tổng thực thu = Doanh thu đã nạp + Khách vãng lai/VIP + Dịch vụ">
                                             <StackPanel>
                                                 <DockPanel LastChildFill="False">
-                                                    <TextBlock Text="TỔNG GIỜ CHƠI" Foreground="#64748B" FontSize="11" FontWeight="Bold" DockPanel.Dock="Left" VerticalAlignment="Center" />
-                                                    <Border DockPanel.Dock="Right" Background="#FFF7ED" CornerRadius="8" Width="30" Height="30" VerticalAlignment="Center">
-                                                        <TextBlock Text="⏱️" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    <TextBlock Text="TỔNG DOANH THU" Foreground="#64748B" FontSize="10.5" FontWeight="Bold" DockPanel.Dock="Left" VerticalAlignment="Center" />
+                                                    <Border DockPanel.Dock="Right" Background="#FAF5FF" CornerRadius="8" Width="28" Height="28" VerticalAlignment="Center">
+                                                        <TextBlock Text="💰" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                     </Border>
                                                 </DockPanel>
-                                                <TextBlock x:Name="TotalPlayHoursTextBlock" Text="-" FontSize="22" FontWeight="Bold" Foreground="#C2410C" Margin="0,8,0,0" />
-                                                <TextBlock x:Name="PlayHoursGrowthTextBlock" Text="+ +15.1% so với kỳ trước" FontSize="11.5" FontWeight="SemiBold" Foreground="#16A34A" Margin="0,4,0,0" />
+                                                <TextBlock x:Name="TotalRevenueTextBlock" Text="-" FontSize="20" FontWeight="Bold" Foreground="#6D28D9" Margin="0,8,0,0" />
+                                                <TextBlock x:Name="TotalGrowthTextBlock" Text="0.0%" FontSize="11" FontWeight="SemiBold" Foreground="#16A34A" Margin="0,4,0,0" />
+                                            </StackPanel>
+                                        </Border>
+
+                                        <!-- KPI 5: Tổng Giờ chơi -->
+                                        <Border Grid.Column="8" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="14,12">
+                                            <StackPanel>
+                                                <DockPanel LastChildFill="False">
+                                                    <TextBlock Text="TỔNG GIỜ CHƠI" Foreground="#64748B" FontSize="10.5" FontWeight="Bold" DockPanel.Dock="Left" VerticalAlignment="Center" />
+                                                    <Border DockPanel.Dock="Right" Background="#FFF7ED" CornerRadius="8" Width="28" Height="28" VerticalAlignment="Center">
+                                                        <TextBlock Text="⏱️" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    </Border>
+                                                </DockPanel>
+                                                <TextBlock x:Name="TotalPlayHoursTextBlock" Text="-" FontSize="20" FontWeight="Bold" Foreground="#C2410C" Margin="0,8,0,0" />
+                                                <TextBlock x:Name="PlayHoursGrowthTextBlock" Text="0.0%" FontSize="11" FontWeight="SemiBold" Foreground="#16A34A" Margin="0,4,0,0" />
                                             </StackPanel>
                                         </Border>
                                     </Grid>
@@ -7062,7 +7004,7 @@
                                                 </StackPanel>
                                             </DockPanel>
 
-                                            <!-- Chart 1: Doanh thu giờ chơi -->
+                                            <!-- Chart 1: Doanh thu Đã nạp vs Đã chơi -->
                                             <Border Grid.Row="2" Grid.Column="0" Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="10" Padding="14">
                                                 <Grid>
                                                     <Grid.RowDefinitions>
@@ -7072,12 +7014,15 @@
                                                     </Grid.RowDefinitions>
                                                     <DockPanel Grid.Row="0">
                                                         <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
-                                                            <TextBlock Text="🎮" FontSize="14" Margin="0,0,6,0" VerticalAlignment="Center" />
-                                                            <TextBlock Text="Doanh thu Giờ chơi" FontSize="13.5" FontWeight="Bold" Foreground="#1E293B" VerticalAlignment="Center" />
+                                                            <TextBlock Text="💳" FontSize="14" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                                            <TextBlock Text="Doanh thu Đã nạp vs Đã chơi" FontSize="13.5" FontWeight="Bold" Foreground="#1E293B" VerticalAlignment="Center" />
                                                         </StackPanel>
-                                                        <Border DockPanel.Dock="Right" Background="#EFF6FF" CornerRadius="4" Padding="6,2">
-                                                            <TextBlock Text="VND" FontSize="11" FontWeight="SemiBold" Foreground="#2563EB" />
-                                                        </Border>
+                                                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                                                            <Border Width="8" Height="8" Background="#2563EB" CornerRadius="2" Margin="0,0,4,0" VerticalAlignment="Center" />
+                                                            <TextBlock Text="Đã nạp" FontSize="11" Foreground="#64748B" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                                            <Border Width="8" Height="8" Background="#F59E0B" CornerRadius="2" Margin="0,0,4,0" VerticalAlignment="Center" />
+                                                            <TextBlock Text="Đã chơi" FontSize="11" Foreground="#64748B" VerticalAlignment="Center" />
+                                                        </StackPanel>
                                                     </DockPanel>
                                                     <Grid Grid.Row="2" x:Name="PlaytimeRevenueBarsContainer">
                                                         <Grid.ColumnDefinitions>
@@ -8012,7 +7957,7 @@
                                     <TextBlock Text="Mốc:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="12" Foreground="#475569" Margin="0,0,6,0" />
                                     <DatePicker x:Name="PcStatsDatePicker" Width="135" Height="30" VerticalContentAlignment="Center" Margin="0,0,10,0" SelectedDateChanged="PcStatsDatePicker_SelectedDateChanged" />
 
-                                    <Button Padding="14,6" Background="#2563EB" Foreground="White" FontWeight="Bold" FontSize="12" Cursor="Hand" Click="RefreshPcStatsButton_Click">
+                                    <Button Padding="14,6" Margin="0,0,8,0" Background="#2563EB" Foreground="White" FontWeight="Bold" FontSize="12" Cursor="Hand" Click="RefreshPcStatsButton_Click">
                                         <Button.Template>
                                             <ControlTemplate TargetType="Button">
                                                 <Border Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
@@ -8024,13 +7969,28 @@
                                             </ControlTemplate>
                                         </Button.Template>
                                     </Button>
+
+                                    <Button Padding="12,6" Background="#FFFBEB" BorderBrush="#FDE68A" BorderThickness="1" Foreground="#B45309" FontWeight="Bold" FontSize="12" Cursor="Hand" Click="OpenPowerConfigButton_Click" ToolTip="Cấu hình đơn giá điện (VNĐ/kWh) và công suất (Watt) từng nhóm máy">
+                                        <Button.Template>
+                                            <ControlTemplate TargetType="Button">
+                                                <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <TextBlock Text="⚡" Margin="0,0,5,0" FontSize="12" VerticalAlignment="Center" />
+                                                        <TextBlock Text="Cấu hình điện" VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                </Border>
+                                            </ControlTemplate>
+                                        </Button.Template>
+                                    </Button>
                                 </StackPanel>
                             </DockPanel>
                         </Border>
 
-                        <!-- 4-Column Responsive Bento Grid for KPI Cards -->
+                        <!-- 5-Column Responsive Bento Grid for KPI Cards -->
                         <Grid Grid.Row="2">
                             <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="12" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="12" />
                                 <ColumnDefinition Width="*" />
@@ -8041,53 +8001,67 @@
                             </Grid.ColumnDefinitions>
 
                             <!-- Card 1: Doanh thu giờ chơi -->
-                            <Border Grid.Column="0" Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="12" Padding="16,14">
+                            <Border Grid.Column="0" Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="12" Padding="14,12">
                                 <DockPanel LastChildFill="False">
                                     <StackPanel DockPanel.Dock="Left">
-                                        <TextBlock Text="Doanh thu giờ chơi" Foreground="#1E40AF" FontSize="12" FontWeight="SemiBold" />
-                                        <TextBlock x:Name="PcStatsPlaytimeRevenueTextBlock" Text="0 VND" FontSize="20" FontWeight="Bold" Foreground="#1E3A8A" Margin="0,6,0,0" />
+                                        <TextBlock Text="Doanh thu giờ chơi" Foreground="#1E40AF" FontSize="11.5" FontWeight="SemiBold" />
+                                        <TextBlock x:Name="PcStatsPlaytimeRevenueTextBlock" Text="0 VND" FontSize="18" FontWeight="Bold" Foreground="#1E3A8A" Margin="0,6,0,0" />
                                     </StackPanel>
-                                    <Border DockPanel.Dock="Right" Width="36" Height="36" Background="#DBEAFE" CornerRadius="8" VerticalAlignment="Center">
-                                        <TextBlock Text="🎮" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    <Border DockPanel.Dock="Right" Width="34" Height="34" Background="#DBEAFE" CornerRadius="8" VerticalAlignment="Center">
+                                        <TextBlock Text="🎮" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </Border>
                                 </DockPanel>
                             </Border>
 
                             <!-- Card 2: Doanh thu dịch vụ -->
-                            <Border Grid.Column="2" Background="#ECFDF5" BorderBrush="#A7F3D0" BorderThickness="1" CornerRadius="12" Padding="16,14">
+                            <Border Grid.Column="2" Background="#ECFDF5" BorderBrush="#A7F3D0" BorderThickness="1" CornerRadius="12" Padding="14,12">
                                 <DockPanel LastChildFill="False">
                                     <StackPanel DockPanel.Dock="Left">
-                                        <TextBlock Text="Doanh thu dịch vụ" Foreground="#065F46" FontSize="12" FontWeight="SemiBold" />
-                                        <TextBlock x:Name="PcStatsServiceRevenueTextBlock" Text="0 VND" FontSize="20" FontWeight="Bold" Foreground="#064E3B" Margin="0,6,0,0" />
+                                        <TextBlock Text="Doanh thu dịch vụ" Foreground="#065F46" FontSize="11.5" FontWeight="SemiBold" />
+                                        <TextBlock x:Name="PcStatsServiceRevenueTextBlock" Text="0 VND" FontSize="18" FontWeight="Bold" Foreground="#064E3B" Margin="0,6,0,0" />
                                     </StackPanel>
-                                    <Border DockPanel.Dock="Right" Width="36" Height="36" Background="#D1FAE5" CornerRadius="8" VerticalAlignment="Center">
-                                        <TextBlock Text="☕" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    <Border DockPanel.Dock="Right" Width="34" Height="34" Background="#D1FAE5" CornerRadius="8" VerticalAlignment="Center">
+                                        <TextBlock Text="☕" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </Border>
                                 </DockPanel>
                             </Border>
 
                             <!-- Card 3: Tổng doanh thu -->
-                            <Border Grid.Column="4" Background="#FAF5FF" BorderBrush="#D8B4FE" BorderThickness="1" CornerRadius="12" Padding="16,14">
+                            <Border Grid.Column="4" Background="#FAF5FF" BorderBrush="#D8B4FE" BorderThickness="1" CornerRadius="12" Padding="14,12">
                                 <DockPanel LastChildFill="False">
                                     <StackPanel DockPanel.Dock="Left">
-                                        <TextBlock Text="Tổng doanh thu" Foreground="#6B21A8" FontSize="12" FontWeight="SemiBold" />
-                                        <TextBlock x:Name="PcStatsTotalRevenueTextBlock" Text="0 VND" FontSize="20" FontWeight="Bold" Foreground="#581C87" Margin="0,6,0,0" />
+                                        <TextBlock Text="Tổng doanh thu" Foreground="#6B21A8" FontSize="11.5" FontWeight="SemiBold" />
+                                        <TextBlock x:Name="PcStatsTotalRevenueTextBlock" Text="0 VND" FontSize="18" FontWeight="Bold" Foreground="#581C87" Margin="0,6,0,0" />
                                     </StackPanel>
-                                    <Border DockPanel.Dock="Right" Width="36" Height="36" Background="#F3E8FF" CornerRadius="8" VerticalAlignment="Center">
-                                        <TextBlock Text="💰" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    <Border DockPanel.Dock="Right" Width="34" Height="34" Background="#F3E8FF" CornerRadius="8" VerticalAlignment="Center">
+                                        <TextBlock Text="💰" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </Border>
                                 </DockPanel>
                             </Border>
 
                             <!-- Card 4: Tổng giờ chơi -->
-                            <Border Grid.Column="6" Background="#FFF7ED" BorderBrush="#FED7AA" BorderThickness="1" CornerRadius="12" Padding="16,14">
+                            <Border Grid.Column="6" Background="#FFF7ED" BorderBrush="#FED7AA" BorderThickness="1" CornerRadius="12" Padding="14,12">
                                 <DockPanel LastChildFill="False">
                                     <StackPanel DockPanel.Dock="Left">
-                                        <TextBlock Text="Tổng giờ chơi" Foreground="#9A3412" FontSize="12" FontWeight="SemiBold" />
-                                        <TextBlock x:Name="PcStatsTotalPlayHoursTextBlock" Text="0 giờ" FontSize="20" FontWeight="Bold" Foreground="#7C2D12" Margin="0,6,0,0" />
+                                        <TextBlock Text="Tổng giờ chơi" Foreground="#9A3412" FontSize="11.5" FontWeight="SemiBold" />
+                                        <TextBlock x:Name="PcStatsTotalPlayHoursTextBlock" Text="0 giờ" FontSize="18" FontWeight="Bold" Foreground="#7C2D12" Margin="0,6,0,0" />
                                     </StackPanel>
-                                    <Border DockPanel.Dock="Right" Width="36" Height="36" Background="#FFEDD5" CornerRadius="8" VerticalAlignment="Center">
-                                        <TextBlock Text="⏱" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    <Border DockPanel.Dock="Right" Width="34" Height="34" Background="#FFEDD5" CornerRadius="8" VerticalAlignment="Center">
+                                        <TextBlock Text="⏱" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                </DockPanel>
+                            </Border>
+
+                            <!-- Card 5: Tiền điện ước tính -->
+                            <Border Grid.Column="8" Background="#FEFCE8" BorderBrush="#FDE047" BorderThickness="1" CornerRadius="12" Padding="14,12">
+                                <DockPanel LastChildFill="False">
+                                    <StackPanel DockPanel.Dock="Left">
+                                        <TextBlock Text="Tiền điện (Ước tính)" Foreground="#A16207" FontSize="11.5" FontWeight="SemiBold" />
+                                        <TextBlock x:Name="PcStatsTotalElectricityCostTextBlock" Text="0 VND" FontSize="18" FontWeight="Bold" Foreground="#854D0E" Margin="0,6,0,0" />
+                                        <TextBlock x:Name="PcStatsTotalKwhHintTextBlock" Text="0 kWh" FontSize="11" Foreground="#A16207" Margin="0,2,0,0" />
+                                    </StackPanel>
+                                    <Border DockPanel.Dock="Right" Width="34" Height="34" Background="#FEF08A" CornerRadius="8" VerticalAlignment="Center">
+                                        <TextBlock Text="⚡" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </Border>
                                 </DockPanel>
                             </Border>
@@ -8176,10 +8150,34 @@
                                             </DataGridTemplateColumn.CellTemplate>
                                         </DataGridTemplateColumn>
 
-                                        <DataGridTemplateColumn Header="Tổng doanh thu (VND)" Width="*">
+                                        <DataGridTemplateColumn Header="Tổng doanh thu (VND)" Width="150">
                                             <DataGridTemplateColumn.CellTemplate>
                                                 <DataTemplate>
-                                                    <TextBlock Text="{Binding TotalRevenueText}" FontWeight="Bold" Foreground="#7C3AED" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,20,0" />
+                                                    <TextBlock Text="{Binding TotalRevenueText}" FontWeight="Bold" Foreground="#7C3AED" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,14,0" />
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+
+                                        <DataGridTemplateColumn Header="Điện (kWh)" Width="105">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding EstimatedKwhText}" Foreground="#A16207" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,14,0" />
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+
+                                        <DataGridTemplateColumn Header="Tiền điện (VND)" Width="130">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding ElectricityCostText}" Foreground="#B45309" FontWeight="SemiBold" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,14,0" />
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+
+                                        <DataGridTemplateColumn Header="Sau trừ điện (VND)" Width="*">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding NetRevenueText}" FontWeight="Bold" Foreground="#059669" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,18,0" />
                                                 </DataTemplate>
                                             </DataGridTemplateColumn.CellTemplate>
                                         </DataGridTemplateColumn>
@@ -10515,8 +10513,9 @@
                                                    Margin="0,0,12,0"
                                                    FontSize="12.5"
                                                    FontWeight="SemiBold"
-                                                   Foreground="#16A34A"
-                                                   Visibility="Collapsed" />
+                                                   Foreground="#64748B"
+                                                   Text="⚡ Tự động lưu mọi thay đổi"
+                                                   Visibility="Visible" />
                                         <Button x:Name="SaveSystemSettingsButton"
                                                 Padding="16,8"
                                                 VerticalAlignment="Center"
@@ -10997,7 +10996,7 @@
                                     </Border>
                                 </TabItem>
 
-                                <TabItem Header="Cài đặt hình nền">
+                                <TabItem Header="Hình nền">
                                         <StackPanel Margin="0,8,0,16">
                                             <!-- BANNER CARD -->
                                             <Border Background="White"
@@ -11438,6 +11437,688 @@
                                                 </Grid>
                                             </Border>
                                         </StackPanel>
+                                </TabItem>
+                                <TabItem Header="Poster">
+                                    <StackPanel Margin="0,8,0,16">
+                                        <!-- BANNER CARD -->
+                                        <Border Background="White"
+                                                BorderBrush="#E2E8F0"
+                                                BorderThickness="1"
+                                                CornerRadius="10"
+                                                Padding="16,14"
+                                                Margin="0,0,0,12">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+
+                                                <!-- Icon Badge -->
+                                                <Border Grid.Column="0"
+                                                        Width="44"
+                                                        Height="44"
+                                                        CornerRadius="10"
+                                                        Background="#EEF2FF"
+                                                        BorderBrush="#C7D2FE"
+                                                        BorderThickness="1"
+                                                        VerticalAlignment="Center"
+                                                        Margin="0,0,14,0">
+                                                    <TextBlock Text="📢"
+                                                               FontSize="20"
+                                                               HorizontalAlignment="Center"
+                                                               VerticalAlignment="Center" />
+                                                </Border>
+
+                                                <!-- Title & Subtitle -->
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                    <TextBlock FontSize="16"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="#0F172A"
+                                                               Text="Thông tin quảng bá &amp; Khuyến mãi (Lock Screen Poster)" />
+                                                    <TextBlock Margin="0,4,0,0"
+                                                               FontSize="12.5"
+                                                               Foreground="#64748B"
+                                                               TextWrapping="Wrap"
+                                                               Text="Tùy chỉnh thông điệp thương hiệu, slogan và chương trình khuyến mãi hiển thị trên màn hình khóa máy trạm. Tự động lưu và cập nhật trực tiếp." />
+                                                </StackPanel>
+
+                                                <!-- Realtime Sync Pill -->
+                                                <Border Grid.Column="2"
+                                                        VerticalAlignment="Center"
+                                                        Background="#ECFDF5"
+                                                        BorderBrush="#A7F3D0"
+                                                        BorderThickness="1"
+                                                        CornerRadius="16"
+                                                        Padding="10,5"
+                                                        Margin="12,0,0,0">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Ellipse Width="7" Height="7" Fill="#10B981" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                                        <TextBlock Text="Đồng bộ tự động"
+                                                                   FontSize="11.5"
+                                                                   FontWeight="SemiBold"
+                                                                   Foreground="#047857"
+                                                                   VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                </Border>
+                                            </Grid>
+                                        </Border>
+
+                                            <!-- CARD: THÔNG TIN QUẢNG BÁ & KHUYẾN MÃI MÀN HÌNH KHÓA -->
+                                            <Border Background="White"
+                                                    BorderBrush="#E2E8F0"
+                                                    BorderThickness="1"
+                                                    CornerRadius="10"
+                                                    Padding="16,14"
+                                                    Margin="0,0,0,12">
+                                                <StackPanel>
+                                                    <!-- Header -->
+                                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                                        <TextBlock Text="📢" FontSize="16" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                                        <TextBlock Text="Thông tin quảng bá &amp; Khuyến mãi màn hình khóa (Lock Screen Poster)"
+                                                                   FontWeight="SemiBold"
+                                                                   FontSize="14"
+                                                                   Foreground="#1E293B"
+                                                                   VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                    <TextBlock FontSize="12"
+                                                               Foreground="#64748B"
+                                                               Margin="0,0,0,12"
+                                                               TextWrapping="Wrap"
+                                                               Text="Hiển thị thông tin thương hiệu, tin tức hoặc khuyến mãi nổi bật ở phía dưới form đăng nhập màn hình khóa máy trạm." />
+
+                                                    <!-- Enabled CheckBox -->
+                                                    <CheckBox x:Name="LockScreenAnnouncementEnabledCheckBox"
+                                                              Content="Bật hiển thị thông tin quảng bá &amp; khuyến mãi trên màn hình khóa"
+                                                              Margin="0,0,0,12"
+                                                              FontSize="13.5"
+                                                              FontWeight="SemiBold"
+                                                              Checked="LockScreenAnnouncementConfig_Changed"
+                                                              Unchecked="LockScreenAnnouncementConfig_Changed" />
+
+                                                    <Grid>
+                                                        <Grid.RowDefinitions>
+                                                            <RowDefinition Height="Auto" />
+                                                            <RowDefinition Height="Auto" />
+                                                            <RowDefinition Height="Auto" />
+                                                        </Grid.RowDefinitions>
+
+                                                        <!-- Row 1: Title -->
+                                                        <StackPanel Grid.Row="0" Margin="0,0,0,10">
+                                                            <TextBlock Text="Tiêu đề chính (Title - hiển thị width 100%, Enter để xuống dòng):" FontSize="12.5" FontWeight="Medium" Foreground="#334155" Margin="0,0,0,4" />
+                                                            <TextBox x:Name="LockScreenAnnouncementTitleTextBox"
+                                                                     MinHeight="36"
+                                                                     FontSize="13"
+                                                                     Padding="10,8"
+                                                                     AcceptsReturn="True"
+                                                                     TextWrapping="Wrap"
+                                                                     VerticalScrollBarVisibility="Auto"
+                                                                     Text="CyberS - PHẦN MỀM QUẢN LÝ PHÒNG MÁY"
+                                                                     TextChanged="LockScreenAnnouncementConfig_Changed" />
+                                                        </StackPanel>
+
+                                                        <!-- Row 2: Subtitle / Slogan -->
+                                                        <StackPanel Grid.Row="1" Margin="0,0,0,10">
+                                                            <TextBlock Text="Slogan / Phụ đề nổi bật (Subtitle - hiển thị width 100%, Enter để xuống dòng):" FontSize="12.5" FontWeight="Medium" Foreground="#334155" Margin="0,0,0,4" />
+                                                            <TextBox x:Name="LockScreenAnnouncementSubtitleTextBox"
+                                                                     MinHeight="36"
+                                                                     FontSize="13"
+                                                                     Padding="10,8"
+                                                                     AcceptsReturn="True"
+                                                                     TextWrapping="Wrap"
+                                                                     VerticalScrollBarVisibility="Auto"
+                                                                     Text="ĐƠN GIẢN - TỐI ƯU - HIỆU QUẢ"
+                                                                     TextChanged="LockScreenAnnouncementConfig_Changed" />
+                                                        </StackPanel>
+
+                                                        <!-- Row 3: Content / Promo Text -->
+                                                        <StackPanel Grid.Row="2">
+                                                            <TextBlock Text="Nội dung thông tin / Khuyến mãi (Content - hiển thị width 100%, Enter để xuống dòng):" FontSize="12.5" FontWeight="Medium" Foreground="#334155" Margin="0,0,0,4" />
+                                                            <TextBox x:Name="LockScreenAnnouncementContentTextBox"
+                                                                     MinHeight="70"
+                                                                     FontSize="13"
+                                                                     Padding="10,8"
+                                                                     AcceptsReturn="True"
+                                                                     TextWrapping="Wrap"
+                                                                     VerticalScrollBarVisibility="Auto"
+                                                                     Text="Hệ thống quản lý máy trạm tối ưu cho Cyber Game&#x0a;Một sản phẩm của CyberS Group/Team"
+                                                                     TextChanged="LockScreenAnnouncementConfig_Changed" />
+                                                        </StackPanel>
+                                                    </Grid>
+
+                                                    <!-- Tùy chỉnh Cỡ chữ & Màu sắc Tiêu đề -->
+                                                    <Grid Margin="0,10,0,10">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="12" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+
+                                                        <StackPanel Grid.Column="0">
+                                                            <TextBlock Text="Cỡ chữ Tiêu đề (20px - 60px):" FontSize="12.5" FontWeight="Medium" Foreground="#334155" Margin="0,0,0,4" />
+                                                            <Grid Height="36">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="*" />
+                                                                    <ColumnDefinition Width="Auto" />
+                                                                </Grid.ColumnDefinitions>
+                                                                <Slider x:Name="LockScreenAnnouncementTitleSizeSlider"
+                                                                        Grid.Column="0"
+                                                                        Minimum="20"
+                                                                        Maximum="60"
+                                                                        Value="24"
+                                                                        TickFrequency="1"
+                                                                        IsSnapToTickEnabled="True"
+                                                                        VerticalAlignment="Center"
+                                                                        ValueChanged="LockScreenAnnouncementTitleSizeSlider_ValueChanged" />
+                                                                <Border Grid.Column="1" Margin="10,0,0,0" Padding="8,4" Background="#EEF2FF" BorderBrush="#C7D2FE" BorderThickness="1" CornerRadius="6" VerticalAlignment="Center">
+                                                                    <TextBlock x:Name="LockScreenAnnouncementTitleSizeValueTextBlock" Foreground="#3730A3" FontWeight="Bold" FontSize="12.5" Text="24px" MinWidth="34" TextAlignment="Center" />
+                                                                </Border>
+                                                            </Grid>
+                                                        </StackPanel>
+
+                                                        <StackPanel Grid.Column="2">
+                                                            <TextBlock Text="Màu chữ Tiêu đề (Title Color):" FontSize="12.5" FontWeight="Medium" Foreground="#334155" Margin="0,0,0,4" />
+                                                            <ComboBox x:Name="LockScreenAnnouncementTitleColorComboBox"
+                                                                      Height="36"
+                                                                      VerticalContentAlignment="Center"
+                                                                      SelectionChanged="LockScreenAnnouncementConfig_SelectionChanged">
+                                                                <ComboBoxItem Content="✨ Vàng Gold Gradient (Mặc định)" Tag="gold" IsSelected="True" />
+                                                                <ComboBoxItem Content="⚪ Trắng tinh khôi (#FFFFFF)" Tag="#FFFFFF" />
+                                                                <ComboBoxItem Content="💠 Xanh Neon Cyan (#38BDF8)" Tag="#38BDF8" />
+                                                                <ComboBoxItem Content="🟢 Xanh lá Neon (#4ADE80)" Tag="#4ADE80" />
+                                                                <ComboBoxItem Content="🔥 Cam rực lửa (#F97316)" Tag="#F97316" />
+                                                                <ComboBoxItem Content="🟡 Vàng tươi (#FACC15)" Tag="#FACC15" />
+                                                                <ComboBoxItem Content="🟣 Tím Cyber (#C084FC)" Tag="#C084FC" />
+                                                            </ComboBox>
+                                                        </StackPanel>
+                                                    </Grid>
+
+                                                    <!-- Tùy chỉnh Phụ đề, Laser & Cỡ chữ nội dung -->
+                                                    <Grid Margin="0,0,0,10">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="12" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+
+                                                        <StackPanel Grid.Column="0">
+                                                            <TextBlock Text="Màu Slogan &amp; Đường kẻ Laser:" FontSize="12.5" FontWeight="Medium" Foreground="#334155" Margin="0,0,0,4" />
+                                                            <ComboBox x:Name="LockScreenAnnouncementSubtitleColorComboBox"
+                                                                      Height="36"
+                                                                      VerticalContentAlignment="Center"
+                                                                      SelectionChanged="LockScreenAnnouncementConfig_SelectionChanged">
+                                                                <ComboBoxItem Content="💠 Xanh Neon Cyan (#38BDF8 - Mặc định)" Tag="#38BDF8" IsSelected="True" />
+                                                                <ComboBoxItem Content="✨ Vàng Gold (#F59E0B)" Tag="#F59E0B" />
+                                                                <ComboBoxItem Content="🟢 Xanh lá (#22C55E)" Tag="#22C55E" />
+                                                                <ComboBoxItem Content="⚪ Trắng bạc (#E2E8F0)" Tag="#E2E8F0" />
+                                                                <ComboBoxItem Content="🔴 Đỏ hồng Neon (#F43F5E)" Tag="#F43F5E" />
+                                                                <ComboBoxItem Content="🟣 Tím Neon (#A855F7)" Tag="#A855F7" />
+                                                            </ComboBox>
+                                                        </StackPanel>
+
+                                                        <StackPanel Grid.Column="2">
+                                                            <TextBlock Text="Cỡ chữ Nội dung (10px - 28px):" FontSize="12.5" FontWeight="Medium" Foreground="#334155" Margin="0,0,0,4" />
+                                                            <Grid Height="36">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="*" />
+                                                                    <ColumnDefinition Width="Auto" />
+                                                                </Grid.ColumnDefinitions>
+                                                                <Slider x:Name="LockScreenAnnouncementContentSizeSlider"
+                                                                        Grid.Column="0"
+                                                                        Minimum="10"
+                                                                        Maximum="28"
+                                                                        Value="14"
+                                                                        TickFrequency="1"
+                                                                        IsSnapToTickEnabled="True"
+                                                                        VerticalAlignment="Center"
+                                                                        ValueChanged="LockScreenAnnouncementContentSizeSlider_ValueChanged" />
+                                                                <Border Grid.Column="1" Margin="10,0,0,0" Padding="8,4" Background="#F0FDF4" BorderBrush="#BBF7D0" BorderThickness="1" CornerRadius="6" VerticalAlignment="Center">
+                                                                    <TextBlock x:Name="LockScreenAnnouncementContentSizeValueTextBlock" Foreground="#166534" FontWeight="Bold" FontSize="12.5" Text="14px" MinWidth="34" TextAlignment="Center" />
+                                                                </Border>
+                                                            </Grid>
+                                                        </StackPanel>
+                                                    </Grid>
+
+                                                    <!-- Hiệu ứng đổ bóng -->
+                                                    <StackPanel Margin="0,0,0,4">
+                                                        <TextBlock Text="Hiệu ứng Đổ bóng &amp; Phát sáng (Shadow Effect):" FontSize="12.5" FontWeight="Medium" Foreground="#334155" Margin="0,0,0,4" />
+                                                        <ComboBox x:Name="LockScreenAnnouncementShadowModeComboBox"
+                                                                  Height="36"
+                                                                  VerticalContentAlignment="Center"
+                                                                  SelectionChanged="LockScreenAnnouncementConfig_SelectionChanged">
+                                                            <ComboBoxItem Content="🌟 Phát sáng Neon + Đổ bóng đậm (Mặc định - Đẹp nhất trên nền tối)" Tag="neon" IsSelected="True" />
+                                                            <ComboBoxItem Content="🕶️ Đổ bóng đen chống lóa (Khuyên dùng khi hình nền sáng/nhiều chi tiết)" Tag="dark" />
+                                                            <ComboBoxItem Content="⛅ Đổ bóng nhẹ tinh tế" Tag="subtle" />
+                                                            <ComboBoxItem Content="🚫 Không đổ bóng" Tag="none" />
+                                                        </ComboBox>
+                                                    </StackPanel>
+
+                                                </StackPanel>
+                                            </Border>
+
+                                            <!-- CARD 2: POSTER GÓC TRÊN BÊN TRÁI MÀN HÌNH KHÓA (TOP-LEFT POSTER) -->
+                                            <Border Background="White"
+                                                    BorderBrush="#E2E8F0"
+                                                    BorderThickness="1"
+                                                    CornerRadius="10"
+                                                    Padding="16,14"
+                                                    Margin="0,0,0,12">
+                                                <StackPanel>
+                                                    <!-- Header -->
+                                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                                        <TextBlock Text="📌" FontSize="16" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                                        <TextBlock Text="Poster góc trên bên trái màn hình khóa (Top-Left Poster)"
+                                                                   FontWeight="SemiBold"
+                                                                   FontSize="14"
+                                                                   Foreground="#1E293B"
+                                                                   VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                    <TextBlock FontSize="12"
+                                                               Foreground="#64748B"
+                                                               Margin="0,0,0,12"
+                                                               TextWrapping="Wrap"
+                                                               Text="Hiển thị thông tin thương hiệu, tên phòng máy, hotline, mật khẩu wifi hoặc thông báo ngắn cố định ở góc trên bên trái màn hình khóa." />
+
+                                                    <!-- Enabled CheckBox -->
+                                                    <CheckBox x:Name="LockScreenTopLeftEnabledCheckBox"
+                                                              Content="Bật hiển thị poster trên cùng góc trái màn hình khóa"
+                                                              Margin="0,0,0,12"
+                                                              FontSize="13.5"
+                                                              FontWeight="SemiBold"
+                                                              Checked="LockScreenTopLeftConfig_Changed"
+                                                              Unchecked="LockScreenTopLeftConfig_Changed" />
+
+                                                    <!-- Content TextBox -->
+                                                    <StackPanel Margin="0,0,0,10">
+                                                        <TextBlock Text="Nội dung poster góc trái (Text - Enter để xuống dòng):" FontSize="12.5" FontWeight="Medium" Foreground="#334155" Margin="0,0,0,4" />
+                                                        <TextBox x:Name="LockScreenTopLeftTextBox"
+                                                                 MinHeight="56"
+                                                                 FontSize="13"
+                                                                 Padding="10,8"
+                                                                 AcceptsReturn="True"
+                                                                 TextWrapping="Wrap"
+                                                                 VerticalScrollBarVisibility="Auto"
+                                                                 Text="Cyber Game Club&#x0a;Hotline: 09xx.xxx.xxx&#x0a;Wifi: CyberGame / Pass: 88888888"
+                                                                 TextChanged="LockScreenTopLeftConfig_Changed" />
+                                                    </StackPanel>
+
+                                                    <!-- Slider Cỡ chữ & ComboBox Màu sắc -->
+                                                    <Grid Margin="0,0,0,4">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="12" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+
+                                                        <!-- Cỡ chữ -->
+                                                        <StackPanel Grid.Column="0">
+                                                            <TextBlock Text="Cỡ chữ (Font Size: 12px - 48px):" FontSize="12.5" FontWeight="Medium" Foreground="#334155" Margin="0,0,0,4" />
+                                                            <Grid Height="36">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="*" />
+                                                                    <ColumnDefinition Width="Auto" />
+                                                                </Grid.ColumnDefinitions>
+                                                                <Slider x:Name="LockScreenTopLeftFontSizeSlider"
+                                                                        Grid.Column="0"
+                                                                        Minimum="12"
+                                                                        Maximum="48"
+                                                                        Value="18"
+                                                                        TickFrequency="1"
+                                                                        IsSnapToTickEnabled="True"
+                                                                        VerticalAlignment="Center"
+                                                                        ValueChanged="LockScreenTopLeftFontSizeSlider_ValueChanged" />
+                                                                <Border Grid.Column="1" Margin="10,0,0,0" Padding="8,4" Background="#EEF2FF" BorderBrush="#C7D2FE" BorderThickness="1" CornerRadius="6" VerticalAlignment="Center">
+                                                                    <TextBlock x:Name="LockScreenTopLeftFontSizeValueTextBlock" Foreground="#3730A3" FontWeight="Bold" FontSize="12.5" Text="18px" MinWidth="34" TextAlignment="Center" />
+                                                                </Border>
+                                                            </Grid>
+                                                        </StackPanel>
+
+                                                        <!-- Màu chữ -->
+                                                        <StackPanel Grid.Column="2">
+                                                            <TextBlock Text="Màu chữ (Text Color):" FontSize="12.5" FontWeight="Medium" Foreground="#334155" Margin="0,0,0,4" />
+                                                            <ComboBox x:Name="LockScreenTopLeftColorComboBox"
+                                                                      Height="36"
+                                                                      VerticalContentAlignment="Center"
+                                                                      SelectionChanged="LockScreenTopLeftConfig_SelectionChanged">
+                                                                <ComboBoxItem Content="⚪ Trắng tinh khôi (#FFFFFF - Mặc định)" Tag="#FFFFFF" IsSelected="True" />
+                                                                <ComboBoxItem Content="✨ Vàng Gold Gradient" Tag="gold" />
+                                                                <ComboBoxItem Content="🟡 Vàng tươi (#FACC15)" Tag="#FACC15" />
+                                                                <ComboBoxItem Content="💠 Xanh Neon Cyan (#38BDF8)" Tag="#38BDF8" />
+                                                                <ComboBoxItem Content="🟢 Xanh lá Neon (#4ADE80)" Tag="#4ADE80" />
+                                                                <ComboBoxItem Content="🔥 Cam rực lửa (#F97316)" Tag="#F97316" />
+                                                                <ComboBoxItem Content="🔴 Đỏ hồng Neon (#F43F5E)" Tag="#F43F5E" />
+                                                                <ComboBoxItem Content="🟣 Tím Cyber (#C084FC)" Tag="#C084FC" />
+                                                            </ComboBox>
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </StackPanel>
+                                            </Border>
+
+                                            <!-- CARD 2.5: POSTER GÓC DƯỚI BÊN TRÁI MÀN HÌNH KHÓA (BOTTOM-LEFT POSTER) -->
+                                            <Border Background="White"
+                                                    BorderBrush="#E2E8F0"
+                                                    BorderThickness="1"
+                                                    CornerRadius="10"
+                                                    Padding="16,14"
+                                                    Margin="0,0,0,12">
+                                                <StackPanel>
+                                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                                        <TextBlock Text="📌" FontSize="16" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                                        <TextBlock Text="Poster góc dưới bên trái màn hình khóa (Bottom-Left Poster)"
+                                                                   FontWeight="SemiBold"
+                                                                   FontSize="14"
+                                                                   Foreground="#1E293B"
+                                                                   VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                    <TextBlock FontSize="12"
+                                                               Foreground="#64748B"
+                                                               Margin="0,0,0,12"
+                                                               TextWrapping="Wrap"
+                                                               Text="Hiển thị nội quy phòng máy, bảng giá dịch vụ, thông tin hỗ trợ kỹ thuật hoặc thông báo cố định ở góc dưới bên trái màn hình khóa." />
+
+                                                    <!-- Enabled CheckBox -->
+                                                    <CheckBox x:Name="LockScreenBottomLeftEnabledCheckBox"
+                                                              Content="Bật hiển thị poster góc dưới bên trái màn hình khóa"
+                                                              Margin="0,0,0,12"
+                                                              FontSize="13.5"
+                                                              FontWeight="SemiBold"
+                                                              Checked="LockScreenBottomLeftConfig_Changed"
+                                                              Unchecked="LockScreenBottomLeftConfig_Changed" />
+
+                                                    <!-- Content TextBox -->
+                                                    <StackPanel Margin="0,0,0,10">
+                                                        <TextBlock Text="Nội dung poster góc dưới trái (Text - Enter để xuống dòng):" FontSize="12.5" FontWeight="Medium" Foreground="#334155" Margin="0,0,0,4" />
+                                                        <TextBox x:Name="LockScreenBottomLeftTextBox"
+                                                                 MinHeight="56"
+                                                                 FontSize="13"
+                                                                 Padding="10,8"
+                                                                 AcceptsReturn="True"
+                                                                 TextWrapping="Wrap"
+                                                                 VerticalScrollBarVisibility="Auto"
+                                                                 Text=""
+                                                                 TextChanged="LockScreenBottomLeftConfig_Changed" />
+                                                    </StackPanel>
+
+                                                    <!-- Slider Cỡ chữ & ComboBox Màu sắc -->
+                                                    <Grid Margin="0,0,0,4">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="12" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+
+                                                        <!-- Cỡ chữ -->
+                                                        <StackPanel Grid.Column="0">
+                                                            <TextBlock Text="Cỡ chữ (Font Size: 12px - 48px):" FontSize="12.5" FontWeight="Medium" Foreground="#334155" Margin="0,0,0,4" />
+                                                            <Grid Height="36">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="*" />
+                                                                    <ColumnDefinition Width="Auto" />
+                                                                </Grid.ColumnDefinitions>
+                                                                <Slider x:Name="LockScreenBottomLeftFontSizeSlider"
+                                                                        Grid.Column="0"
+                                                                        Minimum="12"
+                                                                        Maximum="48"
+                                                                        Value="18"
+                                                                        TickFrequency="1"
+                                                                        IsSnapToTickEnabled="True"
+                                                                        VerticalAlignment="Center"
+                                                                        ValueChanged="LockScreenBottomLeftFontSizeSlider_ValueChanged" />
+                                                                <Border Grid.Column="1" Margin="10,0,0,0" Padding="8,4" Background="#EEF2FF" BorderBrush="#C7D2FE" BorderThickness="1" CornerRadius="6" VerticalAlignment="Center">
+                                                                    <TextBlock x:Name="LockScreenBottomLeftFontSizeValueTextBlock" Foreground="#3730A3" FontWeight="Bold" FontSize="12.5" Text="18px" MinWidth="34" TextAlignment="Center" />
+                                                                </Border>
+                                                            </Grid>
+                                                        </StackPanel>
+
+                                                        <!-- Màu chữ -->
+                                                        <StackPanel Grid.Column="2">
+                                                            <TextBlock Text="Màu chữ (Text Color):" FontSize="12.5" FontWeight="Medium" Foreground="#334155" Margin="0,0,0,4" />
+                                                            <ComboBox x:Name="LockScreenBottomLeftColorComboBox"
+                                                                      Height="36"
+                                                                      VerticalContentAlignment="Center"
+                                                                      SelectionChanged="LockScreenBottomLeftConfig_SelectionChanged">
+                                                                <ComboBoxItem Content="⚪ Trắng tinh khôi (#FFFFFF - Mặc định)" Tag="#FFFFFF" IsSelected="True" />
+                                                                <ComboBoxItem Content="✨ Vàng Gold Gradient" Tag="gold" />
+                                                                <ComboBoxItem Content="🟡 Vàng tươi (#FACC15)" Tag="#FACC15" />
+                                                                <ComboBoxItem Content="💠 Xanh Neon Cyan (#38BDF8)" Tag="#38BDF8" />
+                                                                <ComboBoxItem Content="🟢 Xanh lá Neon (#4ADE80)" Tag="#4ADE80" />
+                                                                <ComboBoxItem Content="🔥 Cam rực lửa (#F97316)" Tag="#F97316" />
+                                                                <ComboBoxItem Content="🔴 Đỏ hồng Neon (#F43F5E)" Tag="#F43F5E" />
+                                                                <ComboBoxItem Content="🟣 Tím Cyber (#C084FC)" Tag="#C084FC" />
+                                                            </ComboBox>
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </StackPanel>
+                                            </Border>
+
+                                            <!-- CARD 3: XEM TRƯỚC TRỰC TIẾP (LIVE PREVIEW) -->
+                                            <Border Background="#090D16"
+                                                    BorderBrush="#1E293B"
+                                                    BorderThickness="1"
+                                                    CornerRadius="12"
+                                                    Padding="18,14"
+                                                    Margin="0,0,0,12">
+                                                <StackPanel>
+                                                    <Grid Margin="0,0,0,10">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel Orientation="Horizontal" Grid.Column="0">
+                                                            <TextBlock Text="👁️" FontSize="13" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                                            <TextBlock Text="Xem trước trực tiếp (Live Preview màn hình khóa):" 
+                                                                       FontSize="12" 
+                                                                       FontWeight="SemiBold" 
+                                                                       Foreground="#94A3B8" 
+                                                                       VerticalAlignment="Center" />
+                                                        </StackPanel>
+                                                        <TextBlock x:Name="LockScreenAnnouncementPreviewStatusTextBlock"
+                                                                   Grid.Column="1"
+                                                                   FontSize="11.5"
+                                                                   FontWeight="Medium"
+                                                                   Foreground="#4ADE80"
+                                                                   VerticalAlignment="Center"
+                                                                   Text="✨ Đang hiển thị trực tiếp trên máy trạm" />
+                                                    </Grid>
+
+                                                    <!-- Preview Canvas -->
+                                                    <Border x:Name="LockScreenAnnouncementPreviewContainer"
+                                                            Background="#020617" 
+                                                            BorderBrush="#334155" 
+                                                            BorderThickness="1" 
+                                                            CornerRadius="10" 
+                                                            Padding="24,20" 
+                                                            MinHeight="180"
+                                                            HorizontalAlignment="Stretch">
+                                                        <Grid>
+                                                            <Grid.RowDefinitions>
+                                                                <RowDefinition Height="Auto" />
+                                                                <RowDefinition Height="*" />
+                                                                <RowDefinition Height="Auto" />
+                                                            </Grid.RowDefinitions>
+
+                                                            <!-- Top Row: Top-Left Poster & PC Watermark -->
+                                                            <Grid Grid.Row="0" Margin="0,0,0,16">
+                                                                <TextBlock x:Name="LockScreenTopLeftPreviewTextBlock"
+                                                                           HorizontalAlignment="Left"
+                                                                           VerticalAlignment="Top"
+                                                                           Text="Cyber Game Club&#x0a;Hotline: 09xx.xxx.xxx"
+                                                                           FontSize="16"
+                                                                           FontWeight="Bold"
+                                                                           Foreground="#FFFFFF"
+                                                                           TextWrapping="Wrap"
+                                                                           MaxWidth="450"
+                                                                           LineHeight="22">
+                                                                    <TextBlock.Effect>
+                                                                        <DropShadowEffect Color="#000000" BlurRadius="10" ShadowDepth="2" Opacity="0.85" />
+                                                                    </TextBlock.Effect>
+                                                                </TextBlock>
+
+                                                                <TextBlock Text="PC-001"
+                                                                           HorizontalAlignment="Right"
+                                                                           VerticalAlignment="Top"
+                                                                           Foreground="#475569"
+                                                                           FontWeight="Black"
+                                                                           FontSize="22"
+                                                                           Opacity="0.4" />
+                                                            </Grid>
+
+                                                            <!-- Center Row: Representation of Centered Login Card -->
+                                                            <Border Grid.Row="1"
+                                                                    HorizontalAlignment="Center" 
+                                                                    VerticalAlignment="Center" 
+                                                                    Width="270" 
+                                                                    Height="60" 
+                                                                    Background="#0F172A" 
+                                                                    CornerRadius="12" 
+                                                                    BorderBrush="#334155" 
+                                                                    BorderThickness="1.5" 
+                                                                    Margin="0,14,0,20">
+                                                                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                                                                    <TextBlock Text="🔒 KHUNG ĐĂNG NHẬP MÁY TRẠM" FontSize="11" FontWeight="Bold" Foreground="#94A3B8" HorizontalAlignment="Center" />
+                                                                    <TextBlock Text="(Chính giữa màn hình)" FontSize="9.5" Foreground="#64748B" HorizontalAlignment="Center" Margin="0,2,0,0" />
+                                                                </StackPanel>
+                                                            </Border>
+
+                                                            <!-- Bottom Row (Near Bottom): Bottom-Left Poster & Entire Announcement Cluster -->
+                                                            <Grid Grid.Row="2" Margin="0,10,0,0">
+                                                                <!-- Bottom-Left Poster Preview -->
+                                                                <TextBlock x:Name="LockScreenBottomLeftPreviewTextBlock"
+                                                                           HorizontalAlignment="Left"
+                                                                           VerticalAlignment="Bottom"
+                                                                           Text=""
+                                                                           FontSize="14"
+                                                                           FontWeight="Bold"
+                                                                           Foreground="#FFFFFF"
+                                                                           TextWrapping="Wrap"
+                                                                           MaxWidth="320"
+                                                                           LineHeight="20"
+                                                                           Visibility="Collapsed">
+                                                                    <TextBlock.Effect>
+                                                                        <DropShadowEffect Color="#000000" BlurRadius="10" ShadowDepth="2" Opacity="0.85" />
+                                                                    </TextBlock.Effect>
+                                                                </TextBlock>
+
+                                                                <!-- Entire Announcement Cluster centered near bottom -->
+                                                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Bottom" MaxWidth="850">
+                                                                    <!-- Preview Title -->
+                                                                    <TextBlock x:Name="LockScreenAnnouncementPreviewTitleTextBlock"
+                                                                               Text="CyberS - PHẦN MỀM QUẢN LÝ PHÒNG MÁY"
+                                                                               FontSize="22"
+                                                                               FontWeight="Black"
+                                                                               TextWrapping="Wrap"
+                                                                               TextAlignment="Center"
+                                                                               HorizontalAlignment="Center"
+                                                                               LineHeight="28">
+                                                                        <TextBlock.Foreground>
+                                                                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                                                                <GradientStop Color="#FFFFFF" Offset="0.0" />
+                                                                                <GradientStop Color="#FDE047" Offset="0.4" />
+                                                                                <GradientStop Color="#F59E0B" Offset="1.0" />
+                                                                            </LinearGradientBrush>
+                                                                        </TextBlock.Foreground>
+                                                                        <TextBlock.Effect>
+                                                                            <DropShadowEffect Color="#000000" BlurRadius="14" ShadowDepth="2" Opacity="0.85" />
+                                                                        </TextBlock.Effect>
+                                                                    </TextBlock>
+
+                                                                    <!-- Preview Laser Divider -->
+                                                                    <Grid Margin="0,8,0,6" Height="2" Width="360" HorizontalAlignment="Center">
+                                                                        <Rectangle x:Name="LockScreenAnnouncementPreviewDividerRectangle" HorizontalAlignment="Stretch" Height="2">
+                                                                            <Rectangle.Fill>
+                                                                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                                                                    <GradientStop Color="#0038BDF8" Offset="0.0" />
+                                                                                    <GradientStop Color="#38BDF8" Offset="0.25" />
+                                                                                    <GradientStop Color="#BAE6FD" Offset="0.5" />
+                                                                                    <GradientStop Color="#38BDF8" Offset="0.75" />
+                                                                                    <GradientStop Color="#0038BDF8" Offset="1.0" />
+                                                                                </LinearGradientBrush>
+                                                                            </Rectangle.Fill>
+                                                                            <Rectangle.Effect>
+                                                                                <DropShadowEffect Color="#38BDF8" BlurRadius="12" ShadowDepth="0" Opacity="0.9" />
+                                                                            </Rectangle.Effect>
+                                                                        </Rectangle>
+                                                                    </Grid>
+
+                                                                    <!-- Preview Subtitle -->
+                                                                    <TextBlock x:Name="LockScreenAnnouncementPreviewSubtitleTextBlock"
+                                                                               Text="ĐƠN GIẢN - TỐI ƯU - HIỆU QUẢ"
+                                                                               FontSize="15"
+                                                                               FontWeight="ExtraBold"
+                                                                               Foreground="#38BDF8"
+                                                                               TextWrapping="Wrap"
+                                                                               TextAlignment="Center"
+                                                                               HorizontalAlignment="Center"
+                                                                               Margin="0,0,0,6">
+                                                                        <TextBlock.Effect>
+                                                                            <DropShadowEffect Color="#0284C7" BlurRadius="12" ShadowDepth="0" Opacity="0.8" />
+                                                                        </TextBlock.Effect>
+                                                                    </TextBlock>
+
+                                                                    <!-- Preview Content (Positioned near bottom) -->
+                                                                    <TextBlock x:Name="LockScreenAnnouncementPreviewContentTextBlock"
+                                                                               HorizontalAlignment="Center"
+                                                                               VerticalAlignment="Bottom"
+                                                                               Text="Hệ thống quản lý máy trạm tối ưu cho Cyber Game&#x0a;Một sản phẩm của CyberS Group/Team"
+                                                                               FontSize="13"
+                                                                               Foreground="#E2E8F0"
+                                                                               LineHeight="20"
+                                                                               TextWrapping="Wrap"
+                                                                               TextAlignment="Center">
+                                                                        <TextBlock.Effect>
+                                                                            <DropShadowEffect Color="#000000" BlurRadius="8" ShadowDepth="2" Opacity="0.75" />
+                                                                        </TextBlock.Effect>
+                                                                    </TextBlock>
+                                                                </StackPanel>
+                                                            </Grid>
+                                                        </Grid>
+                                                    </Border>
+                                                </StackPanel>
+                                            </Border>
+
+
+                                        <!-- ACTION CARD: STATUS & SAVE -->
+                                        <Border Background="White"
+                                                BorderBrush="#E2E8F0"
+                                                BorderThickness="1"
+                                                CornerRadius="10"
+                                                Padding="16,12"
+                                                Margin="0,0,0,12">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+
+                                                <StackPanel Orientation="Horizontal" Grid.Column="0">
+                                                    <Button x:Name="SavePosterTabButton"
+                                                            Content="💾  Lưu cài đặt Poster"
+                                                            Height="38"
+                                                            Padding="16,0"
+                                                            Background="#2563EB"
+                                                            Foreground="White"
+                                                            FontWeight="SemiBold"
+                                                            FontSize="13"
+                                                            Cursor="Hand"
+                                                            Click="SavePosterTabButton_Click"
+                                                            Margin="0,0,8,0">
+                                                        <Button.Resources>
+                                                            <Style TargetType="Border"><Setter Property="CornerRadius" Value="6"/></Style>
+                                                        </Button.Resources>
+                                                    </Button>
+                                                </StackPanel>
+
+                                                <TextBlock x:Name="LockScreenAnnouncementStatusTextBlock"
+                                                           Grid.Column="1"
+                                                           Margin="16,0,0,0"
+                                                           VerticalAlignment="Center"
+                                                           Foreground="#64748B"
+                                                           FontSize="12.5"
+                                                           TextWrapping="Wrap"
+                                                           Text="Mọi thay đổi sẽ được tự động lưu và đồng bộ tức thì tới máy trạm." />
+                                            </Grid>
+                                        </Border>
+                                    </StackPanel>
                                 </TabItem>
                                  <TabItem Header="Wake-on-LAN">
                                      <Border Margin="0,8,0,0"
@@ -11996,7 +12677,7 @@
                                     </Border>
                                 </TabItem>
 
-                                <TabItem Header="Tài khoản ngân hàng">
+                                <TabItem Header="Ngân hàng">
                                     <Border Margin="0,8,0,0"
                                             Background="White"
                                             BorderBrush="#E2E8F0"
@@ -12089,7 +12770,7 @@
                                     </Border>
                                 </TabItem>
 
-                                <TabItem Header="Máy trạm ảo" x:Name="VirtualPcsSettingsTabItem">
+                                <TabItem Header="Máy ảo" x:Name="VirtualPcsSettingsTabItem">
                                     <Border Margin="0,8,0,0"
                                             Background="White"
                                             BorderBrush="#E2E8F0"
@@ -13942,7 +14623,7 @@
                                                         <!-- Username & Status -->
                                                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                                             <TextBlock Text="TÊN ĐĂNG NHẬP (USERNAME)" FontSize="10" FontWeight="Bold" Foreground="#64748B" />
-                                                            <TextBlock x:Name="ClientAdminUsernameTextBlock" Text="admin" FontSize="16" FontWeight="Bold" Foreground="#0F172A" Margin="0,2,0,2" />
+                                                            <TextBlock x:Name="ClientAdminUsernameTextBlock" Text="administrator" FontSize="16" FontWeight="Bold" Foreground="#0F172A" Margin="0,2,0,2" />
                                                             <StackPanel Orientation="Horizontal">
                                                                 <Ellipse Width="7" Height="7" Fill="#10B981" Margin="0,0,5,0" VerticalAlignment="Center"/>
                                                                 <TextBlock Text="Đã kích hoạt mật khẩu bảo vệ" FontSize="11" Foreground="#059669" FontWeight="SemiBold" />
@@ -14986,7 +15667,7 @@
                                 <TextBlock Text="{Binding StartedAtText}" FontSize="13" Foreground="#0F172A" FontWeight="SemiBold" />
                             </StackPanel>
                             <StackPanel Grid.Column="1" Grid.Row="0" Margin="8,0,0,14">
-                                <TextBlock Text="🎁 Giờ KM" FontSize="11.5" Foreground="#64748B" Margin="0,0,0,3" />
+                                <TextBlock Text="🎁 Tiền KM" FontSize="11.5" Foreground="#64748B" Margin="0,0,0,3" />
                                 <TextBlock Text="{Binding PromoTimeText}" FontSize="13" Foreground="#0F172A" FontWeight="SemiBold" />
                             </StackPanel>
 
@@ -15013,7 +15694,201 @@
             </Border>
         </Grid>
 
-        <Grid x:Name="TopupModalOverlay" Background="#75091322" Visibility="Collapsed" Panel.ZIndex="6000">
+        <!-- Members Overview Popup Modal -->
+        <Grid x:Name="MembersOverviewModalOverlay"
+              Background="#66091322"
+              Visibility="Collapsed"
+              Panel.ZIndex="6000"
+              MouseLeftButtonDown="MembersOverviewBackdrop_MouseLeftButtonDown">
+            <Border Background="White"
+                    CornerRadius="14"
+                    BorderBrush="#E2E8F0"
+                    BorderThickness="1"
+                    Width="560"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Padding="20,18">
+                <Border.Effect>
+                    <DropShadowEffect Color="#0F172A" Opacity="0.22" BlurRadius="28" ShadowDepth="6" />
+                </Border.Effect>
+                <StackPanel>
+                    <!-- Header -->
+                    <Grid Margin="0,0,0,14">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border Width="34" Height="34" CornerRadius="8" Background="#EFF6FF" BorderBrush="#DBEAFE" BorderThickness="1" Margin="0,0,10,0">
+                                <TextBlock Text="&#x1F4CA;" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="Tổng quan hội viên" FontSize="16" FontWeight="Bold" Foreground="#0F172A" />
+                                <TextBlock Text="Thống kê nhanh số lượng, số dư, giờ chơi và tổng nạp" FontSize="11.5" Foreground="#64748B" Margin="0,1,0,0" />
+                            </StackPanel>
+                        </StackPanel>
+                        <Button Grid.Column="1"
+                                Width="32"
+                                Height="32"
+                                Padding="0"
+                                Cursor="Hand"
+                                ToolTip="Đóng (Esc)"
+                                Click="MembersOverviewCloseButton_Click">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <Border x:Name="border"
+                                            Background="#F1F5F9"
+                                            BorderBrush="#E2E8F0"
+                                            BorderThickness="1"
+                                            CornerRadius="16">
+                                        <TextBlock Text="✕"
+                                                   FontSize="12"
+                                                   FontWeight="Bold"
+                                                   Foreground="#64748B"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center" />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="border" Property="Background" Value="#E2E8F0" />
+                                        </Trigger>
+                                        <Trigger Property="IsPressed" Value="True">
+                                            <Setter TargetName="border" Property="Opacity" Value="0.8" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Button.Template>
+                        </Button>
+                    </Grid>
+
+                    <!-- 5 Stat Cards Grid -->
+                    <UniformGrid Columns="2" Margin="0,0,0,12">
+                        <!-- Total Members -->
+                        <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="10" Padding="12,10" Margin="0,0,8,8">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Width="34" Height="34" CornerRadius="8" Background="#EFF6FF" VerticalAlignment="Center">
+                                    <TextBlock Text="&#x1F465;" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock Text="Tổng hội viên" FontSize="11.5" Foreground="#64748B" Margin="0,0,0,2"/>
+                                    <TextBlock x:Name="StatTotalMembersTextBlock" Text="0" FontWeight="Bold" FontSize="16" Foreground="#0F172A"/>
+                                    <TextBlock x:Name="StatTotalMembersTodayTextBlock" Visibility="Collapsed"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <!-- VIP Members -->
+                        <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="10" Padding="12,10" Margin="0,0,0,8">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Width="34" Height="34" CornerRadius="8" Background="#F3E8FF" VerticalAlignment="Center">
+                                    <TextBlock Text="&#x1F451;" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock Text="Hội viên VIP" FontSize="11.5" Foreground="#64748B" Margin="0,0,0,2"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock x:Name="StatVipMembersTextBlock" Text="0" FontWeight="Bold" FontSize="16" Foreground="#0F172A"/>
+                                        <TextBlock x:Name="StatVipPercentTextBlock" Text=" (0%)" FontSize="11.5" Foreground="#64748B" VerticalAlignment="Bottom" Margin="3,0,0,2"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <!-- Total Balance -->
+                        <Border x:Name="StatTotalBalanceCardBorder" Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="10" Padding="12,10" Margin="0,0,8,8">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Width="34" Height="34" CornerRadius="8" Background="#ECFDF5" VerticalAlignment="Center">
+                                    <TextBlock Text="&#x1F4B5;" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock Text="Tổng số dư" FontSize="11.5" Foreground="#64748B" Margin="0,0,0,2"/>
+                                    <TextBlock x:Name="StatTotalBalanceTextBlock" Text="0" FontWeight="Bold" FontSize="16" Foreground="#0F172A"/>
+                                    <TextBlock x:Name="StatTotalBalanceTodayTextBlock" Visibility="Collapsed"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <!-- Total Play Hours -->
+                        <Border x:Name="StatTotalHoursCardBorder" Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="10" Padding="12,10" Margin="0,0,0,8">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Width="34" Height="34" CornerRadius="8" Background="#FFFBEB" VerticalAlignment="Center">
+                                    <TextBlock Text="&#x23F2;" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock Text="Tổng giờ chơi" FontSize="11.5" Foreground="#64748B" Margin="0,0,0,2"/>
+                                    <TextBlock x:Name="StatTotalHoursTextBlock" Text="0h" FontWeight="Bold" FontSize="16" Foreground="#0F172A"/>
+                                    <TextBlock x:Name="StatTotalHoursTodayTextBlock" Visibility="Collapsed"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </UniformGrid>
+
+                    <!-- Total Topup (Full Width Card) -->
+                    <Border x:Name="StatTotalTopupCardBorder" Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="10" Padding="12,10" Margin="0,0,0,14">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Width="34" Height="34" CornerRadius="8" Background="#FEF2F2" VerticalAlignment="Center">
+                                <TextBlock Text="&#x1F4CA;" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" Margin="10,0,6,0" VerticalAlignment="Center">
+                                <TextBlock Text="Tổng nạp" FontSize="11.5" Foreground="#64748B" Margin="0,0,0,2"/>
+                                <TextBlock x:Name="StatTotalTopupTextBlock" Text="*****" FontWeight="Bold" FontSize="16" Foreground="#0F172A"/>
+                                <TextBlock x:Name="StatTotalTopupTodayTextBlock" Visibility="Collapsed"/>
+                            </StackPanel>
+                            <Button Grid.Column="2" x:Name="ToggleTotalTopupEyeButton" Click="ToggleTotalTopupEyeButton_Click" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" Cursor="Hand" Padding="8,4" VerticalAlignment="Center" ToolTip="Bấm để ẩn / hiện số tiền tổng nạp">
+                                <Button.Resources>
+                                    <Style TargetType="Border">
+                                        <Setter Property="CornerRadius" Value="6" />
+                                    </Style>
+                                </Button.Resources>
+                                <TextBlock x:Name="TotalTopupEyeIcon" Text="&#x1F441;" FontSize="14" Foreground="#64748B" Opacity="0.6"/>
+                            </Button>
+                        </Grid>
+                    </Border>
+
+                    <!-- Footer -->
+                    <Button Content="Đóng"
+                            HorizontalAlignment="Right"
+                            Width="90"
+                            Height="34"
+                            Background="#F1F5F9"
+                            BorderBrush="#CBD5E1"
+                            BorderThickness="1"
+                            Foreground="#334155"
+                            FontSize="13"
+                            FontWeight="SemiBold"
+                            Cursor="Hand"
+                            Click="MembersOverviewCloseButton_Click">
+                        <Button.Resources>
+                            <Style TargetType="Border">
+                                <Setter Property="CornerRadius" Value="8" />
+                            </Style>
+                        </Button.Resources>
+                    </Button>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <Grid x:Name="TopupModalOverlay" Background="#75091322" Visibility="Collapsed" Panel.ZIndex="6000" Focusable="True" FocusVisualStyle="{x:Null}">
             <Grid.Resources>
                 <!-- Close Button Style -->
                 <Style x:Key="TopupCloseButtonStyle" TargetType="Button">
@@ -15513,7 +16388,7 @@
                                                    HorizontalAlignment="Center"
                                                    Margin="0,2,0,0"
                                                    Visibility="Collapsed" />
-                                        <TextBlock Text="Bấm mệnh giá bên phải để cộng dồn"
+                                        <TextBlock Text="Bấm mệnh giá bên phải hoặc phím 1-9 để cộng dồn, Enter để nạp"
                                                    FontSize="10.5"
                                                    Foreground="#94A3B8"
                                                    HorizontalAlignment="Center"
@@ -15896,6 +16771,14 @@
                 <ProgressBar x:Name="GuestLoginToastProgressBar" Height="4" Margin="0,8,0,0" Background="#DBEAFE" Foreground="#2563EB" BorderThickness="0" Minimum="0" />
             </StackPanel>
         </Border>
+
+        <!-- Top-Right Stacked Toast Notifications for Topup / Deduct Confirmation -->
+        <StackPanel x:Name="TopupToastStackPanel"
+                    Panel.ZIndex="4500"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Top"
+                    Margin="0,56,18,0"
+                    Width="360" />
         <!-- ========================================== -->
         <!-- FLOATING CYBER WAIFU AI CHATBOT (AMI)      -->
         <!-- ========================================== -->
