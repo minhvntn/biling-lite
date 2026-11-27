@@ -330,6 +330,104 @@ public partial class MainWindow
         await LoadDatabaseStorageStatsAsync();
     }
 
+    private sealed class CleanupBackupsResponse
+    {
+        public bool Ok { get; set; }
+        public string Directory { get; set; } = string.Empty;
+        public int KeepDays { get; set; }
+        public int DeletedCount { get; set; }
+        public int KeptCount { get; set; }
+        public long FreedBytes { get; set; }
+    }
+
+    private async void CleanupOldBackupsButton_Click(object sender, RoutedEventArgs e)
+    {
+        const int keepDays = 3;
+        var confirm = MessageBox.Show(
+            this,
+            $"Bạn có chắc chắn muốn xóa các file backup cũ hơn {keepDays} ngày gần nhất?\n\n" +
+            $"• Hệ thống sẽ chỉ giữ lại các file backup được tạo trong {keepDays} ngày gần nhất.\n" +
+            "• Các file backup cũ hơn sẽ bị xóa vĩnh viễn để giải phóng dung lượng ổ đĩa.\n" +
+            "• Dữ liệu cơ sở dữ liệu hiện tại hoàn toàn không bị ảnh hưởng.\n\n" +
+            "Tiến hành dọn dẹp file backup ngay bây giờ?",
+            "Dọn file backup cũ",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+
+        if (confirm != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        if (CleanupOldBackupsButton is not null)
+        {
+            CleanupOldBackupsButton.IsEnabled = false;
+        }
+
+        try
+        {
+            using var response = await _httpClient.PostAsJsonAsync(
+                BuildApiUrl("/settings/backup/cleanup"),
+                new
+                {
+                    keepDays,
+                    requestedBy = "admin.desktop"
+                });
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var errorBody = await response.Content.ReadAsStringAsync();
+                MessageBox.Show(
+                    this,
+                    $"Dọn file backup thất bại ({(int)response.StatusCode}).\n{errorBody}",
+                    "Server Admin",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                return;
+            }
+
+            var payload = await response.Content.ReadFromJsonAsync<CleanupBackupsResponse>(JsonOptions());
+            var deletedCount = payload?.DeletedCount ?? 0;
+            var keptCount = payload?.KeptCount ?? 0;
+            var freedBytes = payload?.FreedBytes ?? 0;
+            var directory = payload?.Directory ?? string.Empty;
+
+            var summary = deletedCount > 0
+                ? $"Đã xóa thành công {deletedCount:N0} file backup cũ (giải phóng {FormatBytes(freedBytes)}).\n" +
+                  $"Đang giữ lại {keptCount:N0} file backup trong {keepDays} ngày gần nhất."
+                : $"Không có file backup nào cũ hơn {keepDays} ngày cần xóa.\n" +
+                  $"Hiện đang giữ lại {keptCount:N0} file backup gần nhất.";
+
+            if (!string.IsNullOrWhiteSpace(directory))
+            {
+                summary += $"\n\nThư mục backup: {directory}";
+            }
+
+            MessageBox.Show(
+                this,
+                summary,
+                "Dọn file backup hoàn tất",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                this,
+                $"Lỗi khi dọn file backup: {ex.Message}",
+                "Server Admin",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+        }
+        finally
+        {
+            if (CleanupOldBackupsButton is not null)
+            {
+                CleanupOldBackupsButton.IsEnabled = true;
+            }
+        }
+    }
+
     private async void ClearSafeDatabaseLogsButton_Click(object sender, RoutedEventArgs e)
     {
         var confirm = MessageBox.Show(

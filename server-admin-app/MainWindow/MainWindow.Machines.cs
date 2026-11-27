@@ -185,9 +185,9 @@ public partial class MainWindow : Window
         };
 
         var isOffline = item.Status == "OFFLINE" && item.ActiveSession is null;
-        var startedAt = (item.ActiveSession is null) ? null : ParseDateLocal(item.ActiveSession.StartedAt);
-        var isUsingPromoPlayTime = activeMember is not null && activeMember.UsePromoPlayTime && activeMember.PlaySeconds > 0;
-        var usedText = (item.ActiveSession is null)
+        var startedAt = (item.ActiveSession is null || isAdminSession) ? null : ParseDateLocal(item.ActiveSession.StartedAt);
+        var isUsingPromoPlayTime = !isAdminSession && activeMember is not null && activeMember.UsePromoPlayTime && activeMember.PlaySeconds > 0;
+        var usedText = (item.ActiveSession is null || isAdminSession)
             ? "-"
             : FormatUsed(item.ActiveSession.ElapsedSeconds);
 
@@ -236,13 +236,14 @@ public partial class MainWindow : Window
             statusIconPath = "/Assets/pc-offline.svg";
             statusIconToolTip = hasUnpaidGuestSession ? "Mất kết nối (chưa thanh toán)" : "Đang tắt";
         }
-        var isGuestSession = activeMember is null && activeGuest is not null;
+        var isGuestSession = !isAdminSession && activeMember is null && activeGuest is not null;
         var guestMachineLabel = string.IsNullOrWhiteSpace(item.Name)
             ? item.AgentId
             : item.Name;
         var guestDisplayName = $"Khách {guestMachineLabel}";
         var remainingText = "-";
-        if (!isOffline)
+        int? remainingSecondsForAlert = null;
+        if (!isOffline && !isAdminSession)
         {
             if (activeMember is null && item.ActiveSession is not null)
             {
@@ -253,12 +254,14 @@ public partial class MainWindow : Window
                     var guestUsedSeconds = Math.Max(0, item.ActiveSession!.ElapsedSeconds);
                     var guestRemainingSeconds = Math.Max(0, guestRemainingSecondsBase - guestUsedSeconds);
                     var displayRemainingSeconds = (int)Math.Ceiling(guestRemainingSeconds / 60.0) * 60;
+                    remainingSecondsForAlert = guestRemainingSeconds;
                     remainingText = FormatRemainingTime(displayRemainingSeconds);
                 }
                 else
                 {
                     var guestUsedSeconds = Math.Max(0, item.ActiveSession!.ElapsedSeconds);
                     var guestRemainingSeconds = Math.Max(0, guestRemainingSecondsBase - guestUsedSeconds);
+                    remainingSecondsForAlert = guestRemainingSeconds;
                     remainingText = FormatRemainingTime(guestRemainingSeconds);
                 }
             }
@@ -270,6 +273,7 @@ public partial class MainWindow : Window
                     var vipRemainingSecondsBase = VipOrPostpaidStartingHours * 3600;
                     var vipUsedSeconds = Math.Max(0, item.ActiveSession?.ElapsedSeconds ?? 0);
                     var vipRemainingSeconds = Math.Max(0, vipRemainingSecondsBase - vipUsedSeconds);
+                    remainingSecondsForAlert = vipRemainingSeconds;
                     remainingText = FormatRemainingTime(vipRemainingSeconds);
                 }
                 else
@@ -283,29 +287,46 @@ public partial class MainWindow : Window
                         ? 0
                         : Math.Max(1, (int)Math.Ceiling((double)(totalRemainingSeconds / 60m)));
                     var displayRemainingSeconds = remainingMinutes * 60;
+                    remainingSecondsForAlert = Math.Max(0, displayRemainingSeconds);
                     remainingText = FormatRemainingTime(Math.Max(0, displayRemainingSeconds));
                 }
+            }
+        }
+
+        var remainingTimeAlertLevel = "Normal";
+        if (remainingSecondsForAlert.HasValue && remainingText != "-")
+        {
+            if (remainingSecondsForAlert.Value < 5 * 60)
+            {
+                remainingTimeAlertLevel = "Critical";
+            }
+            else if (remainingSecondsForAlert.Value < 15 * 60)
+            {
+                remainingTimeAlertLevel = "Warning";
             }
         }
         
         var promoTimeText = "-";
         var hasPromoHighlight = false;
-        if (!isOffline && activeMember is not null)
+        var isUsingPromoActive = false;
+        if (!isOffline && !isAdminSession && activeMember is not null)
         {
             if (activeMember.PromoBalance > 0)
             {
                 promoTimeText = $"{activeMember.PromoBalance:N0} VND";
                 hasPromoHighlight = true;
+                isUsingPromoActive = activeMember.UsePromoPlayTime;
             }
             else if (activeMember.PlaySeconds > 0)
             {
                 promoTimeText = FormatRemainingTime(activeMember.PlaySeconds);
                 hasPromoHighlight = true;
+                isUsingPromoActive = activeMember.UsePromoPlayTime;
             }
         }
 
         var moneyText = "-";
-        if (item.ActiveSession is not null && !isOffline)
+        if (item.ActiveSession is not null && !isOffline && !isAdminSession)
         {
             if (activeMember is not null)
             {
@@ -327,13 +348,13 @@ public partial class MainWindow : Window
 
         var userName = isOffline
             ? "-"
-            : !string.IsNullOrWhiteSpace(activeMember?.Username)
-                ? (isVipSession ? $"VIP: {activeMember!.Username}" : activeMember!.Username)
-                : isAdminSession
-                    ? "Admin"
-                : isGuestSession
-                    ? guestDisplayName
-                    : "-";
+            : isAdminSession
+                ? "Admin"
+                : !string.IsNullOrWhiteSpace(activeMember?.Username)
+                    ? (isVipSession ? $"VIP: {activeMember!.Username}" : activeMember!.Username)
+                    : isGuestSession
+                        ? guestDisplayName
+                        : "-";
 
         return new MachineRow
         {
@@ -356,31 +377,33 @@ public partial class MainWindow : Window
             StartedAtText = startedAt?.ToString("HH:mm:ss") ?? "-",
             UsedText = usedText,
             RemainingText = remainingText,
+            RemainingTimeAlertLevel = remainingTimeAlertLevel,
             PromoTimeText = promoTimeText,
             HasPromoHighlight = hasPromoHighlight,
+            IsUsingPromoActive = isUsingPromoActive,
             MoneyText = moneyText,
             ServiceAmountRaw = 0,
-            ServiceAmountText = (item.ActiveSession is null || isOffline) ? "-" : "0",
+            ServiceAmountText = (item.ActiveSession is null || isOffline || isAdminSession) ? "-" : "0",
             HasPendingClientServiceOrderHighlight = false,
             HasServiceDebtHighlight = false,
             DateText = now.ToString("dd-MM-yyyy"),
             VersionText = "0.1.0",
             GroupName = string.IsNullOrWhiteSpace(item.GroupName) ? "Mặc định" : item.GroupName,
             StatusCode = item.Status,
-            ActiveSessionId = item.ActiveSession?.Id,
-            ActiveSessionStartedAt = item.ActiveSession?.StartedAt,
-            ActiveSessionElapsedSeconds = item.ActiveSession?.ElapsedSeconds ?? 0,
-            ActiveSessionPricePerMinute = item.ActiveSession?.PricePerMinute ?? 0,
-            ActiveSessionEstimatedAmount = item.ActiveSession?.EstimatedAmount ?? 0,
-            ActiveMemberId = activeMember?.MemberId,
-            ActiveMemberUsername = activeMember?.Username,
-            ActiveMemberFullName = activeMember?.FullName,
-            ActiveMemberBalance = activeMember?.Balance ?? 0m,
+            ActiveSessionId = isAdminSession ? null : item.ActiveSession?.Id,
+            ActiveSessionStartedAt = isAdminSession ? null : item.ActiveSession?.StartedAt,
+            ActiveSessionElapsedSeconds = isAdminSession ? 0 : (item.ActiveSession?.ElapsedSeconds ?? 0),
+            ActiveSessionPricePerMinute = isAdminSession ? 0 : (item.ActiveSession?.PricePerMinute ?? 0),
+            ActiveSessionEstimatedAmount = isAdminSession ? 0 : (item.ActiveSession?.EstimatedAmount ?? 0),
+            ActiveMemberId = isAdminSession ? null : activeMember?.MemberId,
+            ActiveMemberUsername = isAdminSession ? null : activeMember?.Username,
+            ActiveMemberFullName = isAdminSession ? null : activeMember?.FullName,
+            ActiveMemberBalance = isAdminSession ? 0m : (activeMember?.Balance ?? 0m),
             IsAdminSession = isAdminSession,
             IsGuestSession = isGuestSession,
             ActiveGuestDisplayName = isGuestSession ? guestDisplayName : null,
             ActiveGuestPrepaidAmount = isGuestSession ? activeGuest!.PrepaidAmount : 0,
-            IsVipSession = isVipSession,
+            IsVipSession = !isAdminSession && isVipSession,
             IsUsingPromoPlayTime = isUsingPromoPlayTime,
         };
     }
@@ -6308,8 +6331,10 @@ public partial class MainWindow
         target.StartedAtText = source.StartedAtText;
         target.UsedText = source.UsedText;
         target.RemainingText = source.RemainingText;
+        target.RemainingTimeAlertLevel = source.RemainingTimeAlertLevel;
         target.PromoTimeText = source.PromoTimeText;
         target.HasPromoHighlight = source.HasPromoHighlight;
+        target.IsUsingPromoActive = source.IsUsingPromoActive;
         target.MoneyText = source.MoneyText;
         target.ServiceAmountRaw = source.ServiceAmountRaw;
         target.ServiceAmountText = source.ServiceAmountText;

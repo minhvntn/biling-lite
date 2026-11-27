@@ -226,11 +226,17 @@ public sealed class MachineRow : ObservableObject
     private string _remainingText = "-";
     public string RemainingText { get => _remainingText; set => SetProperty(ref _remainingText, value); }
 
+    private string _remainingTimeAlertLevel = "Normal";
+    public string RemainingTimeAlertLevel { get => _remainingTimeAlertLevel; set => SetProperty(ref _remainingTimeAlertLevel, value); }
+
     private string _promoTimeText = "-";
     public string PromoTimeText { get => _promoTimeText; set => SetProperty(ref _promoTimeText, value); }
 
     private bool _hasPromoHighlight;
     public bool HasPromoHighlight { get => _hasPromoHighlight; set => SetProperty(ref _hasPromoHighlight, value); }
+
+    private bool _isUsingPromoActive;
+    public bool IsUsingPromoActive { get => _isUsingPromoActive; set => SetProperty(ref _isUsingPromoActive, value); }
 
     private string _moneyText = "-";
     public string MoneyText { get => _moneyText; set => SetProperty(ref _moneyText, value); }
@@ -424,6 +430,7 @@ public sealed class ClientRuntimeSettingsResponse
     public int LockScreenIntervalSeconds { get; set; } = 5;
     public bool AllowMemberWithdraw { get; set; } = true;
     public bool AllowMemberTopupRequest { get; set; } = true;
+    public bool AutoApproveMemberTopup { get; set; } = false;
     public bool AllowClientSystemTab { get; set; } = true;
     public int AutoCollapseIntervalSeconds { get; set; } = 0;
     public string GameLauncherPath { get; set; } = string.Empty;
@@ -1204,6 +1211,10 @@ public sealed class ServiceItemRow
     public string? ImageDataUrl { get; set; }
     public ImageSource? ServiceImageSource { get; set; }
     public bool HasImage => ServiceImageSource is not null;
+    public string CategoryPlaceholderIcon =>
+        Category.Contains("Nước", StringComparison.OrdinalIgnoreCase) ? "🥤" :
+        Category.Contains("Đồ ăn", StringComparison.OrdinalIgnoreCase) ? "🍜" :
+        Category.Contains("Ăn vặt", StringComparison.OrdinalIgnoreCase) ? "🍿" : "📦";
     public string ActiveText => IsActive ? "Đang bán" : "Tạm ngưng";
     public string UpdatedAtText { get; set; } = "-";
     public string DisplayText => $"{Name} - {UnitPrice:N0} VND";

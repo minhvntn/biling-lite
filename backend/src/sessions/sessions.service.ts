@@ -293,9 +293,9 @@ export class SessionsService {
       return null;
     }
 
-    const shouldPreserveMemberSession =
-      await this.hasActiveMemberPresenceForPc(pcId);
-    if (shouldPreserveMemberSession) {
+    const shouldPreserveVipSession =
+      await this.hasActiveVipPresenceForPc(pcId);
+    if (shouldPreserveVipSession) {
       await this.logPreservedVipSessionIfStateChanged(
         pcId,
         activeSession.id,
@@ -304,7 +304,22 @@ export class SessionsService {
       return null;
     }
 
-    return this.closeSessionAsAutoOffline(activeSession, sourceEvent);
+    const closed = await this.closeSessionAsAutoOffline(activeSession, sourceEvent);
+    this.realtime.emitToAll('session.closed', {
+      pcId,
+      sessionId: closed.sessionId,
+      amount: closed.amount,
+      billableMinutes: closed.billableMinutes,
+      closedReason: 'AUTO_OFFLINE',
+      sourceEvent,
+    });
+    if (closed.amount > 0) {
+      this.realtime.emitToAll('finance.changed', {
+        reason: 'SESSION_AUTO_OFFLINE',
+        pcId,
+      });
+    }
+    return closed;
   }
 
   @Cron(CronExpression.EVERY_MINUTE)

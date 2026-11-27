@@ -199,6 +199,64 @@ export class SettingsBackupService {
     };
   }
 
+  async cleanupOldBackups(keepDays = 3, requestedBy = 'admin.desktop') {
+    if (this.isBackupOrRestoreRunning) {
+      throw new BadRequestException(
+        'Hệ thống đang chạy backup/restore khác. Vui lòng thử lại sau.',
+      );
+    }
+
+    const normalizedKeepDays = this.normalizeRetentionDays(keepDays);
+    const requestedByNormalized = this.normalizeRequestedBy(requestedBy);
+    const settings = await this.loadBackupSettingsSnapshot();
+    await this.ensureBackupDirectoryExists(settings.directory);
+
+    const files = await fs.readdir(settings.directory, { withFileTypes: true });
+    const cutoff = Date.now() - normalizedKeepDays * 24 * 60 * 60 * 1000;
+
+    let deletedCount = 0;
+    let keptCount = 0;
+    let freedBytes = 0;
+
+    for (const entry of files) {
+      if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.json')) {
+        continue;
+      }
+
+      const fullPath = path.join(settings.directory, entry.name);
+      try {
+        const stat = await fs.stat(fullPath);
+        if (stat.mtimeMs < cutoff) {
+          await fs.unlink(fullPath);
+          deletedCount += 1;
+          freedBytes += stat.size;
+        } else {
+          keptCount += 1;
+        }
+      } catch {
+        // ignore single-file cleanup errors
+      }
+    }
+
+    await this.logEvent('backup.cleaned', {
+      requestedBy: requestedByNormalized,
+      keepDays: normalizedKeepDays,
+      directory: settings.directory,
+      deletedCount,
+      keptCount,
+      freedBytes,
+    });
+
+    return {
+      ok: true,
+      directory: settings.directory,
+      keepDays: normalizedKeepDays,
+      deletedCount,
+      keptCount,
+      freedBytes,
+    };
+  }
+
   async getBackupFileForDownload(fileName: string): Promise<{
     directory: string;
     fileName: string;

@@ -27,6 +27,8 @@ const CLIENT_MEMBER_WITHDRAW_ENABLED_KEY = '__CLIENT_MEMBER_WITHDRAW_ENABLED__';
 const DEFAULT_MEMBER_WITHDRAW_ENABLED = true;
 const CLIENT_MEMBER_TOPUP_REQUEST_ENABLED_KEY = '__CLIENT_MEMBER_TOPUP_REQUEST_ENABLED__';
 const DEFAULT_MEMBER_TOPUP_REQUEST_ENABLED = true;
+const CLIENT_AUTO_APPROVE_MEMBER_TOPUP_KEY = '__CLIENT_AUTO_APPROVE_MEMBER_TOPUP__';
+const DEFAULT_AUTO_APPROVE_MEMBER_TOPUP = false;
 const MEMBER_WITHDRAW_REQUEST_EVENT_TYPE = 'member.withdraw.requested';
 const MEMBER_TOPUP_REQUEST_EVENT_TYPE = 'member.topup.requested';
 
@@ -768,6 +770,19 @@ export class MemberFinancialService {
     });
 
     const requestItem = this.toTopupRequestItem(requestEvent.id, requestPayload);
+
+    const autoApprove = await this.getAutoApproveMemberTopupEnabled();
+    if (autoApprove) {
+      const approved = await this.approveTopupRequest(requestEvent.id, {
+        approvedBy: 'system.auto_approve',
+      });
+      return {
+        request: approved,
+        status: 'APPROVED',
+        message: 'Đã tự động duyệt và cộng tiền vào tài khoản hội viên',
+      };
+    }
+
     this.realtime.emitToAll('member.topup.requested', requestItem);
 
     // Send Web Push to awake sleeping/screen-off mobile devices
@@ -1587,6 +1602,28 @@ export class MemberFinancialService {
     }
 
     return DEFAULT_MEMBER_TOPUP_REQUEST_ENABLED;
+  }
+
+  private async getAutoApproveMemberTopupEnabled(): Promise<boolean> {
+    const setting = await this.prisma.appSetting.findUnique({
+      where: { key: CLIENT_AUTO_APPROVE_MEMBER_TOPUP_KEY },
+      select: { value: true },
+    });
+
+    if (!setting?.value) {
+      return DEFAULT_AUTO_APPROVE_MEMBER_TOPUP;
+    }
+
+    const normalized = setting.value.trim().toLowerCase();
+    if (normalized === 'true') {
+      return true;
+    }
+
+    if (normalized === 'false') {
+      return false;
+    }
+
+    return DEFAULT_AUTO_APPROVE_MEMBER_TOPUP;
   }
 
 }

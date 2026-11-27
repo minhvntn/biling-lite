@@ -15,6 +15,51 @@ namespace Server.Admin.App;
 
 public partial class MainWindow : Window
 {
+    private List<ServiceItemRow> _allServiceItemRows = new();
+
+    private void ApplyServiceItemsFilter()
+    {
+        var query = ServiceSearchTextBox?.Text?.Trim() ?? string.Empty;
+        IEnumerable<ServiceItemRow> filtered = _allServiceItemRows;
+
+        if (!string.Equals(_currentSelectedServiceCategory, "Tất cả dịch vụ", StringComparison.Ordinal))
+        {
+            filtered = filtered.Where(x => x.Category == _currentSelectedServiceCategory);
+        }
+
+        if (!string.IsNullOrWhiteSpace(query))
+        {
+            filtered = filtered.Where(x =>
+                x.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                x.Category.Contains(query, StringComparison.OrdinalIgnoreCase));
+        }
+
+        var selectedId = _selectedServiceItemId ?? (ServiceItemsDataGrid.SelectedItem as ServiceItemRow)?.Id;
+        var filteredList = filtered.ToList();
+
+        _serviceItemRows.Clear();
+        foreach (var row in filteredList)
+        {
+            _serviceItemRows.Add(row);
+        }
+
+        if (!string.IsNullOrWhiteSpace(selectedId))
+        {
+            var selected = _serviceItemRows.FirstOrDefault(x => x.Id == selectedId);
+            if (selected is not null && !ReferenceEquals(ServiceItemsDataGrid.SelectedItem, selected))
+            {
+                ServiceItemsDataGrid.SelectedItem = selected;
+            }
+        }
+
+        if (ServiceInfoTextBlock is not null)
+        {
+            ServiceInfoTextBlock.Text = string.IsNullOrWhiteSpace(query)
+                ? $"Đã tải {filteredList.Count} / {_allServiceItemRows.Count} dịch vụ."
+                : $"Tìm thấy {filteredList.Count} / {_allServiceItemRows.Count} dịch vụ.";
+        }
+    }
+
     private async Task RefreshServiceItemsAsync()
     {
         try
@@ -55,30 +100,8 @@ public partial class MainWindow : Window
                 _serviceCategoryRows[0].IsSelected = true;
             }
 
-            IEnumerable<ServiceItemRow> filtered = allMapped;
-            if (_currentSelectedServiceCategory != "Tất cả dịch vụ")
-            {
-                filtered = allMapped.Where(x => x.Category == _currentSelectedServiceCategory);
-            }
-
-            _serviceItemRows.Clear();
-            foreach (var row in filtered)
-            {
-                _serviceItemRows.Add(row);
-            }
-
-            if (!string.IsNullOrWhiteSpace(selectedId))
-            {
-                var selected = _serviceItemRows.FirstOrDefault(x => x.Id == selectedId);
-                if (selected is not null)
-                {
-                    if (!ReferenceEquals(ServiceItemsDataGrid.SelectedItem, selected))
-                    {
-                        ServiceItemsDataGrid.SelectedItem = selected;
-                    }
-                    _selectedServiceItemId = selected.Id;
-                }
-            }
+            _allServiceItemRows = allMapped;
+            ApplyServiceItemsFilter();
 
             var activeCount = allMapped.Count(x => x.IsActive);
             var inactiveCount = allMapped.Count(x => !x.IsActive);
@@ -88,8 +111,6 @@ public partial class MainWindow : Window
             StatsActiveCountTextBlock.Text = activeCount.ToString();
             StatsInactiveCountTextBlock.Text = inactiveCount.ToString();
             StatsLastUpdatedTextBlock.Text = lastUpdated;
-
-            ServiceInfoTextBlock.Text = $"Đã tải {allMapped.Count} dịch vụ.";
 
             await FetchServiceStatsAsync();
         }
@@ -158,6 +179,19 @@ public partial class MainWindow : Window
                         DotColor = colors[i % colors.Length]
                     });
                 }
+            }
+
+            if (ServiceCategoryRevenueEmptyTextBlock is not null)
+            {
+                ServiceCategoryRevenueEmptyTextBlock.Visibility = _servicesTabCategoryRevenueRows.Count == 0
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+            }
+            if (TopServiceSellingEmptyTextBlock is not null)
+            {
+                TopServiceSellingEmptyTextBlock.Visibility = _servicesTabTopServiceRows.Count == 0
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
             }
         }
         catch { }
@@ -1859,7 +1893,13 @@ public partial class MainWindow : Window
 
     private void FilterServiceItemsTextBox_TextChanged(object sender, TextChangedEventArgs e)
     {
-        // Not used anymore in the new layout, but keeping to avoid missing references
+        if (ServiceSearchPlaceholderTextBlock is not null && ServiceSearchTextBox is not null)
+        {
+            ServiceSearchPlaceholderTextBlock.Visibility = string.IsNullOrEmpty(ServiceSearchTextBox.Text)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+        ApplyServiceItemsFilter();
     }
 
     private void ServiceCategoryListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -1874,7 +1914,14 @@ public partial class MainWindow : Window
                 item.IsSelected = item.Name == _currentSelectedServiceCategory;
             }
 
-            _ = RefreshServiceItemsAsync();
+            if (_allServiceItemRows.Count > 0)
+            {
+                ApplyServiceItemsFilter();
+            }
+            else
+            {
+                _ = RefreshServiceItemsAsync();
+            }
         }
     }
 

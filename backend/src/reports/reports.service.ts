@@ -3034,5 +3034,763 @@ export class ReportsService implements OnModuleInit {
 
     return text;
   }
+
+  async logAppServerError(body: {
+    title?: string;
+    message?: string;
+    source?: string;
+    severity?: string;
+  }) {
+    const title = (body?.title ?? 'Lỗi ứng dụng Server Admin').trim().slice(0, 180);
+    const message = (body?.message ?? '').trim().slice(0, 600);
+    const appSource = (body?.source ?? 'Server.Admin.App').trim().slice(0, 80);
+
+    await this.prisma.eventLog.create({
+      data: {
+        source: EventSource.ADMIN,
+        eventType: 'server.app.error',
+        payload: {
+          title,
+          message,
+          appSource,
+          severity: body?.severity ?? 'HIGH',
+        },
+      },
+    });
+
+    return { ok: true };
+  }
+
+  async getAnomalyAlerts(params?: {
+    days?: string;
+    category?: string;
+    severity?: string;
+    search?: string;
+    limit?: string;
+  }) {
+    const parsedDays = Number(params?.days ?? 7);
+    const days = Number.isFinite(parsedDays)
+      ? Math.max(1, Math.min(90, Math.floor(parsedDays)))
+      : 7;
+    const parsedLimit = Number(params?.limit ?? 200);
+    const limit = Number.isFinite(parsedLimit)
+      ? Math.max(20, Math.min(500, Math.floor(parsedLimit)))
+      : 200;
+
+    const categoryFilter = (params?.category ?? 'ALL').trim().toUpperCase();
+    const severityFilter = (params?.severity ?? 'ALL').trim().toUpperCase();
+    const searchFilter = (params?.search ?? '').trim().toLowerCase();
+
+    const now = new Date();
+    const since = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
+
+    const [transactions, serviceOrders, sessions, events, lastBackupEvent] =
+      await Promise.all([
+        this.prisma.memberTransaction.findMany({
+          where: {
+            type: { in: ['TOPUP', 'ADJUSTMENT'] },
+            createdAt: { gte: since },
+          },
+          include: {
+            member: {
+              select: {
+                id: true,
+                username: true,
+                fullName: true,
+              },
+            },
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 2000,
+        }),
+        this.prisma.pcServiceOrder.findMany({
+          where: {
+            createdAt: { gte: since },
+          },
+          include: {
+            pc: {
+              select: {
+                id: true,
+                name: true,
+                agentId: true,
+              },
+            },
+            serviceItem: {
+              select: {
+                name: true,
+              },
+            },
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 1000,
+        }),
+        this.prisma.session.findMany({
+          where: {
+            OR: [
+              { status: 'ACTIVE' },
+              { status: 'CLOSED', endedAt: { gte: since } },
+            ],
+          },
+          include: {
+            pc: {
+              select: {
+                id: true,
+                name: true,
+                agentId: true,
+              },
+            },
+          },
+          orderBy: { startedAt: 'desc' },
+          take: 1000,
+        }),
+        this.prisma.eventLog.findMany({
+          where: {
+            createdAt: { gte: since },
+            eventType: {
+              notIn: [
+                ReportsService.WEBSITE_VISIT_EVENT_TYPE,
+                ReportsService.WEBSITE_LOG_SETTINGS_EVENT_TYPE,
+              ],
+            },
+          },
+          include: {
+            pc: {
+              select: {
+                id: true,
+                name: true,
+                agentId: true,
+              },
+            },
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 3000,
+        }),
+        this.prisma.eventLog.findFirst({
+          where: {
+            eventType: 'backup.created',
+          },
+          orderBy: { createdAt: 'desc' },
+          select: { createdAt: true },
+        }),
+      ]);
+
+    const topups = transactions.filter((t) => t.type === 'TOPUP');
+    const adjustments = transactions.filter((t) => {
+      if (t.type !== 'ADJUSTMENT') return false;
+      const absAmount = Math.abs(Number(t.amountDelta ?? 0));
+      if (absAmount < 1000) return false; // skip 0đ loyalty ticks & tiny playtime ticks
+      const actor = (t.createdBy ?? '').trim().toLowerCase();
+      if (
+        actor.startsWith('client.session') ||
+        actor.startsWith('system.') ||
+        actor.startsWith('loyalty') ||
+        actor.includes('gcafe')
+      ) {
+        return false;
+      }
+      const lowerNote = (t.note ?? '').trim().toLowerCase();
+      if (
+        lowerNote.includes('tiền giờ') ||
+        lowerNote.includes('tien gio') ||
+        lowerNote.includes('giờ chơi') ||
+        lowerNote.includes('gio choi') ||
+        lowerNote.includes('tích lũy') ||
+        lowerNote.includes('tich luy') ||
+        lowerNote.includes('gcafe')
+      ) {
+        return false;
+      }
+      return true;
+    });
+
+    type AlertSeverity = 'CRITICAL' | 'HIGH' | 'MEDIUM';
+    type AlertCategory =
+      | 'TOPUP'
+      | 'FINANCE_FRAUD'
+      | 'LOGIN_CHURN'
+      | 'LONG_PLAY'
+      | 'PC_STABILITY'
+      | 'CONFIG_CHANGE'
+      | 'SECURITY'
+      | 'SERVER_ERROR';
+
+    const alerts: Array<{
+      id: string;
+      createdAt: string;
+      severity: AlertSeverity;
+      category: AlertCategory;
+      categoryLabel: string;
+      title: string;
+      target: string;
+      details: string;
+      source: string;
+    }> = [];
+
+    // 1. High-value topups (>= 20,000 VND)
+    for (const tx of topups) {
+      const amount = Number(tx.amountDelta ?? 0);
+      if (amount < 20000) continue;
+      const username = tx.member?.username ?? 'Hội viên';
+      const severity: AlertSeverity = amount >= 100000 ? 'CRITICAL' : 'HIGH';
+      const actor = (tx.createdBy ?? '').trim();
+      const channelLabel =
+        actor === 'system.auto_approve'
+          ? 'Tự duyệt máy trạm'
+          : actor.startsWith('client.')
+            ? 'Yêu cầu từ máy trạm'
+            : 'Quầy / Admin';
+      alerts.push({
+        id: `topup-high-${tx.id}`,
+        createdAt: tx.createdAt.toISOString(),
+        severity,
+        category: 'TOPUP',
+        categoryLabel: 'Nạp tiền cao',
+        title: `Nạp tiền mệnh giá cao: +${amount.toLocaleString('en-US')} VND`,
+        target: `Hội viên ${username}`,
+        details: `${channelLabel}${tx.note ? ` • ${tx.note}` : ''}`,
+        source: 'Tài chính',
+      });
+    }
+
+    // 2. Rapid topups (>= 3 topups in 15 minutes for same member)
+    const topupsByMember = new Map<string, typeof topups>();
+    for (const tx of topups) {
+      const key = tx.memberId;
+      const list = topupsByMember.get(key) ?? [];
+      list.push(tx);
+      topupsByMember.set(key, list);
+    }
+
+    for (const [memberId, list] of topupsByMember.entries()) {
+      const sorted = [...list].sort(
+        (a, b) => a.createdAt.getTime() - b.createdAt.getTime(),
+      );
+      let windowStart = 0;
+      let lastAlertEndMs = 0;
+      for (let i = 0; i < sorted.length; i++) {
+        while (
+          sorted[i].createdAt.getTime() -
+            sorted[windowStart].createdAt.getTime() >
+          15 * 60 * 1000
+        ) {
+          windowStart++;
+        }
+        const count = i - windowStart + 1;
+        if (count >= 3 && sorted[i].createdAt.getTime() - lastAlertEndMs > 15 * 60 * 1000) {
+          const slice = sorted.slice(windowStart, i + 1);
+          const totalBurst = slice.reduce(
+            (sum, item) => sum + Number(item.amountDelta ?? 0),
+            0,
+          );
+          const spanMinutes = Math.max(
+            1,
+            Math.round(
+              (sorted[i].createdAt.getTime() -
+                sorted[windowStart].createdAt.getTime()) /
+                60_000,
+            ),
+          );
+          const username = sorted[i].member?.username ?? memberId;
+          alerts.push({
+            id: `topup-rapid-${memberId}-${sorted[i].createdAt.getTime()}`,
+            createdAt: sorted[i].createdAt.toISOString(),
+            severity: count >= 5 ? 'CRITICAL' : 'HIGH',
+            category: 'TOPUP',
+            categoryLabel: 'Nạp liên tục',
+            title: `Nạp tiền liên tục ${count} lần trong ${spanMinutes} phút`,
+            target: `Hội viên ${username}`,
+            details: `Tổng cộng +${totalBurst.toLocaleString('en-US')} VND trong ${count} giao dịch liên tiếp.`,
+            source: 'Tài chính',
+          });
+          lastAlertEndMs = sorted[i].createdAt.getTime();
+        }
+      }
+    }
+
+    // 3. Rapid login/logout churn (>= 4 login/logout events in 15 minutes)
+    const authEventsByKey = new Map<
+      string,
+      Array<{ at: Date; username: string; pcName: string; eventType: string }>
+    >();
+    for (const ev of events) {
+      if (
+        ev.eventType !== 'member.login' &&
+        ev.eventType !== 'member.logout' &&
+        ev.eventType !== 'member.pc.presence'
+      ) {
+        continue;
+      }
+      const p = this.asRecord(ev.payload) ?? {};
+      const username =
+        (typeof p.username === 'string' && p.username.trim()) ||
+        (typeof p.memberUsername === 'string' && p.memberUsername.trim()) ||
+        '';
+      if (!username) continue;
+      const pcName = ev.pc ? `${ev.pc.name} (${ev.pc.agentId})` : 'Máy trạm';
+      const key = username.toLowerCase();
+      const list = authEventsByKey.get(key) ?? [];
+      list.push({ at: ev.createdAt, username, pcName, eventType: ev.eventType });
+      authEventsByKey.set(key, list);
+    }
+
+    for (const [key, list] of authEventsByKey.entries()) {
+      const sorted = [...list].sort((a, b) => a.at.getTime() - b.at.getTime());
+      let windowStart = 0;
+      let lastAlertEndMs = 0;
+      for (let i = 0; i < sorted.length; i++) {
+        while (
+          sorted[i].at.getTime() - sorted[windowStart].at.getTime() >
+          15 * 60 * 1000
+        ) {
+          windowStart++;
+        }
+        const count = i - windowStart + 1;
+        if (count >= 4 && sorted[i].at.getTime() - lastAlertEndMs > 15 * 60 * 1000) {
+          const spanMinutes = Math.max(
+            1,
+            Math.round(
+              (sorted[i].at.getTime() - sorted[windowStart].at.getTime()) /
+                60_000,
+            ),
+          );
+          alerts.push({
+            id: `auth-churn-${key}-${sorted[i].at.getTime()}`,
+            createdAt: sorted[i].at.toISOString(),
+            severity: count >= 8 ? 'HIGH' : 'MEDIUM',
+            category: 'LOGIN_CHURN',
+            categoryLabel: 'Đăng nhập/xuất',
+            title: `Đăng nhập / đăng xuất liên tục (${count} lượt / ${spanMinutes} phút)`,
+            target: `Hội viên ${sorted[i].username} • ${sorted[i].pcName}`,
+            details: `Phát hiện tần suất đăng nhập/đăng xuất bất thường trong khoảng thời gian ngắn.`,
+            source: 'Hành vi',
+          });
+          lastAlertEndMs = sorted[i].at.getTime();
+        }
+      }
+    }
+
+    // 4. Long continuous play sessions (>= 4 hours without break)
+    for (const s of sessions) {
+      const endMs = s.endedAt ? s.endedAt.getTime() : now.getTime();
+      const durationSeconds =
+        s.durationSeconds !== null && s.durationSeconds !== undefined && s.endedAt
+          ? Math.max(0, s.durationSeconds)
+          : Math.max(0, Math.floor((endMs - s.startedAt.getTime()) / 1000));
+      const totalMinutes = Math.floor(durationSeconds / 60);
+      if (totalMinutes < 240) continue; // < 4 hours
+
+      const hours = Math.floor(totalMinutes / 60);
+      const mins = totalMinutes % 60;
+      const pcName = s.pc ? `${s.pc.name} (${s.pc.agentId})` : 'Máy trạm';
+      const isOngoing = s.status === 'ACTIVE';
+      alerts.push({
+        id: `long-play-${s.id}`,
+        createdAt: (s.endedAt ?? now).toISOString(),
+        severity: totalMinutes >= 480 ? 'HIGH' : 'MEDIUM',
+        category: 'LONG_PLAY',
+        categoryLabel: 'Chơi quá giờ',
+        title: isOngoing
+          ? `Đang chơi liên tục ${hours}g ${mins}p chưa nghỉ`
+          : `Phiên chơi kéo dài ${hours}g ${mins}p không nghỉ`,
+        target: pcName,
+        details: isOngoing
+          ? `Bắt đầu từ ${s.startedAt.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })} — phiên vẫn đang hoạt động.`
+          : `Phiên kéo dài ${totalMinutes} phút liên tục.`,
+        source: 'Sức khỏe / Phiên',
+      });
+    }
+
+    // 5. Security / Attack / Suspicious events & 6. Server / App Errors
+    for (const ev of events) {
+      const t = ev.eventType.toLowerCase();
+      const p = this.asRecord(ev.payload) ?? {};
+      const pcName = ev.pc ? `${ev.pc.name} (${ev.pc.agentId})` : 'Server';
+
+      if (
+        t === 'security.attack' ||
+        t.includes('bruteforce') ||
+        t.includes('unauthorized') ||
+        t.includes('rate_limit') ||
+        t === 'auth.login.failed' ||
+        t === 'member.login.failed'
+      ) {
+        const ip = typeof p.ip === 'string' ? p.ip : '';
+        const path = typeof p.path === 'string' ? p.path : '';
+        const hits = typeof p.hitCountInMinute === 'number' ? p.hitCountInMinute : 0;
+        const msg = typeof p.message === 'string' ? p.message : '';
+        alerts.push({
+          id: `sec-${ev.id}`,
+          createdAt: ev.createdAt.toISOString(),
+          severity: t === 'security.attack' || hits >= 5 ? 'CRITICAL' : 'HIGH',
+          category: 'SECURITY',
+          categoryLabel: 'Bảo mật / Tấn công',
+          title:
+            t === 'security.attack'
+              ? `Nghi vấn tấn công / truy cập trái phép (${hits || 1} lần/phút)`
+              : `Cảnh báo bảo mật: ${ev.eventType}`,
+          target: ip ? `IP ${ip}` : pcName,
+          details: [path ? `Đường dẫn: ${path}` : '', msg]
+            .filter(Boolean)
+            .join(' • ') || 'Phát hiện truy cập bất thường hoặc sai khóa xác thực.',
+          source: 'Bảo mật',
+        });
+        continue;
+      }
+
+      if (
+        t === 'server.error' ||
+        t === 'server.app.error' ||
+        t === 'backup.failed' ||
+        t === 'command.failed' ||
+        t.endsWith('.failed') ||
+        t.endsWith('.error')
+      ) {
+        const path = typeof p.path === 'string' ? p.path : '';
+        const statusCode =
+          typeof p.statusCode === 'number' ? `HTTP ${p.statusCode}` : '';
+        const customTitle = typeof p.title === 'string' ? p.title : '';
+        const msg =
+          (typeof p.message === 'string' && p.message) ||
+          (typeof p.error === 'string' && p.error) ||
+          (typeof p.reason === 'string' && p.reason) ||
+          '';
+
+        alerts.push({
+          id: `err-${ev.id}`,
+          createdAt: ev.createdAt.toISOString(),
+          severity:
+            t === 'server.error' || t === 'server.app.error'
+              ? 'CRITICAL'
+              : 'HIGH',
+          category: 'SERVER_ERROR',
+          categoryLabel: 'Lỗi App Server',
+          title:
+            customTitle ||
+            (t === 'backup.failed'
+              ? 'Sao lưu dữ liệu thất bại'
+              : t === 'command.failed'
+                ? 'Thực thi lệnh máy trạm thất bại'
+                : `Lỗi hệ thống ${statusCode || ev.eventType}`),
+          target:
+            typeof p.appSource === 'string' && p.appSource
+              ? p.appSource
+              : pcName,
+          details:
+            [statusCode, path, msg].filter(Boolean).join(' • ') ||
+            `Sự kiện lỗi: ${ev.eventType}`,
+          source: t === 'server.app.error' ? 'Server App' : 'Backend',
+        });
+      }
+    }
+
+    // 6. Anti-fraud: Large or rapid balance adjustments / withdrawals / transfers
+    const adjustmentsByMember = new Map<string, typeof adjustments>();
+    for (const tx of adjustments) {
+      const amount = Number(tx.amountDelta ?? 0);
+      const absAmount = Math.abs(amount);
+      const username = tx.member?.username ?? 'Hội viên';
+      const list = adjustmentsByMember.get(tx.memberId) ?? [];
+      list.push(tx);
+      adjustmentsByMember.set(tx.memberId, list);
+
+      if (absAmount >= 20000) {
+        const sign = amount < 0 ? '-' : '+';
+        const lowerNote = (tx.note ?? '').toLowerCase();
+        const actionLabel = lowerNote.includes('chuyen tien') || lowerNote.includes('chuyển tiền')
+          ? 'Chuyển tiền mệnh giá lớn'
+          : lowerNote.includes('rut') || lowerNote.includes('rút') || lowerNote.includes('hoan') || lowerNote.includes('hoàn')
+            ? 'Rút / Hoàn tiền mệnh giá lớn'
+            : 'Điều chỉnh số dư mệnh giá lớn';
+        alerts.push({
+          id: `adj-high-${tx.id}`,
+          createdAt: tx.createdAt.toISOString(),
+          severity: absAmount >= 100000 ? 'CRITICAL' : 'HIGH',
+          category: 'FINANCE_FRAUD',
+          categoryLabel: 'Chống thất thoát',
+          title: `${actionLabel}: ${sign}${absAmount.toLocaleString('en-US')} VND`,
+          target: `Hội viên ${username}`,
+          details: `${tx.createdBy || 'Admin'}${tx.note ? ` • ${tx.note}` : ''}`,
+          source: 'Tài chính',
+        });
+      }
+    }
+
+    for (const [memberId, list] of adjustmentsByMember.entries()) {
+      const sorted = [...list].sort(
+        (a, b) => a.createdAt.getTime() - b.createdAt.getTime(),
+      );
+      let windowStart = 0;
+      let lastAlertEndMs = 0;
+      for (let i = 0; i < sorted.length; i++) {
+        while (
+          sorted[i].createdAt.getTime() -
+            sorted[windowStart].createdAt.getTime() >
+          30 * 60 * 1000
+        ) {
+          windowStart++;
+        }
+        const count = i - windowStart + 1;
+        if (count >= 3 && sorted[i].createdAt.getTime() - lastAlertEndMs > 30 * 60 * 1000) {
+          const username = sorted[i].member?.username ?? memberId;
+          const totalAbs = sorted
+            .slice(windowStart, i + 1)
+            .reduce((sum, item) => sum + Math.abs(Number(item.amountDelta ?? 0)), 0);
+          alerts.push({
+            id: `adj-rapid-${memberId}-${sorted[i].createdAt.getTime()}`,
+            createdAt: sorted[i].createdAt.toISOString(),
+            severity: 'HIGH',
+            category: 'FINANCE_FRAUD',
+            categoryLabel: 'Chống thất thoát',
+            title: `Điều chỉnh / rút / chuyển tiền liên tục (${count} lần / 30 phút)`,
+            target: `Hội viên ${username}`,
+            details: `Tổng giá trị biến động ${totalAbs.toLocaleString('en-US')} VND trong ${count} giao dịch liên tiếp.`,
+            source: 'Tài chính',
+          });
+          lastAlertEndMs = sorted[i].createdAt.getTime();
+        }
+      }
+    }
+
+    // 7. Anti-fraud: High-value service orders on a PC (>= 50,000 VND within session / 2h window)
+    const serviceGroups = new Map<
+      string,
+      { pcName: string; total: number; count: number; latestAt: Date; items: string[] }
+    >();
+    for (const order of serviceOrders) {
+      const pcName = order.pc ? `${order.pc.name} (${order.pc.agentId})` : 'Máy trạm';
+      const bucketKey = order.sessionId
+        ? `sess:${order.sessionId}`
+        : `pc:${order.pcId}:${Math.floor(order.createdAt.getTime() / (2 * 60 * 60 * 1000))}`;
+      const g = serviceGroups.get(bucketKey) ?? {
+        pcName,
+        total: 0,
+        count: 0,
+        latestAt: order.createdAt,
+        items: [],
+      };
+      g.total += Number(order.lineTotal ?? 0);
+      g.count += Math.max(1, order.quantity);
+      if (order.createdAt > g.latestAt) g.latestAt = order.createdAt;
+      if (g.items.length < 4 && order.serviceItem?.name) {
+        g.items.push(`${order.serviceItem.name} x${order.quantity}`);
+      }
+      serviceGroups.set(bucketKey, g);
+    }
+    for (const [key, g] of serviceGroups.entries()) {
+      if (g.total < 50000) continue;
+      alerts.push({
+        id: `svc-high-${key}`,
+        createdAt: g.latestAt.toISOString(),
+        severity: g.total >= 150000 ? 'HIGH' : 'MEDIUM',
+        category: 'FINANCE_FRAUD',
+        categoryLabel: 'Dịch vụ cao',
+        title: `Gọi dịch vụ giá trị cao: ${g.total.toLocaleString('en-US')} VND`,
+        target: g.pcName,
+        details: `${g.count} món (${g.items.join(', ')}) — cần theo dõi thanh toán.`,
+        source: 'Dịch vụ',
+      });
+    }
+
+    // 8. Anti-fraud: Long Admin PC sessions (>= 30 minutes)
+    const adminPresenceByPc = new Map<string, number[]>();
+    for (const ev of events) {
+      if (ev.eventType.toLowerCase() !== 'admin.pc.presence' || !ev.pcId) continue;
+      const p = this.asRecord(ev.payload) ?? {};
+      if (p.isActive !== true) continue;
+      const list = adminPresenceByPc.get(ev.pcId) ?? [];
+      list.push(ev.createdAt.getTime());
+      adminPresenceByPc.set(ev.pcId, list);
+    }
+
+    for (const s of sessions) {
+      const presenceTimes = adminPresenceByPc.get(s.pcId);
+      if (!presenceTimes || presenceTimes.length === 0) continue;
+
+      const startMs = s.startedAt.getTime();
+      const endMs = s.endedAt ? s.endedAt.getTime() : now.getTime();
+      const isAdminSession = presenceTimes.some(
+        (tMs) => tMs >= startMs - 60_000 && tMs <= endMs + 5_000,
+      );
+      if (!isAdminSession) continue;
+
+      const durationSeconds =
+        s.durationSeconds !== null && s.durationSeconds !== undefined && s.endedAt
+          ? Math.max(0, s.durationSeconds)
+          : Math.max(0, Math.floor((endMs - startMs) / 1000));
+      const totalMinutes = Math.floor(durationSeconds / 60);
+      if (totalMinutes < 30) continue; // Ignore quick maintenance/test unlocks (< 30 mins)
+
+      const hours = Math.floor(totalMinutes / 60);
+      const mins = totalMinutes % 60;
+      const durationText = hours > 0 ? `${hours}g ${mins}p` : `${mins} phút`;
+      const pcName = s.pc ? `${s.pc.name} (${s.pc.agentId})` : 'Máy trạm';
+      const isOngoing = s.status === 'ACTIVE';
+
+      alerts.push({
+        id: `admin-long-${s.id}`,
+        createdAt: (s.endedAt ?? now).toISOString(),
+        severity: totalMinutes >= 120 ? 'HIGH' : 'MEDIUM',
+        category: 'FINANCE_FRAUD',
+        categoryLabel: 'Phiên Admin dài',
+        title: isOngoing
+          ? `Đang mở máy Admin liên tục ${durationText} (miễn phí)`
+          : `Phiên mở máy Admin kéo dài ${durationText} (miễn phí)`,
+        target: pcName,
+        details: isOngoing
+          ? `Bắt đầu từ ${s.startedAt.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })} — phiên Admin vẫn đang chạy.`
+          : `Phiên miễn phí kéo dài ${totalMinutes} phút — kiểm tra tránh thất thoát giờ chơi.`,
+        source: 'Kiểm soát nội bộ',
+      });
+    }
+
+    // 9. PC frequent disconnects & 10. Sensitive config changes
+    const offlineByPc = new Map<string, Array<{ at: Date; pcName: string }>>();
+    for (const ev of events) {
+      const t = ev.eventType.toLowerCase();
+      const p = this.asRecord(ev.payload) ?? {};
+      const pcName = ev.pc ? `${ev.pc.name} (${ev.pc.agentId})` : 'Máy trạm';
+
+      // PC abrupt disconnects
+      if (
+        t === 'session.closed.auto_offline' ||
+        t === 'session.preserved.offline_vip' ||
+        (t === 'pc.status.changed' &&
+          typeof p.to === 'string' &&
+          p.to.toUpperCase() === 'OFFLINE')
+      ) {
+        if (ev.pcId) {
+          const list = offlineByPc.get(ev.pcId) ?? [];
+          list.push({ at: ev.createdAt, pcName });
+          offlineByPc.set(ev.pcId, list);
+        }
+      }
+
+      // Sensitive config changes & restore
+      if (
+        t === 'backup.restored' ||
+        t.includes('password') ||
+        t.includes('pricing.') ||
+        t.includes('member.deleted') ||
+        t.includes('promotion.')
+      ) {
+        alerts.push({
+          id: `cfg-${ev.id}`,
+          createdAt: ev.createdAt.toISOString(),
+          severity: t === 'backup.restored' ? 'CRITICAL' : 'HIGH',
+          category: 'CONFIG_CHANGE',
+          categoryLabel: 'Cấu hình nhạy cảm',
+          title:
+            t === 'backup.restored'
+              ? 'Khôi phục cơ sở dữ liệu từ file backup'
+              : `Thay đổi cấu hình quan trọng (${ev.eventType})`,
+          target: pcName === 'Máy trạm' ? 'Hệ thống' : pcName,
+          details:
+            (typeof p.sourceFileName === 'string' && `File: ${p.sourceFileName}`) ||
+            (typeof p.requestedBy === 'string' && `Thực hiện bởi: ${p.requestedBy}`) ||
+            'Ghi nhận thay đổi cấu hình nhạy cảm cần chủ quán nắm thông tin.',
+          source: 'Hệ thống',
+        });
+      }
+    }
+
+    for (const [pcId, list] of offlineByPc.entries()) {
+      const sorted = [...list].sort((a, b) => a.at.getTime() - b.at.getTime());
+      let windowStart = 0;
+      let lastAlertEndMs = 0;
+      for (let i = 0; i < sorted.length; i++) {
+        while (
+          sorted[i].at.getTime() - sorted[windowStart].at.getTime() >
+          60 * 60 * 1000
+        ) {
+          windowStart++;
+        }
+        const count = i - windowStart + 1;
+        if (count >= 3 && sorted[i].at.getTime() - lastAlertEndMs > 60 * 60 * 1000) {
+          alerts.push({
+            id: `pc-drop-${pcId}-${sorted[i].at.getTime()}`,
+            createdAt: sorted[i].at.toISOString(),
+            severity: count >= 5 ? 'CRITICAL' : 'HIGH',
+            category: 'PC_STABILITY',
+            categoryLabel: 'Rớt máy liên tục',
+            title: `Máy trạm mất kết nối / tắt ngang ${count} lần trong 1 giờ`,
+            target: sorted[i].pcName,
+            details: 'Kiểm tra dây mạng LAN, nguồn điện hoặc khách tắt nóng / can thiệp app máy trạm.',
+            source: 'Máy trạm',
+          });
+          lastAlertEndMs = sorted[i].at.getTime();
+        }
+      }
+    }
+
+    // 11. Stale backup alert (> 48h without successful backup)
+    if (
+      !lastBackupEvent ||
+      now.getTime() - lastBackupEvent.createdAt.getTime() > 48 * 60 * 60 * 1000
+    ) {
+      const hoursAgo = lastBackupEvent
+        ? Math.floor((now.getTime() - lastBackupEvent.createdAt.getTime()) / (60 * 60 * 1000))
+        : null;
+      alerts.push({
+        id: 'backup-stale-check',
+        createdAt: now.toISOString(),
+        severity: 'HIGH',
+        category: 'SERVER_ERROR',
+        categoryLabel: 'Thiếu Backup',
+        title: hoursAgo
+          ? `Đã ${hoursAgo} giờ chưa có bản Backup thành công`
+          : 'Chưa có bản Backup dữ liệu nào được ghi nhận',
+        target: 'Cơ sở dữ liệu',
+        details: 'Khuyến nghị kiểm tra lại mục Cài đặt → Backup để đảm bảo an toàn dữ liệu phòng máy.',
+        source: 'Hệ thống',
+      });
+    }
+
+    // Sort newest first
+    alerts.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+    const summary = {
+      total: alerts.length,
+      critical: alerts.filter((a) => a.severity === 'CRITICAL').length,
+      high: alerts.filter((a) => a.severity === 'HIGH').length,
+      medium: alerts.filter((a) => a.severity === 'MEDIUM').length,
+      topupAlerts: alerts.filter(
+        (a) => a.category === 'TOPUP' || a.category === 'FINANCE_FRAUD',
+      ).length,
+      securityAlerts: alerts.filter(
+        (a) => a.category === 'SECURITY' || a.category === 'CONFIG_CHANGE',
+      ).length,
+      serverErrorAlerts: alerts.filter(
+        (a) => a.category === 'SERVER_ERROR' || a.category === 'PC_STABILITY',
+      ).length,
+      behaviorAlerts: alerts.filter(
+        (a) => a.category === 'LOGIN_CHURN' || a.category === 'LONG_PLAY',
+      ).length,
+    };
+
+    const filtered = alerts.filter((item) => {
+      if (categoryFilter !== 'ALL' && item.category !== categoryFilter) {
+        return false;
+      }
+      if (severityFilter !== 'ALL' && item.severity !== severityFilter) {
+        return false;
+      }
+      if (searchFilter) {
+        const hay =
+          `${item.title} ${item.target} ${item.details} ${item.categoryLabel} ${item.source}`.toLowerCase();
+        if (!hay.includes(searchFilter)) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    return {
+      days,
+      summary,
+      total: filtered.length,
+      items: filtered.slice(0, limit),
+      serverTime: now.toISOString(),
+    };
+  }
 }
 

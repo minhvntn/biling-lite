@@ -6,6 +6,8 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { AppModule } from './app.module';
 import { ApiKeyGuard } from './auth/api-key.guard';
+import { AlertExceptionFilter } from './common/alert-exception.filter';
+import { PrismaService } from './prisma/prisma.service';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
@@ -19,6 +21,7 @@ async function bootstrap() {
     }),
   );
   app.useGlobalGuards(new ApiKeyGuard());
+  app.useGlobalFilters(new AlertExceptionFilter(app.get(PrismaService)));
   app.setGlobalPrefix('api/v1');
   app.enableCors({
     origin: true,

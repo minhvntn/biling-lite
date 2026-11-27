@@ -278,7 +278,11 @@ export class PcsService implements OnModuleInit {
         let activeMemberBase = null;
         let activeGuest = null;
 
-        if (activeSession && activeUserFromLatest) {
+        if (
+          activeSession &&
+          activeUserFromLatest &&
+          !(activeAdmin && activeUserFromLatest.latestKind === 'ADMIN')
+        ) {
           if (activeUserFromLatest.member) {
             activeMemberBase = activeUserFromLatest.member;
           } else if (activeUserFromLatest.guest) {

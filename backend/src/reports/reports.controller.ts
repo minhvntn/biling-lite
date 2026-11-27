@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Put, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Post, Put, Query } from '@nestjs/common';
 import { ReportsService } from './reports.service';
 
 @Controller('reports')
@@ -90,6 +90,36 @@ export class ReportsController {
   @Delete('events/system')
   async clearSystemEvents() {
     return this.reportsService.clearSystemEvents();
+  }
+
+  @Get('alerts')
+  async getAnomalyAlerts(
+    @Query('days') days?: string,
+    @Query('category') category?: string,
+    @Query('severity') severity?: string,
+    @Query('search') search?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.reportsService.getAnomalyAlerts({
+      days,
+      category,
+      severity,
+      search,
+      limit,
+    });
+  }
+
+  @Post('alerts/server-error')
+  async logAppServerError(
+    @Body()
+    body: {
+      title?: string;
+      message?: string;
+      source?: string;
+      severity?: string;
+    },
+  ) {
+    return this.reportsService.logAppServerError(body);
   }
 
   @Get('pc-analytics')

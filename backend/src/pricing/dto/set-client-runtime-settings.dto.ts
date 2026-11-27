@@ -40,6 +40,11 @@ export class SetClientRuntimeSettingsDto {
   @IsOptional()
   @Type(() => Boolean)
   @IsBoolean()
+  autoApproveMemberTopup?: boolean;
+
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
   allowClientSystemTab?: boolean;
 
   @IsOptional()

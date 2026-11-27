@@ -392,6 +392,8 @@ public partial class MainWindow : Window
             _screenMonitorTimer.Tick += ScreenMonitorTimer_Tick;
             UpdateScreenMonitorTimerState();
 
+            SyncCachedMainTabContent(MainTabControl.SelectedItem as TabItem);
+
             _systemLogsTimer.Interval = TimeSpan.FromSeconds(Math.Max(3, _settings.MachineRefreshSeconds));
             _systemLogsTimer.Tick += SystemLogsTimer_Tick;
             _systemLogsTimer.Start();
@@ -904,6 +906,59 @@ public partial class MainWindow : Window
         MainTabControl.SelectedItem = targetTab;
     }
 
+    private readonly Dictionary<TabItem, UIElement> _cachedMainTabContents = new();
+    private readonly Dictionary<TabItem, DateTime> _lastMainTabRefreshUtc = new();
+    private static readonly TimeSpan MainTabRefreshCooldown = TimeSpan.FromSeconds(10);
+
+    private void SyncCachedMainTabContent(TabItem? selectedTab)
+    {
+        if (MainTabControl is null || selectedTab is null)
+        {
+            return;
+        }
+
+        if (MainTabControl.Template is null)
+        {
+            MainTabControl.ApplyTemplate();
+        }
+
+        if (MainTabControl.Template?.FindName("CachedTabContentHost", MainTabControl) is not Grid hostGrid)
+        {
+            return;
+        }
+
+        if (!_cachedMainTabContents.TryGetValue(selectedTab, out var cachedElement))
+        {
+            if (selectedTab.Content is UIElement contentElement)
+            {
+                selectedTab.Content = null;
+                _cachedMainTabContents[selectedTab] = contentElement;
+                hostGrid.Children.Add(contentElement);
+                cachedElement = contentElement;
+            }
+        }
+
+        foreach (var kvp in _cachedMainTabContents)
+        {
+            kvp.Value.Visibility = ReferenceEquals(kvp.Key, selectedTab)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+    }
+
+    private bool ShouldRefreshMainTabOnSwitch(TabItem tabItem)
+    {
+        var nowUtc = DateTime.UtcNow;
+        if (_lastMainTabRefreshUtc.TryGetValue(tabItem, out var lastRefreshUtc) &&
+            (nowUtc - lastRefreshUtc) < MainTabRefreshCooldown)
+        {
+            return false;
+        }
+
+        _lastMainTabRefreshUtc[tabItem] = nowUtc;
+        return true;
+    }
+
     private async void MainTabControl_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!IsLoaded)
@@ -915,6 +970,17 @@ public partial class MainWindow : Window
         {
             if (MainTabControl.SelectedItem is TabItem tabItem)
             {
+                SyncCachedMainTabContent(tabItem);
+                UpdateScreenMonitorTimerState(triggerImmediate: IsMachinesTabActive());
+
+                if (!ShouldRefreshMainTabOnSwitch(tabItem))
+                {
+                    return;
+                }
+
+                // Yield once so the newly selected tab renders immediately before network calls start.
+                await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+
                 if (tabItem == StatisticsTabItem)
                 {
                     await RefreshStatisticsAsync();
@@ -935,12 +1001,10 @@ public partial class MainWindow : Window
                 else if (tabItem == WorkstationsTab)
                 {
                     await RefreshMachinesAsync();
-                    _ = Task.Run(TrimProcessMemory);
                 }
                 else if (tabItem == MembersTab)
                 {
                     await RefreshMembersAsync();
-                    _ = Task.Run(TrimProcessMemory);
                 }
                 else
                 {
@@ -958,12 +1022,10 @@ public partial class MainWindow : Window
                     {
                         case "Máy trạm":
                             await RefreshMachinesAsync();
-                            _ = Task.Run(TrimProcessMemory);
                             break;
                         case "Tài khoản":
                         case "Hội viên":
                             await RefreshMembersAsync();
-                            _ = Task.Run(TrimProcessMemory);
                             break;
                         case "Nhóm máy":
                             await RefreshGroupsAsync();
@@ -974,8 +1036,6 @@ public partial class MainWindow : Window
                     }
                 }
             }
-
-            UpdateScreenMonitorTimerState(triggerImmediate: IsMachinesTabActive());
         }
         else if (e.Source == LogsTabControl)
         {
@@ -1024,6 +1084,10 @@ public partial class MainWindow : Window
             {
                 await LoadWebsiteLogSettingsAsync();
                 await RefreshWebsiteLogsAsync();
+            }
+            else if (subTab == AlertLogsTabItem)
+            {
+                await RefreshAlertLogsAsync();
             }
         }
     }
@@ -1206,6 +1270,11 @@ public partial class MainWindow : Window
     private bool IsWebsiteLogsTabActive()
     {
         return IsLoaded && MainTabControl.SelectedItem == LogsTabItem && LogsTabControl.SelectedItem == WebsiteLogsTabItem;
+    }
+
+    private bool IsAlertLogsTabActive()
+    {
+        return IsLoaded && MainTabControl.SelectedItem == LogsTabItem && LogsTabControl.SelectedItem == AlertLogsTabItem;
     }
 
     private static bool IsCacheValid(DateTime cachedAtUtc, int ttlSeconds)

@@ -2209,10 +2209,10 @@ private parseLoyaltyRateSetting(
       const now = Date.now();
       const lastToggleAt = MemberGamificationService.promoToggleCooldownMap.get(memberId) ?? 0;
       const elapsedMs = now - lastToggleAt;
-      if (elapsedMs < 60_000) {
-        const waitSec = Math.max(1, Math.ceil((60_000 - elapsedMs) / 1000));
+      if (elapsedMs < 30_000) {
+        const waitSec = Math.max(1, Math.ceil((30_000 - elapsedMs) / 1000));
         throw new BadRequestException(
-          `Bạn chỉ có thể bật/tắt Tiền khuyến mãi mỗi 1 phút 1 lần (vui lòng đợi ${waitSec} giây).`,
+          `Bạn chỉ có thể bật/tắt Tiền khuyến mãi mỗi 30 giây 1 lần (vui lòng đợi ${waitSec} giây).`,
         );
       }
       MemberGamificationService.promoToggleCooldownMap.set(memberId, now);

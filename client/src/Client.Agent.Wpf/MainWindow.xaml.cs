@@ -70,7 +70,7 @@ public static decimal PricingStep { get; set; } = 1000m;
     private bool _usePromoPlayTime = true;
     private bool _isUpdatingPromoToggle;
     private DateTime? _lastPromoToggleUtc;
-    private static readonly TimeSpan PromoToggleCooldown = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan PromoToggleCooldown = TimeSpan.FromSeconds(30);
     private static readonly System.Net.Http.HttpClient _promoToggleHttpClient = new()
     {
         Timeout = TimeSpan.FromSeconds(5),
@@ -789,6 +789,11 @@ public static decimal PricingStep { get; set; } = 1000m;
 
         if (_isAdminSession)
         {
+            _isCollapsed = false;
+            LeftColumnGrid.Visibility = Visibility.Collapsed;
+            CollapsedProgressCard.Visibility = Visibility.Collapsed;
+            CollapseButton.Visibility = Visibility.Collapsed;
+
             MessagesActionButton.Visibility = Visibility.Collapsed;
             ServicesActionButton.Visibility = Visibility.Collapsed;
             TopupRequestActionButton.Visibility = Visibility.Collapsed;
@@ -799,17 +804,21 @@ public static decimal PricingStep { get; set; } = 1000m;
             if (ChangeWallpaperButton != null) ChangeWallpaperButton.Visibility = Visibility.Collapsed;
             PromoPlayTimeCard.Visibility = Visibility.Collapsed;
 
-            LogoutActionButton.Visibility = _isCollapsed ? Visibility.Collapsed : Visibility.Visible;
+            ActionButtonsGrid.Visibility = Visibility.Visible;
+            LogoutActionButton.Visibility = Visibility.Visible;
 
             FooterContainer.Visibility = Visibility.Collapsed;
             PromotionsContainer.Visibility = Visibility.Collapsed;
             TopupPromotionBannerBorder.Visibility = Visibility.Collapsed;
             MemberRankContainer.Visibility = Visibility.Collapsed;
 
+            UpdateActionButtonsLayout();
             UpdateMoreActionsVisibility();
         }
         else if (IsComboMemberSession)
         {
+            LeftColumnGrid.Visibility = Visibility.Visible;
+            CollapseButton.Visibility = Visibility.Visible;
             MessagesActionButton.Visibility = Visibility.Collapsed;
             ServicesActionButton.Visibility = Visibility.Collapsed;
             LoyaltyActionButton.Visibility = Visibility.Collapsed;
@@ -830,6 +839,8 @@ public static decimal PricingStep { get; set; } = 1000m;
         }
         else
         {
+            LeftColumnGrid.Visibility = Visibility.Visible;
+            CollapseButton.Visibility = Visibility.Visible;
             MessagesActionButton.Visibility = Visibility.Visible;
             ServicesActionButton.Visibility = IsServiceOrderAllowed ? Visibility.Visible : Visibility.Collapsed;
             GameLauncherActionButton.Visibility = Visibility.Visible;
@@ -861,7 +872,7 @@ public static decimal PricingStep { get; set; } = 1000m;
             return;
         }
 
-        UserInfoPanel.Visibility = (string.IsNullOrWhiteSpace(username) || _isCollapsed) ? Visibility.Collapsed : Visibility.Visible;
+        UserInfoPanel.Visibility = (string.IsNullOrWhiteSpace(username) || _isCollapsed || _isAdminSession) ? Visibility.Collapsed : Visibility.Visible;
         if (!_isAdminSession && !string.Equals(_currentMemberType, "COMBO", StringComparison.OrdinalIgnoreCase))
         {
             MemberRankContainer.Visibility = _isCollapsed ? Visibility.Collapsed : Visibility.Visible;
@@ -2800,7 +2811,7 @@ public static decimal PricingStep { get; set; } = 1000m;
                 UpdatePromoPlayTimeUi(_playSeconds, !nextValue, _promoBalance);
                 MessageBox.Show(
                     this,
-                    $"Bạn chỉ có thể bật/tắt Tiền khuyến mãi 1 phút 1 lần.\nVui lòng đợi {waitSeconds} giây nữa rồi thử lại.",
+                    $"Bạn chỉ có thể bật/tắt Tiền khuyến mãi 30 giây 1 lần.\nVui lòng đợi {waitSeconds} giây nữa rồi thử lại.",
                     "Thao tác quá nhanh",
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);
@@ -2839,7 +2850,7 @@ public static decimal PricingStep { get; set; } = 1000m;
                 UpdateUsageUi();
                 MessageBox.Show(
                     this,
-                    "Bạn chỉ có thể bật/tắt Tiền khuyến mãi 1 phút 1 lần.\nVui lòng đợi một lát rồi thử lại.",
+                    "Bạn chỉ có thể bật/tắt Tiền khuyến mãi 30 giây 1 lần.\nVui lòng đợi một lát rồi thử lại.",
                     "Không thể thay đổi",
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);

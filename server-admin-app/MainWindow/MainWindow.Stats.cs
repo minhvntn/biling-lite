@@ -913,7 +913,7 @@ public partial class MainWindow : Window
                 {
                     GroupId = g.GroupId,
                     GroupName = g.GroupName,
-                    PlayWattsText = g.PlayWatts.ToString(CultureInfo.InvariantCulture),
+                    PlayWattsText = g.PlayWatts.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 })
                 .ToList();
 

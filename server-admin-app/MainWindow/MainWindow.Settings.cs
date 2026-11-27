@@ -574,6 +574,11 @@ public partial class MainWindow : Window
             _desktopWallpaperStyle = (response.DesktopWallpaperStyle ?? "fill").ToLowerInvariant().Trim();
             MemberWithdrawEnabledCheckBox.IsChecked = response.AllowMemberWithdraw;
             MemberTopupRequestEnabledCheckBox.IsChecked = response.AllowMemberTopupRequest;
+            if (AutoApproveMemberTopupCheckBox is not null)
+            {
+                AutoApproveMemberTopupCheckBox.IsChecked = response.AutoApproveMemberTopup;
+                AutoApproveMemberTopupCheckBox.IsEnabled = response.AllowMemberTopupRequest;
+            }
             ClientSystemTabEnabledCheckBox.IsChecked = response.AllowClientSystemTab;
 
             ReadyAutoShutdownMinutesTextBox.Text = _readyAutoShutdownMinutes.ToString(CultureInfo.InvariantCulture);
@@ -826,6 +831,7 @@ public partial class MainWindow : Window
                     lockScreenIntervalSeconds = intervalSeconds,
                     allowMemberWithdraw = MemberWithdrawEnabledCheckBox.IsChecked == true,
                     allowMemberTopupRequest = MemberTopupRequestEnabledCheckBox.IsChecked == true,
+                    autoApproveMemberTopup = AutoApproveMemberTopupCheckBox?.IsChecked == true,
                     allowClientSystemTab = ClientSystemTabEnabledCheckBox.IsChecked == true,
                     autoCollapseIntervalSeconds = collapseSeconds,
                     gameLauncherPath = GameLauncherPathTextBox.Text.Trim(),
@@ -909,6 +915,11 @@ public partial class MainWindow : Window
             _desktopWallpaperStyle = (payload?.DesktopWallpaperStyle ?? GetSelectedDesktopWallpaperStyle()).ToLowerInvariant().Trim();
             MemberWithdrawEnabledCheckBox.IsChecked = payload?.AllowMemberWithdraw ?? (MemberWithdrawEnabledCheckBox.IsChecked == true);
             MemberTopupRequestEnabledCheckBox.IsChecked = payload?.AllowMemberTopupRequest ?? (MemberTopupRequestEnabledCheckBox.IsChecked == true);
+            if (AutoApproveMemberTopupCheckBox is not null)
+            {
+                AutoApproveMemberTopupCheckBox.IsChecked = payload?.AutoApproveMemberTopup ?? (AutoApproveMemberTopupCheckBox.IsChecked == true);
+                AutoApproveMemberTopupCheckBox.IsEnabled = MemberTopupRequestEnabledCheckBox.IsChecked == true;
+            }
 
             ReadyAutoShutdownMinutesTextBox.Text = _readyAutoShutdownMinutes.ToString(CultureInfo.InvariantCulture);
             AutoCollapseIntervalTextBox.Text = _autoCollapseIntervalSeconds.ToString(CultureInfo.InvariantCulture);
@@ -1661,8 +1672,25 @@ public partial class MainWindow : Window
         }
 
         var isEnabled = MemberTopupRequestEnabledCheckBox.IsChecked == true;
+        if (AutoApproveMemberTopupCheckBox is not null)
+        {
+            AutoApproveMemberTopupCheckBox.IsEnabled = isEnabled;
+        }
         AppendServiceLog(
             $"[{DateTime.Now:HH:mm:ss}] Tính năng nạp tiền nhanh hội viên đã thay đổi: {(isEnabled ? "BẬT" : "TẮT")}. (Đang tự động lưu...)");
+        TriggerAutoSaveSettings(immediate: true);
+    }
+
+    private void AutoApproveMemberTopupCheckBox_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_readyShutdownSettingsInitialized || _isLoadingReadyShutdownSettings)
+        {
+            return;
+        }
+
+        var isEnabled = AutoApproveMemberTopupCheckBox?.IsChecked == true;
+        AppendServiceLog(
+            $"[{DateTime.Now:HH:mm:ss}] Tự động chấp nhận nạp tiền từ máy trạm đã thay đổi: {(isEnabled ? "BẬT (Tự duyệt)" : "TẮT (Hiện popup xác nhận)")}. (Đang tự động lưu...)");
         TriggerAutoSaveSettings(immediate: true);
     }
 

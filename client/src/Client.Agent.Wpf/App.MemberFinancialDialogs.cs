@@ -1929,23 +1929,20 @@ public partial class App : Application
 
 
                 var requestId = payload?.Request?.RequestId ?? "-";
-
-
+                var status = (payload?.Status ?? payload?.Request?.Status ?? "PENDING").Trim().ToUpperInvariant();
+                var isAutoApproved = string.Equals(status, "APPROVED", StringComparison.OrdinalIgnoreCase);
 
                 _mainWindow?.SetLastCommand(
-
-                    $"GUI YEU CAU NAP TIEN {amount:N0} @ {DateTime.Now:HH:mm:ss}");
-
-
+                    isAutoApproved
+                        ? $"NAP TIEN THANH CONG {amount:N0} @ {DateTime.Now:HH:mm:ss}"
+                        : $"GUI YEU CAU NAP TIEN {amount:N0} @ {DateTime.Now:HH:mm:ss}");
 
                 MessageBox.Show(
-
-                    $"Đã gửi yêu cầu nạp tiền.\n\nSố tiền: {amount:N0} VND\nMã yêu cầu: {requestId}\nBên app server sẽ hiện popup có nút Chấp nhận/Hủy.",
-
+                    isAutoApproved
+                        ? $"Nạp tiền thành công!\n\nSố tiền: {amount:N0} VND\nMã yêu cầu: {requestId}\nHệ thống đã tự động chấp nhận và cộng tiền vào tài khoản của bạn."
+                        : $"Đã gửi yêu cầu nạp tiền.\n\nSố tiền: {amount:N0} VND\nMã yêu cầu: {requestId}\nBên app server sẽ hiện popup có nút Chấp nhận/Hủy.",
                     "Nạp tiền hội viên",
-
                     MessageBoxButton.OK,
-
                     MessageBoxImage.Information);
 
 

@@ -281,6 +281,20 @@ export class SettingsController {
     return this.backupService.listBackupFiles();
   }
 
+  @Post('backup/cleanup')
+  async cleanupOldBackups(
+    @Body() body: { keepDays?: number; requestedBy?: string },
+  ) {
+    const keepDays =
+      typeof body?.keepDays === 'number' && Number.isFinite(body.keepDays)
+        ? Math.floor(body.keepDays)
+        : 3;
+    return this.backupService.cleanupOldBackups(
+      keepDays,
+      body?.requestedBy ?? 'admin.desktop',
+    );
+  }
+
   @Get('backup/files/:fileName')
   async downloadBackupFile(
     @Param('fileName') fileName: string,

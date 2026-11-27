@@ -79,6 +79,13 @@ public partial class App : Application
             };
 
             MainWindow = mainWindow;
+            DispatcherUnhandledException += (_, exArgs) =>
+            {
+                mainWindow.RecordLocalAppServerError(
+                    "Lỗi ngoại lệ chưa xử lý trên Server App",
+                    exArgs.Exception?.Message ?? "Unknown UI error",
+                    "Server.Admin.App");
+            };
             mainWindow.Show();
         }
         catch (System.Exception ex)
