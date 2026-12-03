@@ -229,7 +229,9 @@ public partial class MainWindow : Window
                     $"Tài khoản: {ReadJsonStringOrDefault(json, "username", "-")} - Nhận {ReadJsonInt(json, "wonMinutes")} phút"),
                 "member.loyalty.spin" => (
                     "Vòng quay may mắn",
-                    $"Nhận {ReadJsonInt(json, "wonMinutes")} phút (cược {ReadJsonInt(json, "betPoints")} điểm)"),
+                    ReadJsonDecimal(json, "wonAmount") > 0 || json.TryGetProperty("wonAmount", out _)
+                        ? $"Nhận {ReadJsonDecimal(json, "wonAmount"):N0} đ Tiền KM (cược {ReadJsonInt(json, "betPoints")} điểm)"
+                        : $"Nhận {ReadJsonInt(json, "wonMinutes")} phút (cược {ReadJsonInt(json, "betPoints")} điểm)"),
                 "member.loyalty.horse_race" => (
                     "Đua ngựa",
                     $"{(ReadJsonBool(json, "isWin") ? "Thắng" : "Thua")} {ReadJsonInt(json, "betPoints")} điểm (Hạng {ReadJsonInt(json, "rank")})"),

@@ -53,6 +53,20 @@ export class MembersController {
     return this.membersService.createMember(payload);
   }
 
+  @Post('self-register')
+  async selfRegister(
+    @Body()
+    payload: {
+      username?: string;
+      password?: string;
+      fullName?: string;
+      phone?: string;
+      agentId?: string;
+    },
+  ) {
+    return this.membersService.selfRegister(payload);
+  }
+
   @Post('login')
   async login(@Body() payload: MemberLoginDto) {
     return this.membersService.login(payload);

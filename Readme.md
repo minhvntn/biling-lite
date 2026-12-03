@@ -278,3 +278,8 @@ npm run dev -- --host 0.0.0.0 --port 5400
 I:\servermanagergame\src\GameLauncher.Client\bin\Release\net8.0-windows\
 
 I:\servermanagergame\src\GameLauncher.Client\bin\Release\net8.0-windows
+
+Web Admin hiện đang được backend phục vụ trực tiếp trên port 39090 (0.0.0.0:39090, cấu hình PORT=39090 trong backend/.env và serve từ admin/dist tại main.ts):
+
+Trên máy chủ: http://localhost:39090
+Trên điện thoại / máy khác cùng mạng LAN: http://<IP-máy-chủ>:39090

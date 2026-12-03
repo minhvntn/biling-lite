@@ -324,6 +324,14 @@ export class SessionsService {
 
   @Cron(CronExpression.EVERY_MINUTE)
   async closeStaleOfflineSessions(): Promise<void> {
+    try {
+      await this.closeStaleOfflineSessionsCore();
+    } catch (error) {
+      await this.prisma.handleTransientConnectionError('SessionsOfflineCron', error);
+    }
+  }
+
+  private async closeStaleOfflineSessionsCore(): Promise<void> {
     const timeoutMinutes = this.getOfflineCloseMinutes();
     const cutoff = new Date(Date.now() - timeoutMinutes * 60 * 1000);
     const activeSessions = await this.prisma.session.findMany({

@@ -155,6 +155,25 @@ public partial class MainWindow : Window
                 }
             });
 
+            socket.On("member.request.created", response =>
+            {
+                try
+                {
+                    var json = response.GetValue<System.Text.Json.JsonElement>();
+                    var pcName = json.TryGetProperty("pcName", out var p) ? p.GetString() ?? "Máy trạm" : "Máy trạm";
+                    var memberUsername = json.TryGetProperty("memberUsername", out var m) ? m.GetString() ?? "Khách" : "Khách";
+                    var title = json.TryGetProperty("title", out var t) ? t.GetString() ?? string.Empty : string.Empty;
+                    QueueRealtimeUi(() => HandleRealtimeMemberRequestCreated(pcName, memberUsername, title));
+                }
+                catch
+                {
+                    QueueRealtimeUi(HandleRealtimeMemberRequestChanged);
+                }
+            });
+
+            socket.On("member.request.updated", _ => QueueRealtimeUi(HandleRealtimeMemberRequestChanged));
+            socket.On("member.request.deleted", _ => QueueRealtimeUi(HandleRealtimeMemberRequestChanged));
+
             socket.On("member.topup.requested", response =>
             {
                 QueueRealtimeLogsRefresh(refreshTransactions: true, refreshSystemLogs: true);

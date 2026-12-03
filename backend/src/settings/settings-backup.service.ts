@@ -284,7 +284,15 @@ export class SettingsBackupService {
 
   @Cron(CronExpression.EVERY_MINUTE)
   async runScheduledBackupIfDue() {
-    const settings = await this.loadBackupSettingsSnapshot();
+    let settings: BackupSettingsSnapshot;
+    try {
+      settings = await this.loadBackupSettingsSnapshot();
+    } catch (error) {
+      if (await this.prisma.handleTransientConnectionError('BackupCron', error)) {
+        return;
+      }
+      throw error;
+    }
     if (!settings.enabled) {
       return;
     }

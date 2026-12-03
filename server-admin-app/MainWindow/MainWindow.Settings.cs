@@ -559,7 +559,7 @@ public partial class MainWindow : Window
                 return;
             }
 
-            _readyAutoShutdownMinutes = Math.Clamp(response.ReadyAutoShutdownMinutes, 1, 240);
+            _readyAutoShutdownMinutes = Math.Clamp(response.ReadyAutoShutdownMinutes, 0, 20);
             _autoCollapseIntervalSeconds = Math.Clamp(response.AutoCollapseIntervalSeconds, 0, 3600);
             _lockScreenBackgroundMode = NormalizeLockScreenBackgroundMode(response.LockScreenBackgroundMode);
             _lockScreenBackgroundUrl = (response.LockScreenBackgroundUrl ?? string.Empty).Trim();
@@ -578,6 +578,10 @@ public partial class MainWindow : Window
             {
                 AutoApproveMemberTopupCheckBox.IsChecked = response.AutoApproveMemberTopup;
                 AutoApproveMemberTopupCheckBox.IsEnabled = response.AllowMemberTopupRequest;
+            }
+            if (ClientSelfRegisterEnabledCheckBox is not null)
+            {
+                ClientSelfRegisterEnabledCheckBox.IsChecked = response.AllowClientSelfRegister;
             }
             ClientSystemTabEnabledCheckBox.IsChecked = response.AllowClientSystemTab;
 
@@ -682,9 +686,18 @@ public partial class MainWindow : Window
                 UpdateLockScreenAnnouncementPreview();
             }
 
-            ReadyAutoShutdownStatusTextBlock.Text =
-                $"Dang bat: may San sang khong login qua {_readyAutoShutdownMinutes} phut se tu tat.";
-            ReadyAutoShutdownStatusTextBlock.Foreground = Brushes.DarkGreen;
+            if (_readyAutoShutdownMinutes <= 0)
+            {
+                ReadyAutoShutdownStatusTextBlock.Text =
+                    "Đang tắt tự động tắt máy (máy Sẵn sàng sẽ không tự tắt).";
+                ReadyAutoShutdownStatusTextBlock.Foreground = Brushes.Gray;
+            }
+            else
+            {
+                ReadyAutoShutdownStatusTextBlock.Text =
+                    $"Đang bật: máy Sẵn sàng không đăng nhập quá {_readyAutoShutdownMinutes} phút sẽ tự tắt.";
+                ReadyAutoShutdownStatusTextBlock.Foreground = Brushes.DarkGreen;
+            }
 
             DesktopWallpaperStatusTextBlock.Text = _desktopWallpaperEnabled
                 ? $"Đang bật: tự động đồng bộ hình nền desktop ({_desktopWallpaperStyle})."
@@ -762,7 +775,7 @@ public partial class MainWindow : Window
     {
         if (!TryParseReadyAutoShutdownMinutes(out var minutes))
         {
-            ReadyAutoShutdownStatusTextBlock.Text = "So phut tu tat khong hop le (1 - 240).";
+            ReadyAutoShutdownStatusTextBlock.Text = "Số phút tự tắt không hợp lệ (0 - 20).";
             ReadyAutoShutdownStatusTextBlock.Foreground = Brushes.Firebrick;
             return;
         }
@@ -832,6 +845,7 @@ public partial class MainWindow : Window
                     allowMemberWithdraw = MemberWithdrawEnabledCheckBox.IsChecked == true,
                     allowMemberTopupRequest = MemberTopupRequestEnabledCheckBox.IsChecked == true,
                     autoApproveMemberTopup = AutoApproveMemberTopupCheckBox?.IsChecked == true,
+                    allowClientSelfRegister = ClientSelfRegisterEnabledCheckBox?.IsChecked == true,
                     allowClientSystemTab = ClientSystemTabEnabledCheckBox.IsChecked == true,
                     autoCollapseIntervalSeconds = collapseSeconds,
                     gameLauncherPath = GameLauncherPathTextBox.Text.Trim(),
@@ -900,7 +914,7 @@ public partial class MainWindow : Window
             }
 
             var payload = await response.Content.ReadFromJsonAsync<ClientRuntimeSettingsResponse>(JsonOptions());
-            _readyAutoShutdownMinutes = Math.Clamp(payload?.ReadyAutoShutdownMinutes ?? minutes, 1, 240);
+            _readyAutoShutdownMinutes = Math.Clamp(payload?.ReadyAutoShutdownMinutes ?? minutes, 0, 20);
             _autoCollapseIntervalSeconds = Math.Clamp(payload?.AutoCollapseIntervalSeconds ?? collapseSeconds, 0, 3600);
             _lockScreenBackgroundMode = NormalizeLockScreenBackgroundMode(payload?.LockScreenBackgroundMode ?? mode);
             _lockScreenBackgroundUrl = (payload?.LockScreenBackgroundUrl ?? effectiveUrl).Trim();
@@ -919,6 +933,10 @@ public partial class MainWindow : Window
             {
                 AutoApproveMemberTopupCheckBox.IsChecked = payload?.AutoApproveMemberTopup ?? (AutoApproveMemberTopupCheckBox.IsChecked == true);
                 AutoApproveMemberTopupCheckBox.IsEnabled = MemberTopupRequestEnabledCheckBox.IsChecked == true;
+            }
+            if (ClientSelfRegisterEnabledCheckBox is not null)
+            {
+                ClientSelfRegisterEnabledCheckBox.IsChecked = payload?.AllowClientSelfRegister ?? (ClientSelfRegisterEnabledCheckBox.IsChecked == true);
             }
 
             ReadyAutoShutdownMinutesTextBox.Text = _readyAutoShutdownMinutes.ToString(CultureInfo.InvariantCulture);
@@ -1006,9 +1024,18 @@ public partial class MainWindow : Window
                 UpdateLockScreenAnnouncementPreview();
             }
 
-            ReadyAutoShutdownStatusTextBlock.Text =
-                $"Da luu: may San sang khong login qua {_readyAutoShutdownMinutes} phut se tu tat.";
-            ReadyAutoShutdownStatusTextBlock.Foreground = Brushes.DarkGreen;
+            if (_readyAutoShutdownMinutes <= 0)
+            {
+                ReadyAutoShutdownStatusTextBlock.Text =
+                    "Đã lưu: tắt tính năng tự động tắt máy khi Sẵn sàng.";
+                ReadyAutoShutdownStatusTextBlock.Foreground = Brushes.Gray;
+            }
+            else
+            {
+                ReadyAutoShutdownStatusTextBlock.Text =
+                    $"Đã lưu: máy Sẵn sàng không đăng nhập quá {_readyAutoShutdownMinutes} phút sẽ tự tắt.";
+                ReadyAutoShutdownStatusTextBlock.Foreground = Brushes.DarkGreen;
+            }
             
             if (_autoCollapseIntervalSeconds > 0)
             {
@@ -1141,7 +1168,7 @@ public partial class MainWindow : Window
         if (int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out minutes) ||
             int.TryParse(raw, NumberStyles.Integer, CultureInfo.CurrentCulture, out minutes))
         {
-            if (minutes is >= 1 and <= 240)
+            if (minutes is >= 0 and <= 20)
             {
                 return true;
             }
@@ -1179,14 +1206,15 @@ public partial class MainWindow : Window
 
         if (TryParseReadyAutoShutdownMinutes(out var minutes))
         {
-            ReadyAutoShutdownStatusTextBlock.Text =
-                $"Đã thay đổi thành {minutes} phút (Đang tự động lưu...)";
+            ReadyAutoShutdownStatusTextBlock.Text = minutes == 0
+                ? "Đã chọn tắt tự động tắt máy (Đang tự động lưu...)"
+                : $"Đã thay đổi thành {minutes} phút (Đang tự động lưu...)";
             ReadyAutoShutdownStatusTextBlock.Foreground = Brushes.DarkGoldenrod;
             TriggerAutoSaveSettings(immediate: false);
             return;
         }
 
-        ReadyAutoShutdownStatusTextBlock.Text = "Số phút tự tắt không hợp lệ (1 - 240).";
+        ReadyAutoShutdownStatusTextBlock.Text = "Số phút tự tắt không hợp lệ (0 - 20).";
         ReadyAutoShutdownStatusTextBlock.Foreground = Brushes.Firebrick;
     }
 
@@ -1691,6 +1719,19 @@ public partial class MainWindow : Window
         var isEnabled = AutoApproveMemberTopupCheckBox?.IsChecked == true;
         AppendServiceLog(
             $"[{DateTime.Now:HH:mm:ss}] Tự động chấp nhận nạp tiền từ máy trạm đã thay đổi: {(isEnabled ? "BẬT (Tự duyệt)" : "TẮT (Hiện popup xác nhận)")}. (Đang tự động lưu...)");
+        TriggerAutoSaveSettings(immediate: true);
+    }
+
+    private void ClientSelfRegisterEnabledCheckBox_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_readyShutdownSettingsInitialized || _isLoadingReadyShutdownSettings)
+        {
+            return;
+        }
+
+        var isEnabled = ClientSelfRegisterEnabledCheckBox?.IsChecked == true;
+        AppendServiceLog(
+            $"[{DateTime.Now:HH:mm:ss}] Tính năng khách tự đăng ký tài khoản ở máy trạm đã thay đổi: {(isEnabled ? "BẬT" : "TẮT")}. (Đang tự động lưu...)");
         TriggerAutoSaveSettings(immediate: true);
     }
 

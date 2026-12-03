@@ -331,11 +331,19 @@ export class PcsService implements OnModuleInit {
           ? Math.max(1, Math.ceil(elapsedSeconds / 60))
           : 0;
 
-        const isUsingPromoPlayTime = Boolean(
+        const isVipCoveredByWallet = Boolean(
           activeMember &&
-            activeMember.memberType === 'COMBO' &&
-            Number(activeMember.playSeconds) > 0,
+            activeMember.memberType === 'VIP' &&
+            elapsedSeconds < 60 &&
+            (Number(activeMember.balance ?? 0) > 0 ||
+              ((activeMember as any).usePromoPlayTime !== false && Number((activeMember as any).promoBalance ?? 0) > 0)),
         );
+        const isUsingPromoPlayTime =
+          Boolean(
+            activeMember &&
+              activeMember.memberType === 'COMBO' &&
+              Number(activeMember.playSeconds) > 0,
+          ) || isVipCoveredByWallet;
 
         let estimatedAmount =
           activeSession && !isUsingPromoPlayTime
@@ -1038,7 +1046,7 @@ export class PcsService implements OnModuleInit {
 
   async getActiveMemberForPc(
     pcId: string,
-  ): Promise<{ memberId: string; username: string; fullName: string; memberType: string; rank: string; balance: number; promoBalance: number; playSeconds: number; isLimitedCombo: boolean } | null> {
+  ): Promise<{ memberId: string; username: string; fullName: string; memberType: string; rank: string; balance: number; promoBalance: number; usePromoPlayTime: boolean; playSeconds: number; isLimitedCombo: boolean } | null> {
     const latestPresence = await this.prisma.eventLog.findFirst({
       where: {
         pcId,
@@ -1070,6 +1078,7 @@ export class PcsService implements OnModuleInit {
         totalTopup: true,
         balance: true,
         promoBalance: true,
+        usePromoPlayTime: true,
         playSeconds: true,
         isLimitedCombo: true,
       },
@@ -1098,6 +1107,7 @@ export class PcsService implements OnModuleInit {
       memberType: member.memberType,
       balance: Number(member.balance),
       promoBalance: Number(member.promoBalance ?? 0),
+      usePromoPlayTime: member.usePromoPlayTime !== false,
       playSeconds: Number(member.playSeconds ?? 0),
       isLimitedCombo: Boolean(member.isLimitedCombo),
       rank,
@@ -1158,11 +1168,19 @@ export class PcsService implements OnModuleInit {
     const billableMinutes = Math.max(1, Math.ceil(elapsedSeconds / 60));
 
     const activeMember = await this.getActiveMemberForPc(pc.id);
-    const isUsingPromoPlayTime = Boolean(
+    const isVipCoveredByWallet = Boolean(
       activeMember &&
-        activeMember.memberType === 'COMBO' &&
-        (!activeMember.isLimitedCombo || activeMember.playSeconds > 0),
+        activeMember.memberType === 'VIP' &&
+        elapsedSeconds < 60 &&
+        (Number(activeMember.balance ?? 0) > 0 ||
+          (activeMember.usePromoPlayTime !== false && Number(activeMember.promoBalance ?? 0) > 0)),
     );
+    const isUsingPromoPlayTime =
+      Boolean(
+        activeMember &&
+          activeMember.memberType === 'COMBO' &&
+          (!activeMember.isLimitedCombo || activeMember.playSeconds > 0),
+      ) || isVipCoveredByWallet;
 
     const activePromotions = await this.prisma.timeBasedPromotion.findMany({
       where: { isActive: true },

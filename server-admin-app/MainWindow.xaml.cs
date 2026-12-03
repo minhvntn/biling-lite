@@ -1113,6 +1113,7 @@ public partial class MainWindow : Window
         await LoadGuestLoginSettingsAsync();
         await LoadTopupPromoSettingsAsync();
         await LoadBackupSettingsAsync();
+        await LoadTelegramSettingsAsync();
         await RefreshWebFilterSettingsAsync();
         await LoadWebsiteLogSettingsAsync();
         await RefreshWebsiteLogsAsync();
@@ -1311,14 +1312,20 @@ public partial class MainWindow : Window
             if (LogoutIconTextBlock != null) LogoutIconTextBlock.Text = "🚪";
             if (LogoutTextLabel != null)
             {
-                var name = !string.IsNullOrWhiteSpace(AdminSession.CurrentUserFullName)
-                    ? AdminSession.CurrentUserFullName
-                    : (!string.IsNullOrWhiteSpace(AdminSession.CurrentUsername) ? AdminSession.CurrentUsername : "Admin");
+                var rawName = !string.IsNullOrWhiteSpace(AdminSession.CurrentUserFullName)
+                    ? AdminSession.CurrentUserFullName.Trim()
+                    : (!string.IsNullOrWhiteSpace(AdminSession.CurrentUsername) ? AdminSession.CurrentUsername.Trim() : "Admin");
+                var name = string.Equals(rawName, "Super Administrator", StringComparison.OrdinalIgnoreCase)
+                    ? "Admin"
+                    : rawName;
                 LogoutTextLabel.Text = $"{name} (Đăng xuất)";
             }
             if (LogoutButton != null)
             {
-                LogoutButton.ToolTip = $"Đang đăng nhập: {AdminSession.CurrentUserFullName} ({AdminSession.CurrentUserRole}). Nhấn để đăng xuất.";
+                var displayName = string.Equals(AdminSession.CurrentUserFullName?.Trim(), "Super Administrator", StringComparison.OrdinalIgnoreCase)
+                    ? "Admin"
+                    : AdminSession.CurrentUserFullName;
+                LogoutButton.ToolTip = $"Đang đăng nhập: {displayName} ({AdminSession.CurrentUserRole}). Nhấn để đăng xuất.";
             }
         }
         else

@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Controls.Primitives;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
@@ -584,51 +585,101 @@ public partial class MainWindow : Window
         {
             Title = "Sửa dịch vụ",
             Width = 540,
-            Height = 500,
+            Height = 490,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ResizeMode = ResizeMode.NoResize,
             WindowStyle = WindowStyle.SingleBorderWindow,
             ShowInTaskbar = false,
             Owner = this,
+            Background = new SolidColorBrush(Color.FromRgb(248, 250, 252)),
         };
 
         var root = new Grid { Margin = new Thickness(16) };
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // 0: Header
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // 1: Form card
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // 2: Footer buttons
 
+        // 0. Header banner
+        var headerBorder = new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(16, 12, 16, 12),
+            Margin = new Thickness(0, 0, 0, 12),
+        };
+        var headerStack = new StackPanel();
+        headerStack.Children.Add(new TextBlock
+        {
+            Text = "Cập nhật thông tin dịch vụ",
+            FontSize = 15.5,
+            FontWeight = FontWeights.Bold,
+            Foreground = Brushes.White,
+        });
+        headerStack.Children.Add(new TextBlock
+        {
+            Text = "Chỉnh sửa tên món, danh mục, giá bán và hình ảnh hiển thị trên máy trạm",
+            FontSize = 11.5,
+            Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+            Margin = new Thickness(0, 2, 0, 0),
+        });
+        headerBorder.Child = headerStack;
+        Grid.SetRow(headerBorder, 0);
+        root.Children.Add(headerBorder);
+
+        // 1. Form Card
+        var formCard = new Border
+        {
+            Background = Brushes.White,
+            BorderBrush = new SolidColorBrush(Color.FromRgb(226, 232, 240)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(16, 14, 16, 14),
+        };
         var content = new StackPanel();
+
+        var labelBrush = new SolidColorBrush(Color.FromRgb(51, 65, 85));
 
         content.Children.Add(new TextBlock
         {
-            Text = "Cập nhật thông tin dịch vụ",
-            FontSize = 16,
+            Text = "Tên dịch vụ",
+            FontSize = 12,
             FontWeight = FontWeights.SemiBold,
-            Margin = new Thickness(0, 0, 0, 16),
+            Foreground = labelBrush,
+            Margin = new Thickness(0, 0, 0, 5),
         });
-
-        content.Children.Add(new TextBlock { Text = "Tên dịch vụ:", Margin = new Thickness(0, 0, 0, 4) });
         var nameTextBox = new TextBox
         {
-            Height = 28,
+            Height = 34,
+            Padding = new Thickness(10, 0, 10, 0),
             VerticalContentAlignment = VerticalAlignment.Center,
+            FontSize = 13.5,
+            BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
             Margin = new Thickness(0, 0, 0, 12),
             Text = selected.Name,
         };
         content.Children.Add(nameTextBox);
 
-        var gridFields = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+        var gridFields = new Grid { Margin = new Thickness(0, 0, 0, 14) };
         gridFields.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         gridFields.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
         gridFields.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         var colLeft = new StackPanel();
-        colLeft.Children.Add(new TextBlock { Text = "Danh mục:", Margin = new Thickness(0, 0, 0, 4) });
+        colLeft.Children.Add(new TextBlock
+        {
+            Text = "Danh mục",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = labelBrush,
+            Margin = new Thickness(0, 0, 0, 5),
+        });
         var categoryComboBox = new ComboBox
         {
-            Height = 28,
+            Height = 34,
             VerticalContentAlignment = VerticalAlignment.Center,
+            FontSize = 13.5,
             Text = selected.Category == "-" ? string.Empty : selected.Category,
-            IsEditable = true
+            IsEditable = true,
         };
         categoryComboBox.Items.Add("Nước");
         categoryComboBox.Items.Add("Đồ ăn");
@@ -639,11 +690,21 @@ public partial class MainWindow : Window
         gridFields.Children.Add(colLeft);
 
         var colRight = new StackPanel();
-        colRight.Children.Add(new TextBlock { Text = "Giá bán (VND):", Margin = new Thickness(0, 0, 0, 4) });
+        colRight.Children.Add(new TextBlock
+        {
+            Text = "Giá bán (VND)",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = labelBrush,
+            Margin = new Thickness(0, 0, 0, 5),
+        });
         var priceTextBox = new TextBox
         {
-            Height = 28,
+            Height = 34,
+            Padding = new Thickness(10, 0, 10, 0),
             VerticalContentAlignment = VerticalAlignment.Center,
+            FontSize = 13.5,
+            BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
             Text = selected.UnitPrice.ToString("0.##", CultureInfo.InvariantCulture),
         };
         colRight.Children.Add(priceTextBox);
@@ -653,75 +714,104 @@ public partial class MainWindow : Window
         content.Children.Add(gridFields);
 
         string? imageDataUrl = selected.ImageDataUrl;
-        content.Children.Add(new TextBlock { Text = "Hình ảnh dịch vụ:", Margin = new Thickness(0, 0, 0, 4) });
-
-        var imagePickerGrid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
-        imagePickerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        imagePickerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        imagePickerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        var imagePathTextBox = new TextBox
+        content.Children.Add(new TextBlock
         {
-            Height = 28,
-            IsReadOnly = true,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            Text = string.IsNullOrWhiteSpace(imageDataUrl) ? "Chưa chọn ảnh" : "Ảnh hiện tại",
-        };
-        Grid.SetColumn(imagePathTextBox, 0);
-        imagePickerGrid.Children.Add(imagePathTextBox);
+            Text = "Hình ảnh dịch vụ",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = labelBrush,
+            Margin = new Thickness(0, 0, 0, 6),
+        });
 
-        var browseImageButton = new Button
-        {
-            Content = "Chọn ảnh...",
-            Height = 28,
-            Margin = new Thickness(8, 0, 0, 0),
-            Padding = new Thickness(10, 2, 10, 2),
-        };
-        Grid.SetColumn(browseImageButton, 1);
-        imagePickerGrid.Children.Add(browseImageButton);
-
-        var clearImageButton = new Button
-        {
-            Content = "Xóa",
-            Height = 28,
-            Margin = new Thickness(8, 0, 0, 0),
-            Padding = new Thickness(10, 2, 10, 2),
-            IsEnabled = !string.IsNullOrWhiteSpace(imageDataUrl),
-            Style = (Style)FindResource("DangerButtonStyle"),
-        };
-        Grid.SetColumn(clearImageButton, 2);
-        imagePickerGrid.Children.Add(clearImageButton);
-
-        content.Children.Add(imagePickerGrid);
+        // Horizontal image row: crisp 96x96 preview left + controls right
+        var imageRowGrid = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+        imageRowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        imageRowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
+        imageRowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         var imagePreviewBorder = new Border
         {
-            Width = 92,
-            Height = 92,
+            Width = 96,
+            Height = 96,
             BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(4),
+            CornerRadius = new CornerRadius(10),
             Background = new SolidColorBrush(Color.FromRgb(248, 250, 252)),
-            Margin = new Thickness(0, 0, 0, 4),
+            ClipToBounds = true,
         };
-        content.Children.Add(imagePreviewBorder);
+        Grid.SetColumn(imagePreviewBorder, 0);
+        imageRowGrid.Children.Add(imagePreviewBorder);
+
+        var imageControlsStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+
+        var imagePathTextBox = new TextBox
+        {
+            Height = 32,
+            IsReadOnly = true,
+            Padding = new Thickness(8, 0, 8, 0),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            FontSize = 12.5,
+            Background = new SolidColorBrush(Color.FromRgb(248, 250, 252)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(226, 232, 240)),
+            Foreground = new SolidColorBrush(Color.FromRgb(71, 85, 105)),
+            Text = string.IsNullOrWhiteSpace(imageDataUrl) ? "Chưa chọn ảnh" : "Ảnh hiện tại",
+            Margin = new Thickness(0, 0, 0, 8),
+        };
+        imageControlsStack.Children.Add(imagePathTextBox);
+
+        var imageButtonsPanel = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
+        var browseImageButton = new Button
+        {
+            Content = "Chọn ảnh...",
+            Height = 32,
+            Padding = new Thickness(14, 0, 14, 0),
+            Background = new SolidColorBrush(Color.FromRgb(239, 246, 255)),
+            Foreground = new SolidColorBrush(Color.FromRgb(37, 99, 235)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(191, 219, 254)),
+            BorderThickness = new Thickness(1),
+            FontWeight = FontWeights.SemiBold,
+            Cursor = Cursors.Hand,
+        };
+        var clearImageButton = new Button
+        {
+            Content = "Xóa ảnh",
+            Height = 32,
+            Margin = new Thickness(8, 0, 0, 0),
+            Padding = new Thickness(12, 0, 12, 0),
+            IsEnabled = !string.IsNullOrWhiteSpace(imageDataUrl),
+            Background = new SolidColorBrush(Color.FromRgb(254, 242, 242)),
+            Foreground = new SolidColorBrush(Color.FromRgb(220, 38, 38)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(254, 202, 202)),
+            BorderThickness = new Thickness(1),
+            FontWeight = FontWeights.SemiBold,
+            Cursor = Cursors.Hand,
+        };
+        imageButtonsPanel.Children.Add(browseImageButton);
+        imageButtonsPanel.Children.Add(clearImageButton);
+        imageControlsStack.Children.Add(imageButtonsPanel);
 
         var imageStatusTextBlock = new TextBlock
         {
-            Margin = new Thickness(0, 0, 0, 8),
-            Foreground = Brushes.DimGray,
+            Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
+            FontSize = 11.5,
             Text = string.IsNullOrWhiteSpace(imageDataUrl)
                 ? "Có thể bỏ trống nếu dịch vụ không cần ảnh."
                 : "Đang dùng ảnh hiện tại.",
             TextWrapping = TextWrapping.Wrap,
         };
-        content.Children.Add(imageStatusTextBlock);
+        imageControlsStack.Children.Add(imageStatusTextBlock);
+
+        Grid.SetColumn(imageControlsStack, 2);
+        imageRowGrid.Children.Add(imageControlsStack);
+        content.Children.Add(imageRowGrid);
 
         var errorTextBlock = new TextBlock
         {
-            Foreground = System.Windows.Media.Brushes.Firebrick,
+            Foreground = new SolidColorBrush(Color.FromRgb(220, 38, 38)),
+            FontSize = 12,
+            FontWeight = FontWeights.Medium,
             TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 4, 0, 0),
+            Margin = new Thickness(0, 6, 0, 0),
         };
         content.Children.Add(errorTextBlock);
 
@@ -732,7 +822,7 @@ public partial class MainWindow : Window
                 Text = "Không ảnh",
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
-                Foreground = Brushes.DimGray,
+                Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
                 FontSize = 12,
             };
         }
@@ -745,44 +835,58 @@ public partial class MainWindow : Window
                 return;
             }
 
-            imagePreviewBorder.Child = new Image
+            var img = new Image
             {
                 Source = source,
                 Stretch = Stretch.UniformToFill,
                 SnapsToDevicePixels = true,
             };
+            RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+            imagePreviewBorder.Child = img;
         }
 
         SetPreview(BuildServiceImageSource(imageDataUrl));
 
-        Grid.SetRow(content, 0);
-        root.Children.Add(content);
+        formCard.Child = content;
+        Grid.SetRow(formCard, 1);
+        root.Children.Add(formCard);
 
+        // 2. Footer Buttons: Hủy (left, secondary) | Lưu (right, primary blue)
         var buttonPanel = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(0, 16, 0, 0),
-        };
-        var saveButton = new Button
-        {
-            Content = "Lưu",
-            Width = 100,
-            Height = 30,
-            Margin = new Thickness(0, 0, 8, 0),
-            IsDefault = true,
+            Margin = new Thickness(0, 14, 0, 0),
         };
         var cancelButton = new Button
         {
             Content = "Hủy",
-            Width = 80,
-            Height = 30,
+            Width = 96,
+            Height = 36,
+            Margin = new Thickness(0, 0, 10, 0),
             IsCancel = true,
-            Style = (Style)FindResource("DangerButtonStyle"),
+            Background = Brushes.White,
+            Foreground = new SolidColorBrush(Color.FromRgb(51, 65, 85)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
+            BorderThickness = new Thickness(1),
+            FontWeight = FontWeights.SemiBold,
+            Cursor = Cursors.Hand,
         };
-        buttonPanel.Children.Add(saveButton);
+        var saveButton = new Button
+        {
+            Content = "Lưu thay đổi",
+            Width = 124,
+            Height = 36,
+            IsDefault = true,
+            Background = new SolidColorBrush(Color.FromRgb(37, 99, 235)),
+            Foreground = Brushes.White,
+            BorderThickness = new Thickness(0),
+            FontWeight = FontWeights.Bold,
+            Cursor = Cursors.Hand,
+        };
         buttonPanel.Children.Add(cancelButton);
-        Grid.SetRow(buttonPanel, 1);
+        buttonPanel.Children.Add(saveButton);
+        Grid.SetRow(buttonPanel, 2);
         root.Children.Add(buttonPanel);
 
         browseImageButton.Click += (_, _) =>
@@ -1702,7 +1806,7 @@ public partial class MainWindow : Window
                 var bitmap = new BitmapImage();
                 bitmap.BeginInit();
                 bitmap.CacheOption = BitmapCacheOption.OnLoad;
-                bitmap.DecodePixelHeight = 144;
+                bitmap.DecodePixelWidth = 320;
                 bitmap.StreamSource = stream;
                 bitmap.EndInit();
                 bitmap.Freeze();
@@ -1724,7 +1828,7 @@ public partial class MainWindow : Window
             var bitmap = new BitmapImage();
             bitmap.BeginInit();
             bitmap.CacheOption = BitmapCacheOption.OnLoad;
-            bitmap.DecodePixelHeight = 144;
+            bitmap.DecodePixelWidth = 320;
             bitmap.UriSource = imageUri;
             bitmap.EndInit();
             bitmap.Freeze();

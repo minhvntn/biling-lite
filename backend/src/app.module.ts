@@ -18,6 +18,7 @@ import { WebsiteLogsModule } from './website-logs/website-logs.module';
 import { SettingsModule } from './settings/settings.module';
 import { CombosModule } from './combos/combos.module';
 import { PushNotificationsModule } from './push-notifications/push-notifications.module';
+import { MemberRequestsModule } from './member-requests/member-requests.module';
 
 @Module({
   imports: [
@@ -38,6 +39,7 @@ import { PushNotificationsModule } from './push-notifications/push-notifications
     SettingsModule,
     CombosModule,
     PushNotificationsModule,
+    MemberRequestsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

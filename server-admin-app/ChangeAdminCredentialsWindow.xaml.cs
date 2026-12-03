@@ -127,7 +127,7 @@ public partial class ChangeAdminCredentialsWindow : Window
             {
                 username,
                 password,
-                fullName = "Super Administrator"
+                fullName = "Admin"
             }, _jsonOptions());
 
             if (response.IsSuccessStatusCode)

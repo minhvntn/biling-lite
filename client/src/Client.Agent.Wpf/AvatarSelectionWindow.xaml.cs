@@ -342,7 +342,14 @@ namespace Client.Agent.Wpf
             try
             {
                 var packUri = new Uri($"pack://application:,,,/Assets/Avatars/{iconAssetName}", UriKind.Absolute);
-                return new BitmapImage(packUri);
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.UriSource = packUri;
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.DecodePixelWidth = 96;
+                bmp.EndInit();
+                bmp.Freeze();
+                return bmp;
             }
             catch
             {
@@ -350,7 +357,14 @@ namespace Client.Agent.Wpf
                 {
                     var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Avatars", iconAssetName);
                     if (!File.Exists(iconPath)) return null;
-                    return new BitmapImage(new Uri(iconPath, UriKind.Absolute));
+                    var bmp = new BitmapImage();
+                    bmp.BeginInit();
+                    bmp.UriSource = new Uri(iconPath, UriKind.Absolute);
+                    bmp.CacheOption = BitmapCacheOption.OnLoad;
+                    bmp.DecodePixelWidth = 96;
+                    bmp.EndInit();
+                    bmp.Freeze();
+                    return bmp;
                 }
                 catch { return null; }
             }

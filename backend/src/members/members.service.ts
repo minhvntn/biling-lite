@@ -444,6 +444,66 @@ export class MembersService {
   }
 
 
+  async selfRegister(payload: {
+    username?: string;
+    password?: string;
+    fullName?: string;
+    phone?: string;
+    agentId?: string;
+  }) {
+    const setting = await this.prisma.appSetting.findUnique({
+      where: { key: '__CLIENT_ALLOW_SELF_REGISTER__' },
+      select: { value: true },
+    });
+    if (setting && setting.value.trim().toLowerCase() === 'false') {
+      throw new BadRequestException(
+        'Quán hiện đang tắt tính năng tự đăng ký tài khoản tại máy trạm.',
+      );
+    }
+
+    const rawUsername = (payload?.username ?? '').trim().toUpperCase();
+    if (!/^[A-Z0-9_]{3,30}$/.test(rawUsername)) {
+      throw new BadRequestException(
+        'Tên đăng nhập từ 3-30 ký tự, chỉ gồm chữ cái không dấu, số hoặc dấu gạch dưới (_).',
+      );
+    }
+
+    const password = (payload?.password ?? '').trim();
+    if (password.length < 4) {
+      throw new BadRequestException('Mật khẩu phải có ít nhất 4 ký tự.');
+    }
+
+    const fullName = (payload?.fullName ?? '').trim() || rawUsername;
+    const phone = (payload?.phone ?? '').trim() || undefined;
+
+    const created = await this.createMember({
+      username: rawUsername,
+      password,
+      fullName,
+      phone,
+      balance: 0,
+    } as CreateMemberDto);
+
+    try {
+      await this.prisma.eventLog.create({
+        data: {
+          source: 'CLIENT',
+          eventType: 'member.self_registered',
+          payload: {
+            username: rawUsername,
+            fullName,
+            phone: phone ?? null,
+            agentId: (payload?.agentId ?? '').trim() || null,
+          },
+        },
+      });
+    } catch {
+      // Ignore audit log error
+    }
+
+    return created;
+  }
+
   async createMember(payload: CreateMemberDto) {
     const normalizedUsername = payload.username?.trim().toUpperCase() ?? '';
     if (normalizedUsername.length < 1) {
@@ -646,7 +706,10 @@ export class MembersService {
       await assertComboWindowAllowed(this.prisma, member);
     }
 
-    let hasSufficientBalance = currentBalance > 0 || Number((member as any).promoBalance ?? 0) > 0;
+    const rawPromoBalance = Number((member as any).promoBalance ?? 0);
+    const effectivePromoBalance =
+      member.usePromoPlayTime !== false ? rawPromoBalance : 0;
+    let hasSufficientBalance = currentBalance > 0 || effectivePromoBalance > 0;
 
     if (isCombo && member.comboExpiresAt && new Date() <= member.comboExpiresAt) {
       if (member.isLimitedCombo) {
@@ -667,7 +730,12 @@ export class MembersService {
       if (isCombo && member.isLimitedCombo && member.playSeconds <= 0 && currentBalance <= 0) {
         throw new BadRequestException('Tài khoản Combo đã hết thời lượng giới hạn.');
       }
-      throw new BadRequestException('Số dư tài khoản không đủ.');
+      if (currentBalance <= 0 && rawPromoBalance > 0 && member.usePromoPlayTime === false) {
+        throw new BadRequestException(
+          'Tài khoản chính đã hết tiền (tài khoản đang tắt dùng tiền khuyến mãi). Vui lòng nạp thêm tiền.',
+        );
+      }
+      throw new BadRequestException('Tài khoản đã hết tiền. Vui lòng nạp thêm tiền để đăng nhập.');
     }
 
     return {
@@ -881,10 +949,16 @@ export class MembersService {
           0,
           Math.floor((endedAt.getTime() - activeSession.startedAt.getTime()) / 1000),
         );
-        const billableMinutes = Math.max(1, Math.ceil(durationSeconds / 60));
+        const billableMinutes = durationSeconds > 0 ? Math.max(1, Math.ceil(durationSeconds / 60)) : 0;
         const pricePerMinute = Number(activeSession.pricePerMinute ?? 0);
-        const amount =
-          member.memberType === 'VIP' ? billableMinutes * pricePerMinute : 0;
+        const vipWalletRemaining =
+          Math.max(0, Number(member.balance ?? 0)) +
+          (member.usePromoPlayTime !== false
+            ? Math.max(0, Number((member as any).promoBalance ?? 0))
+            : 0);
+        const hasVipPostpaidDebt =
+          member.memberType === 'VIP' && vipWalletRemaining <= 0 && durationSeconds > 5;
+        const amount = hasVipPostpaidDebt ? billableMinutes * pricePerMinute : 0;
 
         await this.prisma.session.update({
           where: { id: activeSession.id },

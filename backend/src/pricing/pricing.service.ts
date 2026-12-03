@@ -25,6 +25,7 @@ const CLIENT_LOCK_SCREEN_BACKGROUND_URL_KEY = '__CLIENT_LOCK_SCREEN_BACKGROUND_U
 const CLIENT_MEMBER_WITHDRAW_ENABLED_KEY = '__CLIENT_MEMBER_WITHDRAW_ENABLED__';
 const CLIENT_MEMBER_TOPUP_REQUEST_ENABLED_KEY = '__CLIENT_MEMBER_TOPUP_REQUEST_ENABLED__';
 const CLIENT_AUTO_APPROVE_MEMBER_TOPUP_KEY = '__CLIENT_AUTO_APPROVE_MEMBER_TOPUP__';
+const CLIENT_ALLOW_SELF_REGISTER_KEY = '__CLIENT_ALLOW_SELF_REGISTER__';
 const CLIENT_ALLOW_SYSTEM_TAB_KEY = '__CLIENT_ALLOW_SYSTEM_TAB__';
 const CLIENT_LOCK_SCREEN_INTERVAL_SECONDS_KEY = '__CLIENT_LOCK_SCREEN_INTERVAL_SECONDS__';
 const DEFAULT_LOCK_SCREEN_INTERVAL_SECONDS = 5;
@@ -32,6 +33,7 @@ const DEFAULT_LOCK_SCREEN_BACKGROUND_MODE = 'none';
 const DEFAULT_MEMBER_WITHDRAW_ENABLED = true;
 const DEFAULT_MEMBER_TOPUP_REQUEST_ENABLED = true;
 const DEFAULT_AUTO_APPROVE_MEMBER_TOPUP = false;
+const DEFAULT_ALLOW_CLIENT_SELF_REGISTER = true;
 const DEFAULT_ALLOW_CLIENT_SYSTEM_TAB = true;
 const CLIENT_AUTO_COLLAPSE_INTERVAL_SECONDS_KEY = '__CLIENT_AUTO_COLLAPSE_INTERVAL_SECONDS__';
 const DEFAULT_AUTO_COLLAPSE_INTERVAL_SECONDS = 0;
@@ -147,6 +149,7 @@ export class PricingService {
       memberWithdrawSetting,
       memberTopupRequestSetting,
       autoApproveMemberTopupSetting,
+      allowClientSelfRegisterSetting,
       allowClientSystemTabSetting,
       intervalSetting,
       collapseSetting,
@@ -200,6 +203,9 @@ export class PricingService {
       this.ensureMemberTopupRequestSetting(),
       this.prisma.appSetting.findUnique({
         where: { key: CLIENT_AUTO_APPROVE_MEMBER_TOPUP_KEY },
+      }),
+      this.prisma.appSetting.findUnique({
+        where: { key: CLIENT_ALLOW_SELF_REGISTER_KEY },
       }),
       this.ensureAllowClientSystemTabSetting(),
       this.prisma.appSetting.findUnique({
@@ -306,13 +312,13 @@ export class PricingService {
       }),
     ]);
 
+    const rawReadyMinutes = Number(config.pricePerMinute);
+    const readyAutoShutdownMinutes = Number.isFinite(rawReadyMinutes)
+      ? Math.min(20, Math.max(0, Math.round(rawReadyMinutes)))
+      : DEFAULT_READY_AUTO_SHUTDOWN_MINUTES;
+
     return {
-      readyAutoShutdownMinutes: Math.max(
-        1,
-        Math.round(
-          Number(config.pricePerMinute) || DEFAULT_READY_AUTO_SHUTDOWN_MINUTES,
-        ),
-      ),
+      readyAutoShutdownMinutes,
       lockScreenBackgroundMode: this.normalizeLockScreenBackgroundMode(
         modeSetting?.value,
       ),
@@ -333,6 +339,10 @@ export class PricingService {
       autoApproveMemberTopup: this.parseBooleanSetting(
         autoApproveMemberTopupSetting?.value,
         DEFAULT_AUTO_APPROVE_MEMBER_TOPUP,
+      ),
+      allowClientSelfRegister: this.parseBooleanSetting(
+        allowClientSelfRegisterSetting?.value,
+        DEFAULT_ALLOW_CLIENT_SELF_REGISTER,
       ),
       allowClientSystemTab: this.parseBooleanSetting(
         allowClientSystemTabSetting?.value,
@@ -408,6 +418,7 @@ export class PricingService {
     const hasAllowMemberWithdraw = payload.allowMemberWithdraw !== undefined;
     const hasAllowMemberTopupRequest = payload.allowMemberTopupRequest !== undefined;
     const hasAutoApproveMemberTopup = payload.autoApproveMemberTopup !== undefined;
+    const hasAllowClientSelfRegister = payload.allowClientSelfRegister !== undefined;
     const hasAllowClientSystemTab = payload.allowClientSystemTab !== undefined;
     const hasLockScreenInterval = payload.lockScreenIntervalSeconds !== undefined;
     const hasAutoCollapseInterval = payload.autoCollapseIntervalSeconds !== undefined;
@@ -449,6 +460,7 @@ export class PricingService {
       !hasAllowMemberWithdraw &&
       !hasAllowMemberTopupRequest &&
       !hasAutoApproveMemberTopup &&
+      !hasAllowClientSelfRegister &&
       !hasAllowClientSystemTab &&
       !hasLockScreenInterval &&
       !hasAutoCollapseInterval &&
@@ -487,9 +499,9 @@ export class PricingService {
     }
 
     if (hasReadyMinutes) {
-      const minutes = Math.max(
-        1,
-        Math.round(payload.readyAutoShutdownMinutes as number),
+      const minutes = Math.min(
+        20,
+        Math.max(0, Math.round(payload.readyAutoShutdownMinutes as number)),
       );
       await this.prisma.pricingConfig.upsert({
         where: { name: CLIENT_READY_AUTO_SHUTDOWN_KEY },
@@ -557,6 +569,18 @@ export class PricingService {
         create: {
           key: CLIENT_AUTO_APPROVE_MEMBER_TOPUP_KEY,
           value: autoApproveMemberTopup ? 'true' : 'false',
+        },
+      });
+    }
+
+    if (hasAllowClientSelfRegister) {
+      const allowClientSelfRegister = payload.allowClientSelfRegister === true;
+      await this.prisma.appSetting.upsert({
+        where: { key: CLIENT_ALLOW_SELF_REGISTER_KEY },
+        update: { value: allowClientSelfRegister ? 'true' : 'false' },
+        create: {
+          key: CLIENT_ALLOW_SELF_REGISTER_KEY,
+          value: allowClientSelfRegister ? 'true' : 'false',
         },
       });
     }

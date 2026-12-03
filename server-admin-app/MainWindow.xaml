@@ -784,6 +784,11 @@
                                         <TextBlock x:Name="ViewModeScreenIcon" Text="" Style="{StaticResource DropdownCheckIconStyle}"/>
                                     </MenuItem.Icon>
                                 </MenuItem>
+                                <MenuItem x:Name="ViewModeFloorMapMenuItem" Header="Sơ đồ phòng máy (Kéo thả)" Click="ViewModeFloorMap_Click" FontSize="15" Padding="12,8">
+                                    <MenuItem.Icon>
+                                        <TextBlock x:Name="ViewModeFloorMapIcon" Text="" Style="{StaticResource DropdownCheckIconStyle}"/>
+                                    </MenuItem.Icon>
+                                </MenuItem>
                             </MenuItem>
                             <Separator />
                             <MenuItem x:Name="ShowOfflineMachinesMenuItem" Header="Hiển thị máy trạm mất kết nối" Click="ShowOfflineMachines_Click" FontSize="15" Padding="12,8" FontWeight="Bold">
@@ -807,6 +812,11 @@
                             <MenuItem x:Name="ViewModeScreenMenuItem2" Header="Dạng màn hình (Game đang chơi)" Click="ViewModeScreen_Click" FontWeight="Normal" FontSize="13" Padding="10,4.5">
                                 <MenuItem.Icon>
                                     <TextBlock x:Name="ViewModeScreenIcon2" Text="" Style="{StaticResource DropdownCheckIconStyle}"/>
+                                </MenuItem.Icon>
+                            </MenuItem>
+                            <MenuItem x:Name="ViewModeFloorMapMenuItem2" Header="Sơ đồ phòng máy (Kéo thả)" Click="ViewModeFloorMap_Click" FontWeight="Normal" FontSize="13" Padding="10,4.5">
+                                <MenuItem.Icon>
+                                    <TextBlock x:Name="ViewModeFloorMapIcon2" Text="" Style="{StaticResource DropdownCheckIconStyle}"/>
                                 </MenuItem.Icon>
                             </MenuItem>
                             <MenuItem x:Name="ShowOfflineMachinesMenuItem2" Header="Hiển thị máy trạm mất kết nối" Click="ShowOfflineMachines_Click" FontSize="13" Padding="10,4.5" FontWeight="Medium">
@@ -924,17 +934,98 @@
                         <MenuItem Header="Giới thiệu" Style="{StaticResource TopLevelMenuItemStyle}" Padding="12,5" Height="32" VerticalContentAlignment="Center" Foreground="White" Click="AboutMenuItem_Click" Cursor="Hand" ToolTip="Thông tin phần mềm &amp; phiên bản"/>
                     </Menu>
 
-                    <Button Grid.Column="1"
-                            x:Name="ReloadAllDataButton" 
-                            Style="{StaticResource HeaderButtonStyle}"
-                            Margin="0,0,8,0" 
-                            Click="ReloadAllData_Click" 
-                            ToolTip="Tải lại toàn bộ dữ liệu và kết nối lại máy chủ (Phím tắt: F5)">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="🔄" Foreground="White" FontSize="13" VerticalAlignment="Center" />
-                            <TextBlock x:Name="ReloadAllDataButtonText" Text="Tải lại (F5)" Foreground="White" VerticalAlignment="Center" Margin="5,0,0,0" FontSize="13" FontWeight="Medium" />
-                        </StackPanel>
-                    </Button>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="ChatLauncherButton"
+                                Margin="0,0,8,0"
+                                BorderThickness="0"
+                                Background="Transparent"
+                                Foreground="White"
+                                Cursor="Hand"
+                                VerticalAlignment="Center"
+                                Click="ChatLauncherButton_Click"
+                                ToolTip="Mở cửa sổ trò chuyện với máy trạm">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <Border x:Name="BtnBorder"
+                                            Background="{TemplateBinding Background}"
+                                            CornerRadius="4">
+                                        <Grid>
+                                            <!-- Nhịp nhấp nháy đỏ báo có tin nhắn mới -->
+                                            <Border x:Name="UnreadAlertOverlay"
+                                                    Background="#EF4444"
+                                                    CornerRadius="4"
+                                                    Opacity="0"
+                                                    IsHitTestVisible="False" />
+                                            <ContentPresenter Margin="8,4" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="Tag" Value="HasUnread">
+                                            <Trigger.EnterActions>
+                                                <BeginStoryboard x:Name="ChatUnreadPulseStoryboard">
+                                                    <Storyboard RepeatBehavior="Forever">
+                                                        <DoubleAnimation Storyboard.TargetName="UnreadAlertOverlay"
+                                                                         Storyboard.TargetProperty="Opacity"
+                                                                         From="0.15" To="0.92" Duration="0:0:0.6" AutoReverse="True">
+                                                            <DoubleAnimation.EasingFunction>
+                                                                <SineEase EasingMode="EaseInOut" />
+                                                            </DoubleAnimation.EasingFunction>
+                                                        </DoubleAnimation>
+                                                    </Storyboard>
+                                                </BeginStoryboard>
+                                            </Trigger.EnterActions>
+                                            <Trigger.ExitActions>
+                                                <StopStoryboard BeginStoryboardName="ChatUnreadPulseStoryboard" />
+                                            </Trigger.ExitActions>
+                                        </Trigger>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="BtnBorder" Property="Background" Value="#2563EB" />
+                                        </Trigger>
+                                        <Trigger Property="IsPressed" Value="True">
+                                            <Setter TargetName="BtnBorder" Property="Background" Value="#1D4ED8" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Button.Template>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Path Data="M21,11.5 A8.38,8.38 0 0 1 20.1,15.3 A8.5,8.5 0 0 1 12.5,20 A8.38,8.38 0 0 1 8.7,19.1 L3,21 L4.9,15.3 A8.38,8.38 0 0 1 4,11.5 A8.5,8.5 0 0 1 8.7,3.9 A8.38,8.38 0 0 1 12.5,3 H13 A8.48,8.48 0 0 1 21,11 Z"
+                                      Width="14" Height="14" Stretch="Uniform"
+                                      Stroke="White" StrokeThickness="1.8"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                      VerticalAlignment="Center" />
+                                <TextBlock Text="Chat" Foreground="White" FontWeight="Medium" FontSize="13" Margin="5,0,0,0" VerticalAlignment="Center" />
+                                <Border x:Name="ChatLauncherUnreadBadge"
+                                        Visibility="Collapsed"
+                                        Background="#EF4444"
+                                        BorderBrush="White"
+                                        BorderThickness="1.2"
+                                        CornerRadius="8.5"
+                                        MinWidth="17" Height="17"
+                                        Padding="4,0"
+                                        Margin="6,0,0,0"
+                                        VerticalAlignment="Center">
+                                    <TextBlock x:Name="ChatLauncherUnreadText"
+                                               Text="0"
+                                               Foreground="White"
+                                               FontWeight="Bold"
+                                               FontSize="10"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center" />
+                                </Border>
+                            </StackPanel>
+                        </Button>
+
+                        <Button x:Name="ReloadAllDataButton" 
+                                Style="{StaticResource HeaderButtonStyle}"
+                                Margin="0,0,8,0" 
+                                Click="ReloadAllData_Click" 
+                                ToolTip="Tải lại toàn bộ dữ liệu và kết nối lại máy chủ (Phím tắt: F5)">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="🔄" Foreground="White" FontSize="13" VerticalAlignment="Center" />
+                                <TextBlock x:Name="ReloadAllDataButtonText" Text="Tải lại (F5)" Foreground="White" VerticalAlignment="Center" Margin="5,0,0,0" FontSize="13" FontWeight="Medium" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
 
                     <Button Grid.Column="2"
                             x:Name="ToggleAppModeButton"
@@ -1152,12 +1243,33 @@
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <svgc:SvgViewbox Source="{Binding StatusIconPath}"
-                                                                 Width="{DynamicResource MachineTableIconSize}"
-                                                                 Height="{DynamicResource MachineTableIconSize}"
-                                                                 Margin="4,0,8,0"
-                                                                 VerticalAlignment="Center"
-                                                                 ToolTip="{Binding StatusIconToolTip}" />
+                                                <Button Margin="2,0,6,0"
+                                                        Padding="3"
+                                                        Cursor="Hand"
+                                                        Focusable="False"
+                                                        VerticalAlignment="Center"
+                                                        Click="MachineIconQuickAction_Click"
+                                                        ToolTip="Nhấn để mở thao tác nhanh">
+                                                    <Button.Template>
+                                                        <ControlTemplate TargetType="Button">
+                                                            <Border x:Name="IconBd"
+                                                                    Background="Transparent"
+                                                                    CornerRadius="6"
+                                                                    Padding="{TemplateBinding Padding}">
+                                                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                            </Border>
+                                                            <ControlTemplate.Triggers>
+                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                    <Setter TargetName="IconBd" Property="Background" Value="#2638BDF8" />
+                                                                </Trigger>
+                                                            </ControlTemplate.Triggers>
+                                                        </ControlTemplate>
+                                                    </Button.Template>
+                                                    <svgc:SvgViewbox Source="{Binding StatusIconPath}"
+                                                                     Width="{DynamicResource MachineTableIconSize}"
+                                                                     Height="{DynamicResource MachineTableIconSize}"
+                                                                     VerticalAlignment="Center" />
+                                                </Button>
                                                 <TextBlock Text="{Binding Name}" 
                                                            VerticalAlignment="Center" 
                                                            FontWeight="SemiBold"
@@ -1471,7 +1583,7 @@
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
-                                <DataGridTemplateColumn x:Name="MachineRemainingTimeColumn" Header="Còn lại" Width="0.95*">
+                                <DataGridTemplateColumn x:Name="MachineRemainingTimeColumn" Header="Còn lại" Width="1.2*">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
                                             <Border CornerRadius="6" 
@@ -1504,35 +1616,67 @@
                                                         </Style.Triggers>
                                                     </Style>
                                                 </Border.Style>
-                                                <TextBlock Text="{Binding RemainingText}"
-                                                           VerticalAlignment="Center"
-                                                           HorizontalAlignment="Center"
-                                                           FontWeight="SemiBold"
-                                                           FontSize="12"
-                                                           TextTrimming="CharacterEllipsis">
-                                                    <TextBlock.Style>
-                                                        <Style TargetType="TextBlock">
-                                                            <Setter Property="Foreground" Value="{DynamicResource ColorRemainingTimeFgBrush}" />
-                                                            <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding RemainingTimeAlertLevel}" Value="Warning">
-                                                                    <Setter Property="Foreground" Value="#D97706" />
-                                                                    <Setter Property="FontWeight" Value="Bold" />
-                                                                </DataTrigger>
-                                                                <DataTrigger Binding="{Binding RemainingTimeAlertLevel}" Value="Critical">
-                                                                    <Setter Property="Foreground" Value="#DC2626" />
-                                                                    <Setter Property="FontWeight" Value="Bold" />
-                                                                </DataTrigger>
-                                                                <DataTrigger Binding="{Binding RemainingText}" Value="-">
-                                                                    <Setter Property="Foreground" Value="#94A3B8" />
-                                                                    <Setter Property="FontWeight" Value="Normal" />
-                                                                </DataTrigger>
-                                                                <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType={x:Type DataGridRow}}}" Value="True">
-                                                                    <Setter Property="Foreground" Value="White" />
-                                                                </DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </TextBlock.Style>
-                                                </TextBlock>
+                                                <StackPanel Orientation="Horizontal"
+                                                            HorizontalAlignment="Center"
+                                                            VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding RemainingPrimaryText}"
+                                                               VerticalAlignment="Center"
+                                                               FontWeight="SemiBold"
+                                                               FontSize="12"
+                                                               TextTrimming="CharacterEllipsis">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Foreground" Value="{DynamicResource ColorRemainingTimeFgBrush}" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding RemainingTimeAlertLevel}" Value="Warning">
+                                                                        <Setter Property="Foreground" Value="#D97706" />
+                                                                        <Setter Property="FontWeight" Value="Bold" />
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding RemainingTimeAlertLevel}" Value="Critical">
+                                                                        <Setter Property="Foreground" Value="#DC2626" />
+                                                                        <Setter Property="FontWeight" Value="Bold" />
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding RemainingText}" Value="-">
+                                                                        <Setter Property="Foreground" Value="#94A3B8" />
+                                                                        <Setter Property="FontWeight" Value="Normal" />
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType={x:Type DataGridRow}}}" Value="True">
+                                                                        <Setter Property="Foreground" Value="White" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                    <TextBlock Text="{Binding RemainingSuffixText}"
+                                                               VerticalAlignment="Center"
+                                                               FontWeight="Bold"
+                                                               FontSize="12">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                                <Setter Property="Foreground" Value="#059669" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding HasRemainingSuffix}" Value="True">
+                                                                        <Setter Property="Visibility" Value="Visible" />
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding IsRemainingPostpaidSuffix}" Value="True">
+                                                                        <Setter Property="Foreground" Value="#D97706" />
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType={x:Type DataGridRow}}}" Value="True">
+                                                                        <Setter Property="Foreground" Value="#A7F3D0" />
+                                                                    </DataTrigger>
+                                                                    <MultiDataTrigger>
+                                                                        <MultiDataTrigger.Conditions>
+                                                                            <Condition Binding="{Binding IsRemainingPostpaidSuffix}" Value="True" />
+                                                                            <Condition Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType={x:Type DataGridRow}}}" Value="True" />
+                                                                        </MultiDataTrigger.Conditions>
+                                                                        <Setter Property="Foreground" Value="#FDE68A" />
+                                                                    </MultiDataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                </StackPanel>
                                             </Border>
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
@@ -2309,6 +2453,161 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                         </ScrollViewer>
+
+                        <!-- Visual Floor Map View (Drag & Drop) -->
+                        <Grid x:Name="MachinesFloorMapView"
+                              Grid.Row="2"
+                              Visibility="Collapsed"
+                              Background="#F8FAFC">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+
+                            <!-- Floor Map Top Toolbar -->
+                            <Border Grid.Row="0"
+                                    Background="White"
+                                    BorderBrush="#E2E8F0"
+                                    BorderThickness="0,0,0,1"
+                                    Padding="14,9">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <!-- Left: Legend Pills -->
+                                    <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="SƠ ĐỒ PHÒNG MÁY"
+                                                   FontSize="13"
+                                                   FontWeight="Bold"
+                                                   Foreground="#0F172A"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0,0,14,0" />
+
+                                        <Border Background="#ECFDF5" BorderBrush="#A7F3D0" BorderThickness="1" CornerRadius="10" Padding="8,3" Margin="0,0,6,0" VerticalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Ellipse Width="7" Height="7" Fill="#10B981" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                                <TextBlock Text="Trống" FontSize="11" FontWeight="SemiBold" Foreground="#047857" />
+                                            </StackPanel>
+                                        </Border>
+
+                                        <Border Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="10" Padding="8,3" Margin="0,0,6,0" VerticalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Ellipse Width="7" Height="7" Fill="#2563EB" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                                <TextBlock Text="Đang chơi" FontSize="11" FontWeight="SemiBold" Foreground="#1D4ED8" />
+                                            </StackPanel>
+                                        </Border>
+
+                                        <Border Background="#FEF3C7" BorderBrush="#FCD34D" BorderThickness="1" CornerRadius="10" Padding="8,3" Margin="0,0,6,0" VerticalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Ellipse Width="7" Height="7" Fill="#F59E0B" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                                <TextBlock Text="Sắp hết giờ" FontSize="11" FontWeight="SemiBold" Foreground="#B45309" />
+                                            </StackPanel>
+                                        </Border>
+
+                                        <Border Background="#CCFBF1" BorderBrush="#99F6E4" BorderThickness="1" CornerRadius="10" Padding="8,3" Margin="0,0,6,0" VerticalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Ellipse Width="7" Height="7" Fill="#0D9488" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                                <TextBlock Text="Có gọi món" FontSize="11" FontWeight="SemiBold" Foreground="#0F766E" />
+                                            </StackPanel>
+                                        </Border>
+
+                                        <Border Background="#F1F5F9" BorderBrush="#CBD5E1" BorderThickness="1" CornerRadius="10" Padding="8,3" VerticalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Ellipse Width="7" Height="7" Fill="#94A3B8" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                                <TextBlock Text="Tắt máy" FontSize="11" FontWeight="SemiBold" Foreground="#475569" />
+                                            </StackPanel>
+                                        </Border>
+                                    </WrapPanel>
+
+                                    <!-- Right: Controls -->
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <CheckBox x:Name="FloorMapEditModeCheckBox"
+                                                  Content="Chế độ kéo thả (Sửa sơ đồ)"
+                                                  FontSize="12"
+                                                  FontWeight="SemiBold"
+                                                  Foreground="#1E293B"
+                                                  VerticalAlignment="Center"
+                                                  Margin="0,0,12,0"
+                                                  Cursor="Hand"
+                                                  Checked="FloorMapEditModeCheckBox_Changed"
+                                                  Unchecked="FloorMapEditModeCheckBox_Changed" />
+
+                                        <Button x:Name="FloorMapAddZoneButton"
+                                                Padding="10,5"
+                                                Margin="0,0,6,0"
+                                                Background="#EFF6FF"
+                                                BorderBrush="#BFDBFE"
+                                                BorderThickness="1"
+                                                Foreground="#1D4ED8"
+                                                FontSize="12"
+                                                FontWeight="SemiBold"
+                                                Cursor="Hand"
+                                                Content="+ Thêm khu"
+                                                Click="FloorMapAddZoneButton_Click" />
+
+                                        <Button x:Name="FloorMapAutoArrangeButton"
+                                                Padding="10,5"
+                                                Margin="0,0,12,0"
+                                                Background="#F8FAFC"
+                                                BorderBrush="#CBD5E1"
+                                                BorderThickness="1"
+                                                Foreground="#334155"
+                                                FontSize="12"
+                                                FontWeight="SemiBold"
+                                                Cursor="Hand"
+                                                Content="Sắp xếp gọn"
+                                                ToolTip="Tự động xếp các máy ngay ngắn theo nhóm"
+                                                Click="FloorMapAutoArrangeButton_Click" />
+
+                                        <TextBlock Text="Zoom:" FontSize="11.5" Foreground="#64748B" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                        <Slider x:Name="FloorMapZoomSlider"
+                                                Width="85"
+                                                Minimum="0.65"
+                                                Maximum="1.30"
+                                                Value="1.0"
+                                                VerticalAlignment="Center"
+                                                ValueChanged="FloorMapZoomSlider_ValueChanged" />
+                                        <TextBlock x:Name="FloorMapZoomTextBlock"
+                                                   Text="100%"
+                                                   Width="36"
+                                                   FontSize="11.5"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="#334155"
+                                                   VerticalAlignment="Center"
+                                                   Margin="4,0,0,0" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+
+                            <!-- Scrollable Dotted Grid Canvas -->
+                            <ScrollViewer x:Name="FloorMapScrollViewer"
+                                          Grid.Row="1"
+                                          HorizontalScrollBarVisibility="Auto"
+                                          VerticalScrollBarVisibility="Auto"
+                                          Background="#F8FAFC">
+                                <Canvas x:Name="FloorMapCanvas"
+                                        Width="2200"
+                                        Height="1400"
+                                        ClipToBounds="True">
+                                    <Canvas.LayoutTransform>
+                                        <ScaleTransform x:Name="FloorMapScaleTransform" ScaleX="1" ScaleY="1" />
+                                    </Canvas.LayoutTransform>
+                                    <Canvas.Background>
+                                        <DrawingBrush TileMode="Tile" Viewport="0,0,20,20" ViewportUnits="Absolute">
+                                            <DrawingBrush.Drawing>
+                                                <GeometryDrawing Brush="#E2E8F0">
+                                                    <GeometryDrawing.Geometry>
+                                                        <EllipseGeometry Center="10,10" RadiusX="1.1" RadiusY="1.1" />
+                                                    </GeometryDrawing.Geometry>
+                                                </GeometryDrawing>
+                                            </DrawingBrush.Drawing>
+                                        </DrawingBrush>
+                                    </Canvas.Background>
+                                </Canvas>
+                            </ScrollViewer>
+                        </Grid>
 
                         <!-- Machine Status Footer Bar -->
                         <Border Grid.Row="3"
@@ -4744,6 +5043,299 @@
                                 <Border Grid.Row="3" Background="#F1F5F9" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="12,6" HorizontalAlignment="Left" Margin="0,10,0,0">
                                     <TextBlock x:Name="AlertLogsInfoTextBlock"
                                                Text="Chưa tải nhật ký cảnh báo"
+                                               Foreground="#475569"
+                                               FontSize="11.5"
+                                               FontWeight="Medium"
+                                               VerticalAlignment="Center" />
+                                </Border>
+                            </Grid>
+                        </TabItem>
+
+                        <!-- SubTab 5: Member Requests (Nhật ký yêu cầu) -->
+                        <TabItem x:Name="MemberRequestsTabItem" Selector.Selected="MemberRequestsTabItem_Selected">
+                            <TabItem.Header>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock VerticalAlignment="Center" Text="&#x1F4E9;" Margin="0,0,7,0" FontSize="15" />
+                                    <TextBlock VerticalAlignment="Center" Text="Nhật ký yêu cầu" FontWeight="SemiBold" FontSize="13" />
+                                    <Border x:Name="MemberRequestsPendingBadge"
+                                            Background="#DC2626"
+                                            CornerRadius="9"
+                                            Padding="6,1"
+                                            Margin="6,0,0,0"
+                                            VerticalAlignment="Center"
+                                            Visibility="Collapsed">
+                                        <TextBlock x:Name="MemberRequestsPendingBadgeText"
+                                                   Text="0"
+                                                   Foreground="White"
+                                                   FontSize="10.5"
+                                                   FontWeight="Bold" />
+                                    </Border>
+                                </StackPanel>
+                            </TabItem.Header>
+                            <Grid Margin="12,10,12,12">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                                <!-- Filter Toolbar Card -->
+                                <Border Grid.Row="0" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="14,10" Margin="0,0,0,10">
+                                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button x:Name="MemberRequestsRefreshButton"
+                                                Click="MemberRequestsRefreshButton_Click"
+                                                Padding="14,6"
+                                                Height="32"
+                                                Margin="0,0,12,4"
+                                                Background="#2563EB"
+                                                Foreground="White"
+                                                BorderThickness="0"
+                                                FontWeight="SemiBold"
+                                                Cursor="Hand">
+                                            <Button.Resources>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="CornerRadius" Value="7" />
+                                                </Style>
+                                            </Button.Resources>
+                                            <TextBlock Text="🔄 Tải lại" VerticalAlignment="Center" />
+                                        </Button>
+
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,4">
+                                            <TextBlock Text="Trạng thái:" FontSize="12" FontWeight="SemiBold" Foreground="#475569" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                            <ComboBox x:Name="MemberRequestStatusFilterComboBox"
+                                                      Width="136"
+                                                      Height="32"
+                                                      SelectedIndex="0"
+                                                      SelectionChanged="MemberRequestFilter_Changed">
+                                                <ComboBoxItem Content="Tất cả" Tag="ALL" />
+                                                <ComboBoxItem Content="Chờ xử lý" Tag="PENDING" />
+                                                <ComboBoxItem Content="Đang xử lý" Tag="IN_PROGRESS" />
+                                                <ComboBoxItem Content="Hoàn thành" Tag="COMPLETED" />
+                                                <ComboBoxItem Content="Từ chối" Tag="REJECTED" />
+                                            </ComboBox>
+                                        </StackPanel>
+
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,4">
+                                            <TextBlock Text="Danh mục:" FontSize="12" FontWeight="SemiBold" Foreground="#475569" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                            <ComboBox x:Name="MemberRequestCategoryFilterComboBox"
+                                                      Width="168"
+                                                      Height="32"
+                                                      SelectedIndex="0"
+                                                      SelectionChanged="MemberRequestFilter_Changed">
+                                                <ComboBoxItem Content="Tất cả danh mục" Tag="ALL" />
+                                                <ComboBoxItem Content="Cài game mới" Tag="NEW_GAME" />
+                                                <ComboBoxItem Content="Cập nhật game" Tag="UPDATE_GAME" />
+                                                <ComboBoxItem Content="Cài phần mềm" Tag="SOFTWARE" />
+                                                <ComboBoxItem Content="Báo lỗi máy / thiết bị" Tag="HARDWARE_ISSUE" />
+                                                <ComboBoxItem Content="Khác" Tag="OTHER" />
+                                            </ComboBox>
+                                        </StackPanel>
+
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,4">
+                                            <TextBlock Text="Tìm:" FontSize="12" FontWeight="SemiBold" Foreground="#475569" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                            <TextBox x:Name="MemberRequestSearchTextBox"
+                                                     Width="210"
+                                                     Height="32"
+                                                     Padding="8,0"
+                                                     VerticalContentAlignment="Center"
+                                                     KeyDown="MemberRequestSearchTextBox_KeyDown" />
+                                        </StackPanel>
+
+                                        <Button x:Name="MemberRequestsClearCompletedButton"
+                                                Click="MemberRequestsClearCompletedButton_Click"
+                                                Padding="12,6"
+                                                Height="32"
+                                                Margin="0,0,0,4"
+                                                Background="#FEF2F2"
+                                                Foreground="#DC2626"
+                                                BorderBrush="#FECACA"
+                                                BorderThickness="1"
+                                                FontWeight="SemiBold"
+                                                Cursor="Hand">
+                                            <Button.Resources>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="CornerRadius" Value="7" />
+                                                </Style>
+                                            </Button.Resources>
+                                            <TextBlock Text="🧹 Dọn mục đã xong" VerticalAlignment="Center" />
+                                        </Button>
+                                    </WrapPanel>
+                                </Border>
+
+                                <!-- KPI Summary Row -->
+                                <Grid Grid.Row="1" Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="12" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="12" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="12" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <Border Grid.Column="0" Background="#FFFBEB" BorderBrush="#FDE68A" BorderThickness="1" CornerRadius="10" Padding="14,10">
+                                        <StackPanel>
+                                            <TextBlock Text="CHỜ XỬ LÝ" FontSize="11" FontWeight="SemiBold" Foreground="#B45309" />
+                                            <TextBlock x:Name="MemberRequestPendingCountTextBlock" Text="0" FontSize="20" FontWeight="Bold" Foreground="#D97706" Margin="0,3,0,0" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Border Grid.Column="2" Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="10" Padding="14,10">
+                                        <StackPanel>
+                                            <TextBlock Text="ĐANG XỬ LÝ" FontSize="11" FontWeight="SemiBold" Foreground="#1D4ED8" />
+                                            <TextBlock x:Name="MemberRequestInProgressCountTextBlock" Text="0" FontSize="20" FontWeight="Bold" Foreground="#2563EB" Margin="0,3,0,0" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Border Grid.Column="4" Background="#ECFDF5" BorderBrush="#A7F3D0" BorderThickness="1" CornerRadius="10" Padding="14,10">
+                                        <StackPanel>
+                                            <TextBlock Text="HOÀN THÀNH" FontSize="11" FontWeight="SemiBold" Foreground="#047857" />
+                                            <TextBlock x:Name="MemberRequestCompletedCountTextBlock" Text="0" FontSize="20" FontWeight="Bold" Foreground="#059669" Margin="0,3,0,0" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Border Grid.Column="6" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="10" Padding="14,10">
+                                        <StackPanel>
+                                            <TextBlock Text="TỔNG YÊU CẦU" FontSize="11" FontWeight="SemiBold" Foreground="#64748B" />
+                                            <TextBlock x:Name="MemberRequestTotalCountTextBlock" Text="0" FontSize="20" FontWeight="Bold" Foreground="#0F172A" Margin="0,3,0,0" />
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
+
+                                <!-- Requests DataGrid -->
+                                <Border Grid.Row="2" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="2">
+                                    <DataGrid x:Name="MemberRequestsDataGrid"
+                                              AutoGenerateColumns="False"
+                                              IsReadOnly="True"
+                                              CanUserAddRows="False"
+                                              CanUserDeleteRows="False"
+                                              HeadersVisibility="Column"
+                                              GridLinesVisibility="Horizontal"
+                                              HorizontalGridLinesBrush="#F1F5F9"
+                                              BorderThickness="0"
+                                              MinRowHeight="46"
+                                              AlternationCount="2"
+                                              SelectionMode="Single"
+                                              MouseDoubleClick="MemberRequestsDataGrid_MouseDoubleClick">
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="Thời gian" Binding="{Binding TimeText}" Width="140" />
+                                            <DataGridTemplateColumn Header="Trạng thái" Width="118">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <Border Background="{Binding StatusBackground}"
+                                                                BorderBrush="{Binding StatusBorderBrush}"
+                                                                BorderThickness="1"
+                                                                CornerRadius="6"
+                                                                Padding="8,3"
+                                                                HorizontalAlignment="Center"
+                                                                VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding StatusLabel}"
+                                                                       Foreground="{Binding StatusForeground}"
+                                                                       FontSize="11.5"
+                                                                       FontWeight="Bold" />
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="Danh mục" Width="154">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <Border Background="{Binding CategoryBackground}"
+                                                                CornerRadius="6"
+                                                                Padding="8,3"
+                                                                HorizontalAlignment="Left"
+                                                                VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding CategoryLabel}"
+                                                                       Foreground="{Binding CategoryForeground}"
+                                                                       FontSize="11.5"
+                                                                       FontWeight="SemiBold" />
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTextColumn Header="Máy trạm" Binding="{Binding PcName}" Width="110" />
+                                            <DataGridTextColumn Header="Hội viên" Binding="{Binding MemberUsername}" Width="115" ElementStyle="{StaticResource BoldBlackDataGridText}" />
+                                            <DataGridTemplateColumn Header="Nội dung yêu cầu" Width="2.2*">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <StackPanel VerticalAlignment="Center" Margin="4,4">
+                                                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" Foreground="#0F172A" TextWrapping="Wrap" />
+                                                            <TextBlock Text="{Binding DescriptionText}"
+                                                                       Foreground="#64748B"
+                                                                       FontSize="11.5"
+                                                                       TextWrapping="Wrap"
+                                                                       Visibility="{Binding DescriptionVisibility}" />
+                                                        </StackPanel>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTextColumn Header="Phản hồi Admin" Binding="{Binding AdminNoteText}" Width="1.4*" />
+                                            <DataGridTemplateColumn Header="Thao tác" Width="225">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
+                                                            <Button Content="Đang làm"
+                                                                    Tag="{Binding Id}"
+                                                                    Click="MemberRequestMarkInProgressButton_Click"
+                                                                    Padding="7,4"
+                                                                    Margin="0,0,4,0"
+                                                                    FontSize="11"
+                                                                    FontWeight="SemiBold"
+                                                                    Background="#EFF6FF"
+                                                                    Foreground="#2563EB"
+                                                                    BorderBrush="#BFDBFE"
+                                                                    BorderThickness="1"
+                                                                    Cursor="Hand" />
+                                                            <Button Content="Xong"
+                                                                    Tag="{Binding Id}"
+                                                                    Click="MemberRequestMarkCompletedButton_Click"
+                                                                    Padding="7,4"
+                                                                    Margin="0,0,4,0"
+                                                                    FontSize="11"
+                                                                    FontWeight="SemiBold"
+                                                                    Background="#ECFDF5"
+                                                                    Foreground="#059669"
+                                                                    BorderBrush="#A7F3D0"
+                                                                    BorderThickness="1"
+                                                                    Cursor="Hand" />
+                                                            <Button Content="Phản hồi"
+                                                                    Tag="{Binding Id}"
+                                                                    Click="MemberRequestReplyButton_Click"
+                                                                    Padding="7,4"
+                                                                    Margin="0,0,4,0"
+                                                                    FontSize="11"
+                                                                    FontWeight="SemiBold"
+                                                                    Background="#F8FAFC"
+                                                                    Foreground="#334155"
+                                                                    BorderBrush="#CBD5E1"
+                                                                    BorderThickness="1"
+                                                                    Cursor="Hand" />
+                                                            <Button Content="✕"
+                                                                    Tag="{Binding Id}"
+                                                                    ToolTip="Xóa yêu cầu"
+                                                                    Click="MemberRequestDeleteButton_Click"
+                                                                    Padding="6,4"
+                                                                    FontSize="11"
+                                                                    FontWeight="Bold"
+                                                                    Background="#FEF2F2"
+                                                                    Foreground="#DC2626"
+                                                                    BorderBrush="#FECACA"
+                                                                    BorderThickness="1"
+                                                                    Cursor="Hand" />
+                                                        </StackPanel>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </Border>
+
+                                <!-- Bottom Status Pill -->
+                                <Border Grid.Row="3" Background="#F1F5F9" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="12,6" HorizontalAlignment="Left" Margin="0,10,0,0">
+                                    <TextBlock x:Name="MemberRequestsInfoTextBlock"
+                                               Text="Chưa tải nhật ký yêu cầu • Nhấp đúp dòng để phản hồi nhanh cho máy trạm"
                                                Foreground="#475569"
                                                FontSize="11.5"
                                                FontWeight="Medium"
@@ -10029,8 +10621,8 @@
 
                                                 <DockPanel Grid.Row="0" LastChildFill="False">
                                                     <StackPanel DockPanel.Dock="Left">
-                                                        <TextBlock Text="📋 BẢNG 10 MỐC THƯỞNG VÒNG QUAY" FontSize="13.5" FontWeight="Bold" Foreground="#1E293B" />
-                                                        <TextBlock Text="Nhấp đúp vào ô Tỉ lệ (%) để sửa số hoặc dùng công cụ tính bên phải" FontSize="11.5" Foreground="#64748B" Margin="0,2,0,0" />
+                                                        <TextBlock Text="📋 BẢNG 10 MỐC THƯỞNG TIỀN KM VÒNG QUAY" FontSize="13.5" FontWeight="Bold" Foreground="#1E293B" />
+                                                        <TextBlock Text="Nhấp đúp vào ô Tiền KM (VNĐ) hoặc Tỉ lệ (%) để sửa, hoặc dùng công cụ tính bên phải" FontSize="11.5" Foreground="#64748B" Margin="0,2,0,0" />
                                                     </StackPanel>
                                                 </DockPanel>
 
@@ -10066,16 +10658,28 @@
                                                         </Style>
                                                     </DataGrid.ColumnHeaderStyle>
                                                     <DataGrid.Columns>
-                                                        <!-- Mốc thưởng -->
-                                                        <DataGridTemplateColumn Header="MỐC THƯỞNG" Width="120" IsReadOnly="True">
-                                                            <DataGridTemplateColumn.CellTemplate>
-                                                                <DataTemplate>
-                                                                    <Border Background="{Binding RarityBackground}" CornerRadius="5" Padding="7,3" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,0">
-                                                                        <TextBlock Text="{Binding MinutesText}" FontWeight="Bold" FontSize="12" Foreground="{Binding RarityForeground}" />
-                                                                    </Border>
-                                                                </DataTemplate>
-                                                            </DataGridTemplateColumn.CellTemplate>
-                                                        </DataGridTemplateColumn>
+                                                        <!-- Mốc thưởng Tiền KM (Editable) -->
+                                                        <DataGridTextColumn Header="TIỀN KM (VNĐ)" Binding="{Binding Amount, Mode=TwoWay, UpdateSourceTrigger=LostFocus, StringFormat='{}{0:N0}'}" Width="125" IsReadOnly="False">
+                                                            <DataGridTextColumn.ElementStyle>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="FontWeight" Value="Bold" />
+                                                                    <Setter Property="FontSize" Value="12.5" />
+                                                                    <Setter Property="Foreground" Value="#0F172A" />
+                                                                    <Setter Property="VerticalAlignment" Value="Center" />
+                                                                    <Setter Property="HorizontalAlignment" Value="Right" />
+                                                                    <Setter Property="Margin" Value="0,0,10,0" />
+                                                                </Style>
+                                                            </DataGridTextColumn.ElementStyle>
+                                                            <DataGridTextColumn.EditingElementStyle>
+                                                                <Style TargetType="TextBox">
+                                                                    <Setter Property="Padding" Value="4,2" />
+                                                                    <Setter Property="FontWeight" Value="Bold" />
+                                                                    <Setter Property="FontSize" Value="12.5" />
+                                                                    <Setter Property="HorizontalContentAlignment" Value="Right" />
+                                                                    <Setter Property="VerticalContentAlignment" Value="Center" />
+                                                                </Style>
+                                                            </DataGridTextColumn.EditingElementStyle>
+                                                        </DataGridTextColumn>
 
                                                         <!-- Tỉ lệ % -->
                                                         <DataGridTextColumn Header="TỈ LỆ (%)" Binding="{Binding Chance, Mode=TwoWay, UpdateSourceTrigger=LostFocus, StringFormat='{}{0:0.####}'}" Width="95" IsReadOnly="False">
@@ -10170,33 +10774,33 @@
                                                         </StackPanel>
                                                     </StackPanel>
 
-                                                    <!-- Box 1: Mốc thấp nhất (0 phút) -->
+                                                    <!-- Box 1: Mốc thấp nhất (0đ) -->
                                                     <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,0,0,10">
                                                         <StackPanel>
                                                             <DockPanel LastChildFill="False">
-                                                                <TextBlock Text="1. Tỉ lệ mốc 0 phút (Thấp nhất):" FontWeight="SemiBold" FontSize="12" Foreground="#334155" DockPanel.Dock="Left" VerticalAlignment="Center" />
+                                                                <TextBlock Text="1. Tỉ lệ mốc 0đ (Thấp nhất):" FontWeight="SemiBold" FontSize="12" Foreground="#334155" DockPanel.Dock="Left" VerticalAlignment="Center" />
                                                                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
                                                                     <TextBox x:Name="AutoMinChanceTextBox" Text="28" Width="50" Height="26" Padding="3,1" TextAlignment="Center" FontWeight="Bold" FontSize="12.5" Foreground="#2563EB" VerticalContentAlignment="Center" TextChanged="AutoMinChanceTextBox_TextChanged" />
                                                                     <TextBlock Text="%" FontWeight="Bold" FontSize="12" Foreground="#64748B" VerticalAlignment="Center" Margin="3,0,0,0" />
                                                                 </StackPanel>
                                                             </DockPanel>
                                                             <Slider x:Name="AutoMinChanceSlider" Margin="0,6,0,0" Minimum="5" Maximum="60" Value="28" SmallChange="0.5" LargeChange="5" ValueChanged="AutoMinChanceSlider_ValueChanged" />
-                                                            <TextBlock Text="* Tỉ lệ quay vào ô 0 phút (trắng tay). Số này càng cao thì phòng máy càng tiết kiệm." FontSize="10.5" Foreground="#94A3B8" Margin="0,3,0,0" TextWrapping="Wrap" />
+                                                            <TextBlock Text="* Tỉ lệ quay vào ô 0đ (trắng tay). Số này càng cao thì phòng máy càng tiết kiệm tiền KM." FontSize="10.5" Foreground="#94A3B8" Margin="0,3,0,0" TextWrapping="Wrap" />
                                                         </StackPanel>
                                                     </Border>
 
-                                                    <!-- Box 2: Mốc Jackpot (30 phút) -->
+                                                    <!-- Box 2: Mốc Jackpot (Cao nhất) -->
                                                     <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,0,0,10">
                                                         <StackPanel>
                                                             <DockPanel LastChildFill="False">
-                                                                <TextBlock Text="2. Tỉ lệ mốc Jackpot 30 phút (Cao nhất):" FontWeight="SemiBold" FontSize="12" Foreground="#334155" DockPanel.Dock="Left" VerticalAlignment="Center" />
+                                                                <TextBlock Text="2. Tỉ lệ mốc Jackpot (Cao nhất):" FontWeight="SemiBold" FontSize="12" Foreground="#334155" DockPanel.Dock="Left" VerticalAlignment="Center" />
                                                                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
                                                                     <TextBox x:Name="AutoJackpotChanceTextBox" Text="0.5" Width="50" Height="26" Padding="3,1" TextAlignment="Center" FontWeight="Bold" FontSize="12.5" Foreground="#DC2626" VerticalContentAlignment="Center" TextChanged="AutoJackpotChanceTextBox_TextChanged" />
                                                                     <TextBlock Text="%" FontWeight="Bold" FontSize="12" Foreground="#64748B" VerticalAlignment="Center" Margin="3,0,0,0" />
                                                                 </StackPanel>
                                                             </DockPanel>
                                                             <Slider x:Name="AutoJackpotChanceSlider" Margin="0,6,0,0" Minimum="0.1" Maximum="5.0" Value="0.5" SmallChange="0.1" LargeChange="0.5" ValueChanged="AutoJackpotChanceSlider_ValueChanged" />
-                                                            <TextBlock Text="* Tỉ lệ quay trúng giải đặc biệt (30 phút). Khuyên dùng từ 0.2% đến 1.0%." FontSize="10.5" Foreground="#94A3B8" Margin="0,3,0,0" TextWrapping="Wrap" />
+                                                            <TextBlock Text="* Tỉ lệ quay trúng giải đặc biệt Tiền KM cao nhất. Khuyên dùng từ 0.2% đến 1.0%." FontSize="10.5" Foreground="#94A3B8" Margin="0,3,0,0" TextWrapping="Wrap" />
                                                         </StackPanel>
                                                     </Border>
 
@@ -10243,7 +10847,7 @@
                                                                         <DockPanel LastChildFill="False">
                                                                             <StackPanel DockPanel.Dock="Left">
                                                                                 <TextBlock Text="🟢 Khách dễ trúng (Tri ân)" FontWeight="Bold" FontSize="11.5" Foreground="#15803D" />
-                                                                                <TextBlock Text="0p: 18% | 1-4p: 55% | 30p: 1.0%" FontSize="10.5" Foreground="#4B5563" Margin="0,1,0,0" />
+                                                                                <TextBlock Text="0đ: 18% | Mốc thấp: 55% | Jackpot: 1.0%" FontSize="10.5" Foreground="#4B5563" Margin="0,1,0,0" />
                                                                             </StackPanel>
                                                                             <Border DockPanel.Dock="Right" Background="#DCFCE7" CornerRadius="4" Padding="6,2" VerticalAlignment="Center">
                                                                                 <TextBlock Text="Áp dụng" FontSize="10.5" FontWeight="Bold" Foreground="#166534" />
@@ -10261,7 +10865,7 @@
                                                                         <DockPanel LastChildFill="False">
                                                                             <StackPanel DockPanel.Dock="Left">
                                                                                 <TextBlock Text="🟡 Tiêu chuẩn (Cân bằng mặc định)" FontWeight="Bold" FontSize="11.5" Foreground="#B45309" />
-                                                                                <TextBlock Text="0p: 28% | 1-4p: 45% | 30p: 0.5%" FontSize="10.5" Foreground="#4B5563" Margin="0,1,0,0" />
+                                                                                <TextBlock Text="0đ: 28% | Mốc thấp: 45% | Jackpot: 0.5%" FontSize="10.5" Foreground="#4B5563" Margin="0,1,0,0" />
                                                                             </StackPanel>
                                                                             <Border DockPanel.Dock="Right" Background="#FEF3C7" CornerRadius="4" Padding="6,2" VerticalAlignment="Center">
                                                                                 <TextBlock Text="Áp dụng" FontSize="10.5" FontWeight="Bold" Foreground="#92400E" />
@@ -10278,8 +10882,8 @@
                                                                     <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6" Padding="{TemplateBinding Padding}">
                                                                         <DockPanel LastChildFill="False">
                                                                             <StackPanel DockPanel.Dock="Left">
-                                                                                <TextBlock Text="🔴 Giữ giờ chơi (Tiết kiệm)" FontWeight="Bold" FontSize="11.5" Foreground="#BE123C" />
-                                                                                <TextBlock Text="0p: 38% | 1-4p: 42% | 30p: 0.2%" FontSize="10.5" Foreground="#4B5563" Margin="0,1,0,0" />
+                                                                                <TextBlock Text="🔴 Tiết kiệm Tiền KM" FontWeight="Bold" FontSize="11.5" Foreground="#BE123C" />
+                                                                                <TextBlock Text="0đ: 38% | Mốc thấp: 42% | Jackpot: 0.2%" FontSize="10.5" Foreground="#4B5563" Margin="0,1,0,0" />
                                                                             </StackPanel>
                                                                             <Border DockPanel.Dock="Right" Background="#FFE4E6" CornerRadius="4" Padding="6,2" VerticalAlignment="Center">
                                                                                 <TextBlock Text="Áp dụng" FontSize="10.5" FontWeight="Bold" Foreground="#9F1239" />
@@ -10295,7 +10899,7 @@
                                                     <Border Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="6" Padding="10,8">
                                                         <StackPanel>
                                                             <TextBlock Text="💡 Mẹo hữu ích:" FontWeight="Bold" FontSize="11" Foreground="#1E40AF" Margin="0,0,0,2" />
-                                                            <TextBlock Text="Sau khi tính tự động, bạn có thể chỉnh tay lại bất kỳ ô nào ở bảng bên trái. Nếu tổng bị lệch, chỉ cần bấm 'Cân bằng tròn 100%' để tự động bù trừ mốc 0p." FontSize="10.5" Foreground="#2563EB" TextWrapping="Wrap" />
+                                                            <TextBlock Text="Sau khi tính tự động, bạn có thể chỉnh tay lại bất kỳ ô Tiền KM hoặc Tỉ lệ nào ở bảng bên trái. Nếu tổng bị lệch, bấm 'Cân bằng tròn 100%' để tự động bù trừ mốc 0đ." FontSize="10.5" Foreground="#2563EB" TextWrapping="Wrap" />
                                                         </StackPanel>
                                                     </Border>
                                                 </StackPanel>
@@ -11439,6 +12043,26 @@
                                                                   Unchecked="AutoApproveMemberTopupCheckBox_Changed" />
                                                     </Grid>
                                                 </Border>
+                                                <Border Height="1" Background="#F1F5F9" Margin="0,0,0,10" />
+
+                                                <!-- Toggle Row 4: Tự đăng ký tài khoản ở máy trạm -->
+                                                <Grid Margin="0,0,0,10">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0" Margin="0,0,12,0" VerticalAlignment="Center">
+                                                        <TextBlock FontSize="13" FontWeight="SemiBold" Foreground="#1E293B" Text="Khách tự đăng ký tài khoản ở máy trạm" />
+                                                        <TextBlock Margin="0,2,0,0" FontSize="12" Foreground="#64748B" TextWrapping="Wrap" Text="Hiển thị nút Đăng ký tài khoản mới ngay trên màn hình khóa máy trạm." />
+                                                    </StackPanel>
+                                                    <CheckBox x:Name="ClientSelfRegisterEnabledCheckBox"
+                                                              Grid.Column="1"
+                                                              Style="{StaticResource WorkstationToggleSwitchStyle}"
+                                                              IsChecked="True"
+                                                              ToolTip="Cho phép khách tự tạo tài khoản hội viên ngay trên màn hình khóa máy trạm"
+                                                              Checked="ClientSelfRegisterEnabledCheckBox_Changed"
+                                                              Unchecked="ClientSelfRegisterEnabledCheckBox_Changed" />
+                                                </Grid>
                                                 <Border Height="1" Background="#F1F5F9" Margin="0,0,0,10" />
 
                                                 <!-- Toggle Row 4: Tab Hệ thống -->
@@ -14251,6 +14875,181 @@
                                                        Text="Sẵn sàng khởi tạo máy trạm ảo." />
                                         </Grid>
                                     </Border>
+                                </TabItem>
+
+                                <TabItem Header="Telegram" x:Name="TelegramSettingsTabItem">
+                                    <StackPanel Margin="0,10,0,18">
+                                        <!-- Header Banner -->
+                                        <Border Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="18,16" Margin="0,0,0,14">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+
+                                                <Border Grid.Column="0" Width="44" Height="44" CornerRadius="10" Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" Margin="0,0,14,0" VerticalAlignment="Center">
+                                                    <Path Data="M21,3 L14.5,21 L11,13.5 L3,10 L21,3 Z M21,3 L11,13.5"
+                                                          Width="21" Height="21" Stretch="Uniform"
+                                                          Stroke="#0284C7" StrokeThickness="1.8"
+                                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Border>
+
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                    <TextBlock FontSize="17" FontWeight="SemiBold" Foreground="#0F172A" Text="Bot Telegram — Báo cáo &amp; Cảnh báo về điện thoại" />
+                                                    <TextBlock Margin="0,3,0,0" FontSize="12.5" Foreground="#64748B" TextWrapping="Wrap" Text="Tự động gửi báo cáo doanh thu chốt ngày và bắn cảnh báo nóng (nạp tiền lớn, gọi đồ ăn, lỗi hệ thống) thẳng về Telegram chủ quán. Miễn phí 100%." />
+                                                </StackPanel>
+
+                                                <CheckBox x:Name="TelegramEnabledCheckBox"
+                                                          Grid.Column="2"
+                                                          Content="Bật Bot Telegram"
+                                                          FontSize="13"
+                                                          FontWeight="SemiBold"
+                                                          Foreground="#0F172A"
+                                                          VerticalAlignment="Center"
+                                                          Margin="14,0,0,0"
+                                                          Cursor="Hand" />
+                                            </Grid>
+                                        </Border>
+
+                                        <!-- 2-Column Content -->
+                                        <Grid Margin="0,0,0,14">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="14" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <!-- Left Card: Connection Info -->
+                                            <Border Grid.Column="0" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="18,16">
+                                                <StackPanel>
+                                                    <TextBlock FontSize="14.5" FontWeight="SemiBold" Foreground="#0F172A" Text="Kết nối Bot Telegram" Margin="0,0,0,12" />
+
+                                                    <TextBlock FontSize="12" FontWeight="SemiBold" Foreground="#475569" Text="Bot Token (lấy từ @BotFather)" Margin="0,0,0,5" />
+                                                    <TextBox x:Name="TelegramBotTokenTextBox"
+                                                             Height="36"
+                                                             Padding="10,0"
+                                                             VerticalContentAlignment="Center"
+                                                             Margin="0,0,0,12" />
+
+                                                    <TextBlock FontSize="12" FontWeight="SemiBold" Foreground="#475569" Text="Chat ID / Group ID nhận tin (lấy từ @userinfobot)" Margin="0,0,0,5" />
+                                                    <TextBox x:Name="TelegramChatIdTextBox"
+                                                             Height="36"
+                                                             Padding="10,0"
+                                                             VerticalContentAlignment="Center"
+                                                             Margin="0,0,0,12" />
+
+                                                    <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="12,9">
+                                                        <TextBlock FontSize="11.5" Foreground="#475569" TextWrapping="Wrap"
+                                                                   Text="Hướng dẫn nhanh: Mở Telegram → tìm @BotFather gõ /newbot để lấy Token → nhắn 1 tin cho bot vừa tạo → tìm @userinfobot để lấy Chat ID rồi dán vào đây và bấm Gửi tin test." />
+                                                    </Border>
+                                                </StackPanel>
+                                            </Border>
+
+                                            <!-- Right Card: Daily Report & Instant Alerts -->
+                                            <Border Grid.Column="2" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="18,16">
+                                                <StackPanel>
+                                                    <TextBlock FontSize="14.5" FontWeight="SemiBold" Foreground="#0F172A" Text="Lịch báo cáo &amp; Cảnh báo tức thì" Margin="0,0,0,12" />
+
+                                                    <Grid Margin="0,0,0,12">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <CheckBox x:Name="TelegramDailyReportEnabledCheckBox"
+                                                                  Grid.Column="0"
+                                                                  IsChecked="True"
+                                                                  Content="Tự động gửi báo cáo chốt ngày vào lúc:"
+                                                                  FontSize="13"
+                                                                  FontWeight="SemiBold"
+                                                                  Foreground="#1E293B"
+                                                                  VerticalAlignment="Center"
+                                                                  Cursor="Hand" />
+                                                        <TextBox x:Name="TelegramDailyReportTimeTextBox"
+                                                                 Grid.Column="1"
+                                                                 Width="82"
+                                                                 Height="34"
+                                                                 HorizontalContentAlignment="Center"
+                                                                 VerticalContentAlignment="Center"
+                                                                 FontWeight="SemiBold"
+                                                                 Text="23:00" />
+                                                    </Grid>
+
+                                                    <Border Height="1" Background="#F1F5F9" Margin="0,0,0,12" />
+
+                                                    <CheckBox x:Name="TelegramAlertHighTopupCheckBox"
+                                                              IsChecked="True"
+                                                              Content="Báo nóng khi có giao dịch nạp tiền lớn (>= 20,000 VND)"
+                                                              FontSize="13"
+                                                              Foreground="#1E293B"
+                                                              Margin="0,0,0,10"
+                                                              Cursor="Hand" />
+
+                                                    <CheckBox x:Name="TelegramAlertServiceOrderCheckBox"
+                                                              IsChecked="True"
+                                                              Content="Báo nóng khi khách gọi đồ ăn / dịch vụ từ máy trạm"
+                                                              FontSize="13"
+                                                              Foreground="#1E293B"
+                                                              Margin="0,0,0,10"
+                                                              Cursor="Hand" />
+
+                                                    <CheckBox x:Name="TelegramAlertSystemErrorCheckBox"
+                                                              IsChecked="True"
+                                                              Content="Báo nóng khi có lỗi App Server, Backend hoặc nghi vấn tấn công"
+                                                              FontSize="13"
+                                                              Foreground="#1E293B"
+                                                              Cursor="Hand" />
+                                                </StackPanel>
+                                            </Border>
+                                        </Grid>
+
+                                        <!-- Action Bar & Status -->
+                                        <Border Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="18,14">
+                                            <StackPanel>
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                                    <Button x:Name="SaveTelegramSettingsButton"
+                                                            Padding="16,8"
+                                                            Margin="0,0,10,0"
+                                                            Background="#2563EB"
+                                                            BorderBrush="#1D4ED8"
+                                                            Foreground="White"
+                                                            FontWeight="SemiBold"
+                                                            Cursor="Hand"
+                                                            Content="Lưu cấu hình Telegram"
+                                                            Click="SaveTelegramSettingsButton_Click" />
+                                                    <Button x:Name="TestTelegramButton"
+                                                            Padding="16,8"
+                                                            Margin="0,0,10,0"
+                                                            Background="#059669"
+                                                            BorderBrush="#047857"
+                                                            Foreground="White"
+                                                            FontWeight="SemiBold"
+                                                            Cursor="Hand"
+                                                            Content="Gửi tin nhắn test"
+                                                            Click="TestTelegramButton_Click" />
+                                                    <Button x:Name="SendTelegramDailyReportNowButton"
+                                                            Padding="16,8"
+                                                            Background="#F8FAFC"
+                                                            BorderBrush="#CBD5E1"
+                                                            BorderThickness="1"
+                                                            Foreground="#1E293B"
+                                                            FontWeight="SemiBold"
+                                                            Cursor="Hand"
+                                                            Content="Gửi báo cáo hôm nay ngay"
+                                                            Click="SendTelegramDailyReportNowButton_Click" />
+                                                </StackPanel>
+
+                                                <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="12,8">
+                                                    <TextBlock x:Name="TelegramSettingsStatusTextBlock"
+                                                               FontSize="12.5"
+                                                               Foreground="#64748B"
+                                                               TextWrapping="Wrap"
+                                                               Text="Đang tải cấu hình Telegram..." />
+                                                </Border>
+                                            </StackPanel>
+                                        </Border>
+                                    </StackPanel>
                                 </TabItem>
 
                                 <TabItem Header="Chatbot AI" x:Name="ChatbotSettingsTabItem">
@@ -17718,125 +18517,6 @@
                 </ScrollViewer>
             </Border>
         </Grid>
-
-        <!-- Floating Chat Button (Bottom-Right) -->
-        <Button x:Name="ChatLauncherButton"
-                Panel.ZIndex="3000"
-                HorizontalAlignment="Right"
-                VerticalAlignment="Bottom"
-                Margin="0,0,18,52"
-                BorderThickness="0"
-                Background="#2563EB"
-                Foreground="White"
-                Cursor="Hand"
-                Click="ChatLauncherButton_Click"
-                ToolTip="Mở cửa sổ trò chuyện với máy trạm">
-                <Button.Template>
-                    <ControlTemplate TargetType="Button">
-                        <Grid>
-                            <!-- Hiệu ứng vòng sóng lan tỏa khi có tin nhắn chưa đọc -->
-                            <Border x:Name="UnreadPulseRing"
-                                    Visibility="Collapsed"
-                                    CornerRadius="20"
-                                    BorderBrush="#EF4444"
-                                    BorderThickness="2.5"
-                                    Opacity="0"
-                                    RenderTransformOrigin="0.5,0.5"
-                                    IsHitTestVisible="False">
-                                <Border.RenderTransform>
-                                    <ScaleTransform x:Name="PulseRingScale" ScaleX="1" ScaleY="1" />
-                                </Border.RenderTransform>
-                            </Border>
-
-                            <Border x:Name="BtnBorder"
-                                    Background="{TemplateBinding Background}"
-                                    CornerRadius="20">
-                                <Border.Effect>
-                                    <DropShadowEffect Color="Black" Opacity="0.22" BlurRadius="12" ShadowDepth="3" />
-                                </Border.Effect>
-                                <Grid>
-                                    <!-- Nhịp nhấp nháy xanh - đỏ báo có tin nhắn mới -->
-                                    <Border x:Name="UnreadAlertOverlay"
-                                            Background="#EF4444"
-                                            CornerRadius="20"
-                                            Opacity="0"
-                                            IsHitTestVisible="False" />
-                                    <ContentPresenter Margin="14,9" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                </Grid>
-                            </Border>
-                        </Grid>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="Tag" Value="HasUnread">
-                                <Setter TargetName="UnreadPulseRing" Property="Visibility" Value="Visible" />
-                                <Trigger.EnterActions>
-                                    <BeginStoryboard x:Name="ChatUnreadPulseStoryboard">
-                                        <Storyboard RepeatBehavior="Forever">
-                                            <DoubleAnimation Storyboard.TargetName="UnreadAlertOverlay"
-                                                             Storyboard.TargetProperty="Opacity"
-                                                             From="0" To="0.92" Duration="0:0:0.6" AutoReverse="True">
-                                                <DoubleAnimation.EasingFunction>
-                                                    <SineEase EasingMode="EaseInOut" />
-                                                </DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                            <DoubleAnimation Storyboard.TargetName="PulseRingScale"
-                                                             Storyboard.TargetProperty="ScaleX"
-                                                             From="1.0" To="1.18" Duration="0:0:1.2">
-                                                <DoubleAnimation.EasingFunction>
-                                                    <CubicEase EasingMode="EaseOut" />
-                                                </DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                            <DoubleAnimation Storyboard.TargetName="PulseRingScale"
-                                                             Storyboard.TargetProperty="ScaleY"
-                                                             From="1.0" To="1.34" Duration="0:0:1.2">
-                                                <DoubleAnimation.EasingFunction>
-                                                    <CubicEase EasingMode="EaseOut" />
-                                                </DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                            <DoubleAnimation Storyboard.TargetName="UnreadPulseRing"
-                                                             Storyboard.TargetProperty="Opacity"
-                                                             From="0.85" To="0" Duration="0:0:1.2">
-                                                <DoubleAnimation.EasingFunction>
-                                                    <CubicEase EasingMode="EaseOut" />
-                                                </DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.EnterActions>
-                                <Trigger.ExitActions>
-                                    <StopStoryboard BeginStoryboardName="ChatUnreadPulseStoryboard" />
-                                </Trigger.ExitActions>
-                            </Trigger>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="BtnBorder" Property="Background" Value="#1D4ED8" />
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="BtnBorder" Property="Background" Value="#1E40AF" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Button.Template>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="Chat" Foreground="White" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center" />
-                    <Border x:Name="ChatLauncherUnreadBadge"
-                            Visibility="Collapsed"
-                            Background="#EF4444"
-                            BorderBrush="White"
-                            BorderThickness="1.5"
-                            CornerRadius="9.5"
-                            MinWidth="19" Height="19"
-                            Padding="5,0"
-                            Margin="7,0,0,0"
-                            VerticalAlignment="Center">
-                        <TextBlock x:Name="ChatLauncherUnreadText"
-                                   Text="0"
-                                   Foreground="White"
-                                   FontWeight="Bold"
-                                   FontSize="10.5"
-                                   HorizontalAlignment="Center"
-                                   VerticalAlignment="Center" />
-                    </Border>
-                </StackPanel>
-            </Button>
 
         <Popup x:Name="UnpaidGuestPopup" 
                PlacementTarget="{Binding ElementName=UnpaidGuestFloatingButton}" 

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Json;
@@ -22,6 +23,33 @@ public partial class LuckySpinWindow : Window
 
     private RotateTransform _wheelRotation = new RotateTransform();
     private bool _isSpinning = false;
+    private List<(string Label, int Amount)> _wheelPrizes = new()
+    {
+        ("0đ", 0),
+        ("500đ", 500),
+        ("1k", 1000),
+        ("2k", 2000),
+        ("3k", 3000),
+        ("4k", 4000),
+        ("5k", 5000),
+        ("8k", 8000),
+        ("10k", 10000),
+        ("20k", 20000),
+    };
+
+    private static readonly Color[] SliceColors =
+    {
+        Color.FromRgb(100, 116, 139),
+        Color.FromRgb(234, 179, 8),
+        Color.FromRgb(22, 163, 74),
+        Color.FromRgb(249, 115, 22),
+        Color.FromRgb(37, 99, 235),
+        Color.FromRgb(220, 38, 38),
+        Color.FromRgb(100, 116, 139),
+        Color.FromRgb(234, 179, 8),
+        Color.FromRgb(22, 163, 74),
+        Color.FromRgb(220, 38, 38),
+    };
 
     public LuckySpinWindow(
         App app,
@@ -46,6 +74,40 @@ public partial class LuckySpinWindow : Window
 
         BuildWheel();
         RefreshUi();
+        Loaded += async (_, _) => await LoadSpinPrizeTableAsync();
+    }
+
+    private async Task LoadSpinPrizeTableAsync()
+    {
+        try
+        {
+            var settings = await _httpClient.GetFromJsonAsync<ClientLoyaltySpinSettingsResponse>(
+                _app.BuildApiUrl("/members/loyalty/spin-settings"),
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+
+            if (settings?.Items is { Count: > 0 } && !_isSpinning)
+            {
+                _wheelPrizes = settings.Items
+                    .OrderBy(x => x.Amount)
+                    .Select(x => (
+                        string.IsNullOrWhiteSpace(x.Label) ? FormatShortVnd(x.Amount) : x.Label,
+                        x.Amount))
+                    .ToList();
+                BuildWheel();
+            }
+        }
+        catch
+        {
+            // Keep default wheel slices if backend is temporarily unreachable
+        }
+    }
+
+    private static string FormatShortVnd(int amount)
+    {
+        if (amount <= 0) return "0đ";
+        if (amount >= 1000 && amount % 1000 == 0) return $"{amount / 1000}k";
+        if (amount >= 1000 && amount % 500 == 0) return $"{amount / 1000.0:0.#}k";
+        return $"{amount:N0}đ";
     }
 
     private void RefreshUi()
@@ -70,19 +132,14 @@ public partial class LuckySpinWindow : Window
             RenderTransformOrigin = new Point(0.5, 0.5)
         };
 
-        var wheelItems = new[]
-        {
-            new { Label = "0p", Minutes = 0, Color = new SolidColorBrush(Color.FromRgb(100, 116, 139)) },
-            new { Label = "1p", Minutes = 1, Color = new SolidColorBrush(Color.FromRgb(234, 179, 8)) },
-            new { Label = "2p", Minutes = 2, Color = new SolidColorBrush(Color.FromRgb(22, 163, 74)) },
-            new { Label = "4p", Minutes = 4, Color = new SolidColorBrush(Color.FromRgb(249, 115, 22)) },
-            new { Label = "6p", Minutes = 6, Color = new SolidColorBrush(Color.FromRgb(37, 99, 235)) },
-            new { Label = "8p", Minutes = 8, Color = new SolidColorBrush(Color.FromRgb(220, 38, 38)) },
-            new { Label = "10p", Minutes = 10, Color = new SolidColorBrush(Color.FromRgb(100, 116, 139)) },
-            new { Label = "15p", Minutes = 15, Color = new SolidColorBrush(Color.FromRgb(234, 179, 8)) },
-            new { Label = "20p", Minutes = 20, Color = new SolidColorBrush(Color.FromRgb(22, 163, 74)) },
-            new { Label = "30p", Minutes = 30, Color = new SolidColorBrush(Color.FromRgb(220, 38, 38)) }
-        };
+        var wheelItems = _wheelPrizes
+            .Select((p, idx) => new
+            {
+                p.Label,
+                p.Amount,
+                Color = new SolidColorBrush(SliceColors[idx % SliceColors.Length])
+            })
+            .ToArray();
 
         double radius = wheelSize / 2.0;
         double angleStep = 360.0 / wheelItems.Length;
@@ -295,18 +352,18 @@ public partial class LuckySpinWindow : Window
                 }
 
                 // Compute exact angle for the result
-                var wheelItems = new[] { 0, 1, 2, 4, 6, 8, 10, 15, 20, 30 };
-                double angleStep = 360.0 / wheelItems.Length;
+                var wonAmountInt = (int)Math.Round(payload.WonAmount);
+                double angleStep = 360.0 / Math.Max(1, _wheelPrizes.Count);
 
-                var possibleIndices = wheelItems
-                    .Select((val, idx) => new { val, idx })
-                    .Where(x => x.val == payload.WonMinutes)
+                var possibleIndices = _wheelPrizes
+                    .Select((p, idx) => new { p.Amount, idx })
+                    .Where(x => x.Amount == wonAmountInt)
                     .Select(x => x.idx)
                     .ToList();
 
                 var targetIndex = possibleIndices.Count > 0
                     ? possibleIndices[new Random().Next(possibleIndices.Count)]
-                    : 1;
+                    : 0;
 
                 var targetAngleOffset = -((targetIndex + 0.5) * angleStep);
                 var currentAngle = _wheelRotation.Angle % 360;
@@ -325,14 +382,14 @@ public partial class LuckySpinWindow : Window
                 _wheelRotation.BeginAnimation(RotateTransform.AngleProperty, stopAnimation);
                 await tcs.Task;
 
-                StatusText.Text = payload.WonMinutes > 0
-                    ? $"CHÚC MỪNG! Bạn trúng {payload.WonMinutes} phút chơi!"
+                StatusText.Text = payload.WonAmount > 0
+                    ? $"CHÚC MỪNG! Bạn trúng +{payload.WonAmount:N0} đ Tiền KM!"
                     : "Chúc bạn may mắn lần sau!";
-                StatusText.Foreground = payload.WonMinutes > 0 ? Brushes.DarkGreen : Brushes.OrangeRed;
+                StatusText.Foreground = payload.WonAmount > 0 ? Brushes.DarkGreen : Brushes.OrangeRed;
 
                 if (payload.Member is not null)
                 {
-                    _app.UpdateLastCommandProxy($"QUAY THƯỞNG: +{payload.WonMinutes}m @ {DateTime.Now:HH:mm:ss}");
+                    _app.UpdateLastCommandProxy($"QUAY THƯỞNG: +{payload.WonAmount:N0}đ KM @ {DateTime.Now:HH:mm:ss}");
                 }
             }
         }

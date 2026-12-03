@@ -12,16 +12,16 @@ public partial class MainWindow
 {
     private static readonly IReadOnlyList<LoyaltySpinSettingRow> DefaultSpinSettings =
     [
-        new() { Minutes = 0, Chance = 28m, Label = "0p" },
-        new() { Minutes = 1, Chance = 18m, Label = "1p" },
-        new() { Minutes = 2, Chance = 15m, Label = "2p" },
-        new() { Minutes = 4, Chance = 12m, Label = "4p" },
-        new() { Minutes = 6, Chance = 10m, Label = "6p" },
-        new() { Minutes = 8, Chance = 7m, Label = "8p" },
-        new() { Minutes = 10, Chance = 5m, Label = "10p" },
-        new() { Minutes = 15, Chance = 3m, Label = "15p" },
-        new() { Minutes = 20, Chance = 1.5m, Label = "20p" },
-        new() { Minutes = 30, Chance = 0.5m, Label = "30p" },
+        new() { Amount = 0, Chance = 28m, Label = "0đ" },
+        new() { Amount = 500, Chance = 18m, Label = "500đ" },
+        new() { Amount = 1000, Chance = 15m, Label = "1k" },
+        new() { Amount = 2000, Chance = 12m, Label = "2k" },
+        new() { Amount = 3000, Chance = 10m, Label = "3k" },
+        new() { Amount = 4000, Chance = 7m, Label = "4k" },
+        new() { Amount = 5000, Chance = 5m, Label = "5k" },
+        new() { Amount = 8000, Chance = 3m, Label = "8k" },
+        new() { Amount = 10000, Chance = 1.5m, Label = "10k" },
+        new() { Amount = 20000, Chance = 0.5m, Label = "20k" },
     ];
 
     private bool _isSyncingAutoInputs;
@@ -54,19 +54,21 @@ public partial class MainWindow
                 ? response.Items
                 : DefaultSpinSettings.Select(item => new LoyaltySpinSettingItem
                 {
-                    Minutes = item.Minutes,
+                    Amount = item.Amount,
                     Chance = item.Chance,
                     Label = item.Label
                 }).ToList();
 
             _loyaltySpinSettingRows.Clear();
-            foreach (var item in sourceItems.OrderBy(x => x.Minutes))
+            foreach (var item in sourceItems.OrderBy(x => x.Amount))
             {
                 _loyaltySpinSettingRows.Add(new LoyaltySpinSettingRow
                 {
-                    Minutes = item.Minutes,
+                    Amount = item.Amount,
                     Chance = item.Chance,
-                    Label = string.IsNullOrWhiteSpace(item.Label) ? $"{item.Minutes}p" : item.Label
+                    Label = string.IsNullOrWhiteSpace(item.Label)
+                        ? LoyaltySpinSettingRow.FormatShortAmount(item.Amount)
+                        : item.Label
                 });
             }
 
@@ -115,10 +117,10 @@ public partial class MainWindow
                 new
                 {
                     items = _loyaltySpinSettingRows
-                        .OrderBy(row => row.Minutes)
+                        .OrderBy(row => row.Amount)
                         .Select(row => new
                         {
-                            minutes = row.Minutes,
+                            amount = row.Amount,
                             chance = row.Chance,
                         })
                         .ToList(),
@@ -157,7 +159,7 @@ public partial class MainWindow
         {
             _loyaltySpinSettingRows.Add(new LoyaltySpinSettingRow
             {
-                Minutes = item.Minutes,
+                Amount = item.Amount,
                 Chance = item.Chance,
                 Label = item.Label
             });
@@ -368,7 +370,7 @@ public partial class MainWindow
     {
         if (_loyaltySpinSettingRows.Count == 0) return;
 
-        var sortedRows = _loyaltySpinSettingRows.OrderBy(x => x.Minutes).ToList();
+        var sortedRows = _loyaltySpinSettingRows.OrderBy(x => x.Amount).ToList();
         int n = sortedRows.Count;
         if (n <= 1)
         {
@@ -434,7 +436,7 @@ public partial class MainWindow
         }
 
         UpdateSpinTotalDisplay();
-        MiniGameSpinStatusTextBlock.Text = $"Đã tự động tính tỉ lệ (Mốc 0p: {baseChance0p}%, Mốc {sortedRows[n - 1].Minutes}p: {jackpotChance}%). Tổng: {_loyaltySpinSettingRows.Sum(x => x.Chance):0.####}%. Bấm \"Lưu tỉ lệ\" để áp dụng.";
+        MiniGameSpinStatusTextBlock.Text = $"Đã tự động tính tỉ lệ (Mốc {sortedRows[0].Amount:N0} đ: {baseChance0p}%, Mốc {sortedRows[n - 1].Amount:N0} đ: {jackpotChance}%). Tổng: {_loyaltySpinSettingRows.Sum(x => x.Chance):0.####}%. Bấm \"Lưu tỉ lệ\" để áp dụng.";
         MiniGameSpinStatusTextBlock.Foreground = Brushes.DarkGreen;
     }
 
@@ -450,7 +452,7 @@ public partial class MainWindow
             return;
         }
 
-        var zeroRow = _loyaltySpinSettingRows.FirstOrDefault(x => x.Minutes == 0) ?? _loyaltySpinSettingRows.First();
+        var zeroRow = _loyaltySpinSettingRows.FirstOrDefault(x => x.Amount == 0) ?? _loyaltySpinSettingRows.First();
         var diff = 100.0m - total;
         var newChance = zeroRow.Chance + diff;
 
@@ -472,7 +474,7 @@ public partial class MainWindow
         }
 
         UpdateSpinTotalDisplay();
-        MiniGameSpinStatusTextBlock.Text = $"Đã tự động bù trừ về 100.0% (Điều chỉnh mốc {zeroRow.Minutes}p). Bấm \"Lưu tỉ lệ\" để áp dụng.";
+        MiniGameSpinStatusTextBlock.Text = $"Đã tự động bù trừ về 100.0% (Điều chỉnh mốc {zeroRow.Amount:N0} đ). Bấm \"Lưu tỉ lệ\" để áp dụng.";
         MiniGameSpinStatusTextBlock.Foreground = Brushes.DarkGreen;
     }
 
@@ -480,30 +482,30 @@ public partial class MainWindow
     {
         if (_loyaltySpinSettingRows.Count == 0)
         {
-            message = "Khong co du lieu de luu.";
+            message = "Không có dữ liệu để lưu.";
             return false;
         }
 
-        var invalidMinute = _loyaltySpinSettingRows.FirstOrDefault(x => x.Minutes < 0 || x.Minutes > 1000);
-        if (invalidMinute is not null)
+        var invalidAmount = _loyaltySpinSettingRows.FirstOrDefault(x => x.Amount < 0 || x.Amount > 1000000);
+        if (invalidAmount is not null)
         {
-            message = $"Moc thuong khong hop le: {invalidMinute.Minutes}. Chi cho phep tu 0 den 1000 phut.";
+            message = $"Mốc Tiền KM không hợp lệ: {invalidAmount.Amount:N0} đ. Chỉ cho phép từ 0 đến 1,000,000 đ.";
             return false;
         }
 
-        var duplicateMinutes = _loyaltySpinSettingRows
-            .GroupBy(x => x.Minutes)
+        var duplicateAmounts = _loyaltySpinSettingRows
+            .GroupBy(x => x.Amount)
             .FirstOrDefault(group => group.Count() > 1);
-        if (duplicateMinutes is not null)
+        if (duplicateAmounts is not null)
         {
-            message = $"Moc thuong {duplicateMinutes.Key} phut dang bi trung. Vui long chinh lai.";
+            message = $"Mốc Tiền KM {duplicateAmounts.Key:N0} đ đang bị trùng. Vui lòng chỉnh lại.";
             return false;
         }
 
         var invalidChance = _loyaltySpinSettingRows.FirstOrDefault(x => x.Chance < 0 || x.Chance > 100);
         if (invalidChance is not null)
         {
-            message = "Co ti le khong hop le. Moi moc phai nam trong khoang 0% - 100%.";
+            message = "Có tỉ lệ không hợp lệ. Mỗi mốc phải nằm trong khoảng 0% - 100%.";
             return false;
         }
 

@@ -639,6 +639,38 @@
                                         FontWeight="Bold"
                                         Click="LoginButton_Click" />
 
+                                <!-- Self-Service Registration Button -->
+                                <Button x:Name="SelfRegisterButton"
+                                        Height="40"
+                                        Margin="0,12,0,0"
+                                        Background="#F8FAFC"
+                                        BorderBrush="#CBD5E1"
+                                        BorderThickness="1"
+                                        Foreground="#4F46E5"
+                                        FontSize="13"
+                                        FontWeight="SemiBold"
+                                        Cursor="Hand"
+                                        Content="Chưa có tài khoản? Đăng ký nhanh ngay"
+                                        Click="SelfRegisterButton_Click">
+                                    <Button.Template>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border x:Name="RegBtnBorder"
+                                                    Background="{TemplateBinding Background}"
+                                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                                    CornerRadius="10">
+                                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="RegBtnBorder" Property="Background" Value="#EEF2FF" />
+                                                    <Setter TargetName="RegBtnBorder" Property="BorderBrush" Value="#A5B4FC" />
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Button.Template>
+                                </Button>
+
                             </StackPanel>
                         </TabItem>
 

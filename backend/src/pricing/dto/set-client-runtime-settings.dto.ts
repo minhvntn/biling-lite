@@ -13,8 +13,8 @@ import {
 export class SetClientRuntimeSettingsDto {
   @IsOptional()
   @IsInt()
-  @Min(1)
-  @Max(240)
+  @Min(0)
+  @Max(20)
   readyAutoShutdownMinutes?: number;
 
   @IsOptional()
@@ -41,6 +41,11 @@ export class SetClientRuntimeSettingsDto {
   @Type(() => Boolean)
   @IsBoolean()
   autoApproveMemberTopup?: boolean;
+
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  allowClientSelfRegister?: boolean;
 
   @IsOptional()
   @Type(() => Boolean)

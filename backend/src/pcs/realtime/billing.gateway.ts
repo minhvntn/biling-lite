@@ -89,10 +89,26 @@ export class BillingGateway implements OnGatewayInit, OnGatewayDisconnect {
       return;
     }
 
-    const transition = await this.pcsService.registerPresence(
-      payload,
-      this.extractClientIp(client),
-    );
+    let transition: Awaited<ReturnType<PcsService['registerPresence']>>;
+    try {
+      transition = await this.pcsService.registerPresence(
+        payload,
+        this.extractClientIp(client),
+      );
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (
+        msg.includes('Server has closed the connection') ||
+        msg.includes("Can't reach database server") ||
+        msg.includes('Connection terminated unexpectedly')
+      ) {
+        this.logger.warn(
+          `[agent.heartbeat] Tạm mất kết nối DB (${payload.agentId}), bỏ qua nhịp heartbeat này để chờ DB nối lại.`,
+        );
+        return;
+      }
+      throw error;
+    }
     this.joinPcRooms(client, transition.pc.id, transition.pc.agentId);
     this.emitStatusTransition(transition, 'agent.hello');
 
@@ -258,10 +274,26 @@ export class BillingGateway implements OnGatewayInit, OnGatewayDisconnect {
       return;
     }
 
-    const transition = await this.pcsService.registerPresence(
-      payload,
-      this.extractClientIp(client),
-    );
+    let transition: Awaited<ReturnType<PcsService['registerPresence']>>;
+    try {
+      transition = await this.pcsService.registerPresence(
+        payload,
+        this.extractClientIp(client),
+      );
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (
+        msg.includes('Server has closed the connection') ||
+        msg.includes("Can't reach database server") ||
+        msg.includes('Connection terminated unexpectedly')
+      ) {
+        this.logger.warn(
+          `[agent.heartbeat] Tạm mất kết nối DB (${payload.agentId}), bỏ qua nhịp heartbeat này để chờ DB nối lại.`,
+        );
+        return;
+      }
+      throw error;
+    }
     this.joinPcRooms(client, transition.pc.id, transition.pc.agentId);
     this.emitStatusTransition(transition, 'agent.heartbeat');
 

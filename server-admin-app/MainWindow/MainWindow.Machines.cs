@@ -255,32 +255,46 @@ public partial class MainWindow : Window
                     var guestRemainingSeconds = Math.Max(0, guestRemainingSecondsBase - guestUsedSeconds);
                     var displayRemainingSeconds = (int)Math.Ceiling(guestRemainingSeconds / 60.0) * 60;
                     remainingSecondsForAlert = guestRemainingSeconds;
-                    remainingText = FormatRemainingTime(displayRemainingSeconds);
+                    remainingText = $"{FormatRemainingTime(displayRemainingSeconds)} (Trả trước)";
                 }
                 else
                 {
                     var guestUsedSeconds = Math.Max(0, item.ActiveSession!.ElapsedSeconds);
                     var guestRemainingSeconds = Math.Max(0, guestRemainingSecondsBase - guestUsedSeconds);
                     remainingSecondsForAlert = guestRemainingSeconds;
-                    remainingText = FormatRemainingTime(guestRemainingSeconds);
+                    remainingText = $"{FormatRemainingTime(guestRemainingSeconds)} (Trả sau)";
                 }
             }
             else if (activeMember is not null)
             {
                 var isVip = string.Equals(activeMember.MemberType, "VIP", StringComparison.OrdinalIgnoreCase);
+                // Ưu tiên item.HourlyRate vì đã áp dụng khuyến mãi giờ vàng hiện tại; chỉ fallback sang ActiveSession.PricePerMinute nếu HourlyRate <= 0
+                var pricePerMinute = item.HourlyRate > 0
+                    ? (item.HourlyRate / 60m)
+                    : (item.ActiveSession?.PricePerMinute ?? 0m);
+                var effectivePromoBalance = activeMember.UsePromoPlayTime ? activeMember.PromoBalance : 0m;
                 if (isVip)
                 {
                     var vipRemainingSecondsBase = VipOrPostpaidStartingHours * 3600;
                     var vipUsedSeconds = Math.Max(0, item.ActiveSession?.ElapsedSeconds ?? 0);
                     var vipRemainingSeconds = Math.Max(0, vipRemainingSecondsBase - vipUsedSeconds);
                     remainingSecondsForAlert = vipRemainingSeconds;
-                    remainingText = FormatRemainingTime(vipRemainingSeconds);
+
+                    var vipWalletBalance = Math.Max(0m, activeMember.Balance) + Math.Max(0m, effectivePromoBalance);
+                    var vipWalletSeconds = pricePerMinute > 0 ? (vipWalletBalance / pricePerMinute) * 60m : 0m;
+                    var vipWalletMinutes = vipWalletSeconds <= 0m
+                        ? 0
+                        : Math.Max(1, (int)Math.Ceiling((double)(vipWalletSeconds / 60m)));
+                    var vipWalletDisplaySeconds = vipWalletMinutes * 60;
+
+                    var postpaidText = FormatRemainingTime(vipRemainingSeconds);
+                    remainingText = vipWalletDisplaySeconds > 0
+                        ? $"99:99 ({FormatRemainingTime(vipWalletDisplaySeconds)})"
+                        : $"{postpaidText} (Trả sau)";
                 }
                 else
                 {
                     var isCombo = string.Equals(activeMember.MemberType, "COMBO", StringComparison.OrdinalIgnoreCase);
-                    var pricePerMinute = (item.ActiveSession?.PricePerMinute > 0) ? item.ActiveSession.PricePerMinute : (item.HourlyRate / 60m);
-                    var effectivePromoBalance = activeMember.UsePromoPlayTime ? activeMember.PromoBalance : 0m;
                     var balanceSeconds = pricePerMinute > 0 ? ((activeMember.Balance + effectivePromoBalance) / pricePerMinute) * 60m : 0m;
                     var totalRemainingSeconds = Math.Max(0m, balanceSeconds) + (isCombo ? Math.Max(0, activeMember.PlaySeconds) : 0);
                     var remainingMinutes = totalRemainingSeconds <= 0m
@@ -288,7 +302,7 @@ public partial class MainWindow : Window
                         : Math.Max(1, (int)Math.Ceiling((double)(totalRemainingSeconds / 60m)));
                     var displayRemainingSeconds = remainingMinutes * 60;
                     remainingSecondsForAlert = Math.Max(0, displayRemainingSeconds);
-                    remainingText = FormatRemainingTime(Math.Max(0, displayRemainingSeconds));
+                    remainingText = $"{FormatRemainingTime(Math.Max(0, displayRemainingSeconds))} (TK)";
                 }
             }
         }
@@ -351,7 +365,7 @@ public partial class MainWindow : Window
             : isAdminSession
                 ? "Admin"
                 : !string.IsNullOrWhiteSpace(activeMember?.Username)
-                    ? (isVipSession ? $"VIP: {activeMember!.Username}" : activeMember!.Username)
+                    ? activeMember!.Username
                     : isGuestSession
                         ? guestDisplayName
                         : "-";
@@ -1274,7 +1288,7 @@ public partial class MainWindow : Window
             switchGuestToPrepaid: isGuestInUse,
             adminLogin: !isInUse && !isOffline,
             lockMachine: !isLocked && !isPostpaidGuest && !selectedMachine.IsVipSession,
-            topupMember: isInUse && hasActiveMember && !selectedMachine.IsVipSession,
+            topupMember: isInUse && hasActiveMember,
             restart: true,
             wakeRemote: isOffline,
             shutdownSelected: true,
@@ -1547,6 +1561,223 @@ public partial class MainWindow : Window
     private async void ContextPauseMachineMenuItem_Click(object sender, RoutedEventArgs e) => await SendCommandAsync("pause");
     private async void ContextResumeMachineMenuItem_Click(object sender, RoutedEventArgs e) => await SendCommandAsync("resume");
     private async void ContextTransferMachineMenuItem_Click(object sender, RoutedEventArgs e) => await TransferMachineAsync();
+
+    private System.Windows.Controls.Primitives.Popup? _machineQuickActionPopup;
+
+    private void MachineIconQuickAction_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement anchor || anchor.DataContext is not MachineRow machine)
+        {
+            return;
+        }
+
+        e.Handled = true;
+
+        // If clicking the same icon while its popup is already open, just close it (toggle)
+        if (_machineQuickActionPopup != null && _machineQuickActionPopup.IsOpen)
+        {
+            var wasSameTarget = ReferenceEquals(_machineQuickActionPopup.PlacementTarget, anchor);
+            _machineQuickActionPopup.IsOpen = false;
+            if (wasSameTarget)
+            {
+                return;
+            }
+        }
+
+        // Select the clicked machine row so all commands target this machine
+        MachinesDataGrid.SelectedItems.Clear();
+        MachinesDataGrid.SelectedItem = machine;
+        _selectedMachineId = machine.Id;
+        _selectedMachineIds.Clear();
+        _selectedMachineIds.Add(machine.Id);
+        SyncMachineRowSelectionStates();
+
+        var status = machine.StatusCode?.Trim().ToUpperInvariant() ?? string.Empty;
+        var isOffline = status == "OFFLINE";
+
+        var popup = new System.Windows.Controls.Primitives.Popup
+        {
+            PlacementTarget = anchor,
+            Placement = System.Windows.Controls.Primitives.PlacementMode.Right,
+            HorizontalOffset = 6,
+            VerticalOffset = -4,
+            StaysOpen = false,
+            AllowsTransparency = true,
+            PopupAnimation = System.Windows.Controls.Primitives.PopupAnimation.Fade,
+        };
+        _machineQuickActionPopup = popup;
+
+        var outerBorder = new Border
+        {
+            Background = Brushes.White,
+            BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Width = 228,
+            Margin = new Thickness(4, 4, 12, 12),
+            Effect = new System.Windows.Media.Effects.DropShadowEffect
+            {
+                Color = Colors.Black,
+                Direction = 270,
+                ShadowDepth = 4,
+                BlurRadius = 14,
+                Opacity = 0.16,
+            },
+        };
+
+        var stack = new StackPanel();
+
+        // Compact header
+        var statusLabel = status switch
+        {
+            "IN_USE" => "Đang sử dụng",
+            "PAUSED" => "Tạm nghỉ",
+            "ONLINE" => "Sẵn sàng",
+            "LOCKED" => "Đang khóa",
+            "OFFLINE" => "Đang tắt",
+            _ => machine.StatusText,
+        };
+        var statusBgHex = status switch
+        {
+            "IN_USE" => "#10B981",
+            "PAUSED" => "#F59E0B",
+            "ONLINE" => "#3B82F6",
+            "LOCKED" => "#6366F1",
+            _ => "#64748B",
+        };
+
+        var headerBorder = new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)),
+            CornerRadius = new CornerRadius(9, 9, 0, 0),
+            Padding = new Thickness(12, 8, 12, 8),
+        };
+        var headerGrid = new Grid();
+        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var headerLeft = new StackPanel();
+        headerLeft.Children.Add(new TextBlock
+        {
+            Text = machine.Name,
+            Foreground = Brushes.White,
+            FontWeight = FontWeights.Bold,
+            FontSize = 13.5,
+        });
+        if (!string.IsNullOrWhiteSpace(machine.UserName) && machine.UserName != "-")
+        {
+            headerLeft.Children.Add(new TextBlock
+            {
+                Text = machine.UserName,
+                Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                FontSize = 11.5,
+                Margin = new Thickness(0, 1, 0, 0),
+            });
+        }
+        headerGrid.Children.Add(headerLeft);
+
+        var statusPill = new Border
+        {
+            Background = (Brush)new BrushConverter().ConvertFromString(statusBgHex)!,
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(7, 2, 7, 2),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock
+            {
+                Text = statusLabel,
+                Foreground = Brushes.White,
+                FontSize = 10.5,
+                FontWeight = FontWeights.SemiBold,
+            },
+        };
+        Grid.SetColumn(statusPill, 1);
+        headerGrid.Children.Add(statusPill);
+        headerBorder.Child = headerGrid;
+        stack.Children.Add(headerBorder);
+
+        var actionsStack = new StackPanel { Margin = new Thickness(6, 6, 6, 6) };
+
+        Button CreateQuickActionButton(string icon, string label, Action onClick, string fgHex = "#1E293B", string hoverBgHex = "#F1F5F9", bool bold = false)
+        {
+            var fgBrush = (Brush)new BrushConverter().ConvertFromString(fgHex)!;
+            var hoverBgBrush = (Brush)new BrushConverter().ConvertFromString(hoverBgHex)!;
+
+            var btnStyle = new Style(typeof(Button));
+            var template = new ControlTemplate(typeof(Button));
+            var borderFactory = new FrameworkElementFactory(typeof(Border));
+            borderFactory.Name = "Bd";
+            borderFactory.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+            borderFactory.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
+            borderFactory.SetValue(Border.PaddingProperty, new Thickness(9, 7, 9, 7));
+
+            var contentPresenter = new FrameworkElementFactory(typeof(ContentPresenter));
+            contentPresenter.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Left);
+            contentPresenter.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+            borderFactory.AppendChild(contentPresenter);
+            template.VisualTree = borderFactory;
+
+            var hoverTrigger = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+            hoverTrigger.Setters.Add(new Setter(Border.BackgroundProperty, hoverBgBrush, "Bd"));
+            template.Triggers.Add(hoverTrigger);
+
+            btnStyle.Setters.Add(new Setter(Control.TemplateProperty, template));
+
+            var rowPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            rowPanel.Children.Add(new TextBlock
+            {
+                Text = icon,
+                Width = 22,
+                FontSize = 13,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            rowPanel.Children.Add(new TextBlock
+            {
+                Text = label,
+                Foreground = fgBrush,
+                FontSize = 12.5,
+                FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+
+            var btn = new Button
+            {
+                Style = btnStyle,
+                Content = rowPanel,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Cursor = Cursors.Hand,
+                Margin = new Thickness(0, 1, 0, 1),
+            };
+            btn.Click += (_, _) =>
+            {
+                popup.IsOpen = false;
+                onClick();
+            };
+            return btn;
+        }
+
+        var closeAllAppsBtn = CreateQuickActionButton(
+            "🧹",
+            "Đóng tất cả ứng dụng",
+            async () => await CloseAllRunningAppsForSelectedMachineAsync(),
+            isOffline ? "#94A3B8" : "#DC2626",
+            "#FEF2F2",
+            bold: true);
+        closeAllAppsBtn.IsEnabled = !isOffline;
+        actionsStack.Children.Add(closeAllAppsBtn);
+
+        stack.Children.Add(actionsStack);
+        outerBorder.Child = stack;
+        popup.Child = outerBorder;
+
+        // Open after the click mouse-up cycle finishes so StaysOpen=False does not immediately dismiss it
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+        {
+            if (ReferenceEquals(_machineQuickActionPopup, popup))
+            {
+                popup.IsOpen = true;
+            }
+        }));
+    }
 
     private async void ContextRefreshMachinesMenuItem_Click(object sender, RoutedEventArgs e) => await RefreshMachinesAsync();
 
@@ -2157,7 +2388,7 @@ public partial class MainWindow : Window
 
         if (!string.IsNullOrWhiteSpace(selected.ActiveMemberUsername))
         {
-            return selected.IsVipSession ? $"VIP: {selected.ActiveMemberUsername}" : selected.ActiveMemberUsername;
+            return selected.ActiveMemberUsername;
         }
 
         if (!string.IsNullOrWhiteSpace(selected.ActiveGuestDisplayName))
@@ -3055,7 +3286,7 @@ public partial class MainWindow : Window
     {
         var dialog = new Window
         {
-            Title = $"?nh ch?p màn hình - {machine.Name}",
+            Title = $"Ảnh chụp màn hình - {machine.Name}",
             Width = 1100,
             Height = 760,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
@@ -3087,15 +3318,12 @@ public partial class MainWindow : Window
             BorderBrush = Brushes.LightGray,
             BorderThickness = new Thickness(1),
             Background = Brushes.Black,
-            Child = new ScrollViewer
+            Child = new Image
             {
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                Content = new Image
-                {
-                    Source = imageSource,
-                    Stretch = Stretch.None,
-                },
+                Source = imageSource,
+                Stretch = Stretch.Uniform,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
             },
         };
         Grid.SetRow(border, 1);
@@ -3795,17 +4023,6 @@ public partial class MainWindow : Window
         if (selected is null)
         {
             MessageBox.Show(dialogOwner, I18n.PleaseSelectPc, "Server Admin", MessageBoxButton.OK, MessageBoxImage.Information);
-            return (null, null);
-        }
-
-        if (selected.IsVipSession)
-        {
-            MessageBox.Show(
-                dialogOwner,
-                "Không thể nạp tiền cho hội viên VIP trực tiếp từ máy trạm.",
-                "Server Admin",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
             return (null, null);
         }
 
@@ -5300,12 +5517,18 @@ public partial class MainWindow
         SetMachineViewMode("Screen");
     }
 
+    private void ViewModeFloorMap_Click(object sender, RoutedEventArgs e)
+    {
+        SetMachineViewMode("FloorMap");
+    }
+
     private void SetMachineViewMode(string? mode, bool persist = true)
     {
         var normalizedMode = mode?.Trim().ToLowerInvariant() switch
         {
             "icon" => "Icon",
             "screen" => "Screen",
+            "floormap" => "FloorMap",
             _ => "List",
         };
 
@@ -5340,10 +5563,19 @@ public partial class MainWindow
                 UpdateScreenMachineRowsView();
             }
         }
+        if (MachinesFloorMapView is not null)
+        {
+            MachinesFloorMapView.Visibility = normalizedMode == "FloorMap" ? Visibility.Visible : Visibility.Collapsed;
+            if (normalizedMode == "FloorMap")
+            {
+                EnsureFloorMapInitializedAndSync();
+            }
+        }
 
         ApplyViewModeMenuOptionState(ViewModeListMenuItem, ViewModeListIcon, ViewModeListMenuItem2, ViewModeListIcon2, normalizedMode == "List");
         ApplyViewModeMenuOptionState(ViewModeIconMenuItem, ViewModeIconIcon, ViewModeIconMenuItem2, ViewModeIconIcon2, normalizedMode == "Icon");
         ApplyViewModeMenuOptionState(ViewModeScreenMenuItem, ViewModeScreenIcon, ViewModeScreenMenuItem2, ViewModeScreenIcon2, normalizedMode == "Screen");
+        ApplyViewModeMenuOptionState(ViewModeFloorMapMenuItem, ViewModeFloorMapIcon, ViewModeFloorMapMenuItem2, ViewModeFloorMapIcon2, normalizedMode == "FloorMap");
 
         UpdateScreenMonitorTimerState(triggerImmediate: normalizedMode == "Screen");
         SyncMachineDetailSidebar();
@@ -5567,7 +5799,7 @@ public partial class MainWindow
         var hasActiveMember =
             !string.IsNullOrWhiteSpace(row.ActiveMemberId) ||
             !string.IsNullOrWhiteSpace(row.ActiveMemberUsername);
-        var canTopup = !row.IsAdminSession && (isPrepaidGuest || (!isGuestInUse && hasActiveMember && !row.IsVipSession));
+        var canTopup = !row.IsAdminSession && (isPrepaidGuest || (!isGuestInUse && hasActiveMember));
 
         if (MachineSidebarSessionTypeTextBlock != null)
         {

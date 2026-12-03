@@ -412,8 +412,7 @@ public partial class App : Application
     {
         try
         {
-            var width = Math.Max(1, (int)Math.Round(SystemParameters.PrimaryScreenWidth));
-            var height = Math.Max(1, (int)Math.Round(SystemParameters.PrimaryScreenHeight));
+            var (width, height) = HookManager.GetPhysicalPrimaryScreenSize();
 
             using var original = new Drawing.Bitmap(width, height);
             using (var graphics = Drawing.Graphics.FromImage(original))

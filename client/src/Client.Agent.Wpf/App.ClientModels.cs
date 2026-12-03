@@ -98,6 +98,7 @@ public sealed class ClientRuntimeSettingsResponse
     public decimal MinimumCharge { get; set; } = 1000m;
     public bool AllowMemberWithdraw { get; set; } = true;
     public bool AllowMemberTopupRequest { get; set; } = true;
+    public bool AllowClientSelfRegister { get; set; } = true;
     public bool AllowClientSystemTab { get; set; } = true;
     public int AutoCollapseIntervalSeconds { get; set; } = 0;
     public string? GameLauncherPath { get; set; }
@@ -207,6 +208,8 @@ public sealed class MemberLoyaltySpinResponse
 
     public MemberLoyaltyItem Loyalty { get; set; } = new();
 
+    public decimal WonAmount { get; set; }
+
     public int WonMinutes { get; set; }
 
     public string PrizeLabel { get; set; } = string.Empty;
@@ -214,6 +217,20 @@ public sealed class MemberLoyaltySpinResponse
     public int CostPoints { get; set; }
 
     public string? SpunAt { get; set; }
+}
+
+public sealed class ClientLoyaltySpinSettingsResponse
+{
+    public List<ClientLoyaltySpinPrizeItem> Items { get; set; } = new();
+    public decimal TotalChance { get; set; }
+    public string? UpdatedAt { get; set; }
+}
+
+public sealed class ClientLoyaltySpinPrizeItem
+{
+    public int Amount { get; set; }
+    public decimal Chance { get; set; }
+    public string Label { get; set; } = string.Empty;
 }
 
 public sealed class MemberLoyaltyDailyCheckinResponse

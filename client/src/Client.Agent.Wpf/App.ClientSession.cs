@@ -49,6 +49,53 @@ public partial class App : Application
             return;
         }
 
+        // Conditional VIP logout: flush latest usage, verify zero unpaid services & zero postpaid time debt
+        var activeVip = _activeMemberSession;
+        if (activeVip is not null &&
+            string.Equals(activeVip.MemberType, "VIP", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                await SyncActiveMemberUsageAsync("VIP_LOGOUT_CHECK", true);
+            }
+            catch
+            {
+                // Continue to backend eligibility check
+            }
+
+            var (allowed, blockMessage) = await CheckVipLogoutEligibilityAsync(activeVip.MemberId);
+            if (!allowed)
+            {
+                Dispatcher.Invoke(() =>
+                {
+                    MessageBox.Show(
+                        string.IsNullOrWhiteSpace(blockMessage)
+                            ? "Hiện chưa thể đăng xuất tài khoản VIP. Vui lòng liên hệ quầy thu ngân."
+                            : blockMessage,
+                        "Không thể đăng xuất",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                });
+                return;
+            }
+
+            var confirm = MessageBoxResult.No;
+            Dispatcher.Invoke(() =>
+            {
+                confirm = MessageBox.Show(
+                    "Bạn có chắc muốn đăng xuất tài khoản VIP khỏi máy này?",
+                    "Xác nhận đăng xuất",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
+            });
+            if (confirm != MessageBoxResult.Yes)
+            {
+                return;
+            }
+
+            Dispatcher.Invoke(() => _mainWindow?.DisconnectVpnIfAutoDisconnectEnabled());
+        }
+
         ClearManualLockState();
         await TrackAndClearMemberSessionAsync(reason);
         Dispatcher.Invoke(() =>
@@ -56,6 +103,37 @@ public partial class App : Application
             LockMachine(force: false);
             _mainWindow?.SetLastCommand($"{reason} @ {DateTime.Now:HH:mm:ss}");
         });
+    }
+
+    private async Task<(bool Allowed, string Message)> CheckVipLogoutEligibilityAsync(string memberId)
+    {
+        try
+        {
+            using var response = await _httpClient.PostAsJsonAsync(
+                BuildApiUrl($"/services/client/{Uri.EscapeDataString(_settings.AgentId)}/vip-logout-check"),
+                new { memberId });
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var err = await ReadErrorMessageAsync(response);
+                return (
+                    false,
+                    string.IsNullOrWhiteSpace(err)
+                        ? $"Không thể kiểm tra điều kiện đăng xuất VIP (HTTP {(int)response.StatusCode})."
+                        : err);
+            }
+
+            var raw = await response.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(raw);
+            var root = doc.RootElement;
+            var allowed = root.TryGetProperty("allowed", out var allowedProp) && allowedProp.ValueKind == JsonValueKind.True;
+            var message = root.TryGetProperty("message", out var msgProp) ? msgProp.GetString() ?? string.Empty : string.Empty;
+            return (allowed, message);
+        }
+        catch (Exception ex)
+        {
+            return (false, $"Không kết nối được máy chủ để kiểm tra điều kiện đăng xuất: {ex.Message}");
+        }
     }
 
     public bool RequestManualLockFromClientUi()
@@ -1342,6 +1420,10 @@ public async Task<LoginAttemptResult> TryUnlockAsGuestAsync()
         }
 
         var usedSeconds = GetUsedSecondsOnUiThread();
+        if (usedSeconds < _lastSyncedMemberUsedSeconds)
+        {
+            _lastSyncedMemberUsedSeconds = 0;
+        }
         var delta = usedSeconds - _lastSyncedMemberUsedSeconds;
         if (delta <= 0)
         {
@@ -1363,6 +1445,10 @@ public async Task<LoginAttemptResult> TryUnlockAsGuestAsync()
             }
 
             usedSeconds = GetUsedSecondsOnUiThread();
+            if (usedSeconds < _lastSyncedMemberUsedSeconds)
+            {
+                _lastSyncedMemberUsedSeconds = 0;
+            }
             delta = usedSeconds - _lastSyncedMemberUsedSeconds;
             if (delta <= 0)
             {

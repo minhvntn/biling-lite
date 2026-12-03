@@ -538,9 +538,9 @@ public static decimal PricingStep { get; set; } = 1000m;
 
     public void SynchronizeUsedDuration(int elapsedSeconds, bool allowResetToZero = false)
     {
-        // Regular/Combo members track cumulative usage monotonically via client _lastSyncedMemberUsedSeconds deltas.
-        // Never allow server heartbeat/hello elapsedSeconds (especially 0 after sleep/reconnect) to overwrite or freeze it.
-        if (_isMemberSession && !_isVipSession)
+        // All member sessions (Regular, Combo, Hybrid VIP) track cumulative usage monotonically via client _lastSyncedMemberUsedSeconds deltas.
+        // Never allow server heartbeat/hello elapsedSeconds (especially when VIP wallet sync advances startedAt) to overwrite or rewind it.
+        if (_isMemberSession)
         {
             if (_runningStartedAtUtc is null && !_pausedForSystemSleep && _isInUseState)
             {
@@ -563,7 +563,7 @@ public static decimal PricingStep { get; set; } = 1000m;
 
     public void SynchronizeSessionBilling(int elapsedSeconds, decimal? estimatedCost, bool allowResetToZero = false)
     {
-        if (_isMemberSession && !_isVipSession)
+        if (_isMemberSession)
         {
             if (_runningStartedAtUtc is null && !_pausedForSystemSleep && _isInUseState)
             {
@@ -846,7 +846,7 @@ public static decimal PricingStep { get; set; } = 1000m;
             GameLauncherActionButton.Visibility = Visibility.Visible;
             ComboPackagesActionButton.Visibility = Visibility.Visible;
             LockActionButton.Visibility = Visibility.Visible;
-            SetLogoutActionVisible(_isMemberSession && !_isVipSession);
+            SetLogoutActionVisible(_isMemberSession);
             SetTransferActionVisible(_isMemberSession);
             SetWithdrawActionVisible(_withdrawActionEnabledSetting);
             SetTopupRequestActionVisible(_topupActionEnabledSetting);
@@ -1165,12 +1165,32 @@ public static decimal PricingStep { get; set; } = 1000m;
         MemberRankIconTextBlock.Visibility = Visibility.Collapsed;
     }
 
+    private static readonly Dictionary<string, ImageSource> _rankIconCache = new(StringComparer.OrdinalIgnoreCase);
+
     private static ImageSource? ResolveRankIconSource(string iconAssetName)
     {
+        if (string.IsNullOrWhiteSpace(iconAssetName))
+        {
+            return null;
+        }
+
+        if (_rankIconCache.TryGetValue(iconAssetName, out var cached))
+        {
+            return cached;
+        }
+
         try
         {
             var packUri = new Uri($"pack://application:,,,/Assets/{iconAssetName}", UriKind.Absolute);
-            return new BitmapImage(packUri);
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.UriSource = packUri;
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.DecodePixelWidth = 64;
+            bmp.EndInit();
+            bmp.Freeze();
+            _rankIconCache[iconAssetName] = bmp;
+            return bmp;
         }
         catch
         {
@@ -1186,7 +1206,15 @@ public static decimal PricingStep { get; set; } = 1000m;
             }
 
             var fileUri = new System.Uri(iconPath, System.UriKind.Absolute);
-            return new BitmapImage(fileUri);
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.UriSource = fileUri;
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.DecodePixelWidth = 64;
+            bmp.EndInit();
+            bmp.Freeze();
+            _rankIconCache[iconAssetName] = bmp;
+            return bmp;
         }
         catch
         {
@@ -1336,7 +1364,7 @@ public static decimal PricingStep { get; set; } = 1000m;
         }
 
         bool isCombo = string.Equals(_currentMemberType, "COMBO", StringComparison.OrdinalIgnoreCase);
-        TopupRequestActionButton.Visibility = (visible && _isMemberSession && !_isVipSession && !isCombo) ? Visibility.Visible : Visibility.Collapsed;
+        TopupRequestActionButton.Visibility = (visible && _isMemberSession && !isCombo) ? Visibility.Visible : Visibility.Collapsed;
         UpdateActionButtonsLayout();
     }
 
@@ -1429,6 +1457,15 @@ public static decimal PricingStep { get; set; } = 1000m;
         _usageTimer.Stop();
     }
 
+    protected override void OnStateChanged(EventArgs e)
+    {
+        base.OnStateChanged(e);
+        if (WindowState == WindowState.Minimized)
+        {
+            ClientMemoryHelper.TrimWorkingSet(forceGc: true, minIntervalSeconds: 5);
+        }
+    }
+
     protected override void OnClosing(CancelEventArgs e)
     {
         if (_allowClose)
@@ -1437,9 +1474,13 @@ public static decimal PricingStep { get; set; } = 1000m;
             return;
         }
 
-        // Basic anti-close behavior for Phase 5: hide instead of closing.
+        // Prevent closing from taskbar / Alt+F4: minimize to taskbar so the client agent always stays running.
         e.Cancel = true;
-        Hide();
+        if (IsVisible)
+        {
+            ShowInTaskbar = true;
+            WindowState = WindowState.Minimized;
+        }
     }
 
     private void UsageTimer_Tick(object? sender, EventArgs e)
@@ -1711,12 +1752,20 @@ public static decimal PricingStep { get; set; } = 1000m;
         var usedMins = 0;
         var remainingMins = 0;
         
+        var vipWalletRemainingSecs = _isVipSession
+            ? (hasSessionUsage
+                ? ComputeMemberRemainingSecondsRealtime(elapsedSeconds)
+                : ComputeRoundedMemberRemainingMinutesFromAccount() * 60)
+            : 0;
+        var isVipCoveredByWallet = _isVipSession && vipWalletRemainingSecs > 0;
+        var isVipInPostpaidMode = _isVipSession && !isVipCoveredByWallet && !IsUsingPromoPlayTimeNow;
+
         if (hasSessionUsage)
         {
             usedSecs = elapsedSeconds;
             usedMins = (int)Math.Floor(elapsedSeconds / 60.0);
             
-            if (_isVipSession && !IsUsingPromoPlayTimeNow)
+            if (isVipInPostpaidMode)
             {
                 totalMins = VipOrPostpaidTotalSessionMinutes;
                 totalSecs = totalMins * 60;
@@ -1742,7 +1791,7 @@ public static decimal PricingStep { get; set; } = 1000m;
         }
         else
         {
-            if (_isMemberSession && (!_isVipSession || IsUsingPromoPlayTimeNow))
+            if (_isMemberSession && !isVipInPostpaidMode)
             {
                 totalMins = Math.Max(1, _totalSessionMinutes);
                 totalSecs = totalMins * 60;
@@ -1750,7 +1799,7 @@ public static decimal PricingStep { get; set; } = 1000m;
                 remainingSecs = remainingMins * 60;
                 remainingRawSecsForProgress = remainingSecs;
             }
-            else if (_isVipSession && !IsUsingPromoPlayTimeNow)
+            else if (isVipInPostpaidMode)
             {
                 totalMins = VipOrPostpaidTotalSessionMinutes;
                 totalSecs = totalMins * 60;
@@ -1771,7 +1820,7 @@ public static decimal PricingStep { get; set; } = 1000m;
         var rawCost = billableMins * (_hourlyRate / 60m);
         var step = PricingStep > 0 ? PricingStep : 1000m;
         var roundedCost = Math.Ceiling(rawCost / step) * step;
-        var isPostpaidUser = !_isMemberSession || _isPostpaidSession || (_isVipSession && !IsUsingPromoPlayTimeNow);
+        var isPostpaidUser = !_isMemberSession || _isPostpaidSession || isVipInPostpaidMode;
         var gameCost = isPostpaidUser 
             ? Math.Max(MinimumCharge > 0 ? MinimumCharge : 1000m, roundedCost) 
             : (billableMins <= 0 ? 0m : roundedCost);
@@ -1812,9 +1861,16 @@ public static decimal PricingStep { get; set; } = 1000m;
 
         TotalTimeValueTextBlock.Text = FormatSeconds(displayTotalSecs);
         UsedTimeValueTextBlock.Text = FormatSeconds(displayUsedSecs);
+        var isPostpaidGuest = !_isMemberSession && _isPostpaidSession && !_isAdminSession;
+        var showElapsedOnlyDisplay = isPostpaidGuest || isVipInPostpaidMode;
         var isUnlimitedCombo = string.Equals(_currentMemberType, "COMBO", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(_currentComboExpiresAt) && displayRemainingSecs > 100000 * 3600;
 
-        if (string.Equals(_currentMemberType, "COMBO", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(_currentComboExpiresAt))
+        if (showElapsedOnlyDisplay)
+        {
+            // Khách vãng lai trả sau & VIP đã hết ví chuyển sang trả sau: hiển thị thời gian đã sử dụng gọn gàng
+            RemainingTimeValueTextBlock.Text = FormatSeconds(displayUsedSecs);
+        }
+        else if (string.Equals(_currentMemberType, "COMBO", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(_currentComboExpiresAt))
         {
             if (isUnlimitedCombo) // Unlimited combo
             {
@@ -1839,13 +1895,34 @@ public static decimal PricingStep { get; set; } = 1000m;
             RemainingTimeValueTextBlock.Text = FormatSeconds(displayRemainingSecs);
         }
 
-        bool showTotalTime = (_isMemberSession && (!_isVipSession || IsUsingPromoPlayTimeNow) && !_isAdminSession && !isUnlimitedCombo) || 
+        if (PostpaidGuestUsedLabelTextBlock != null)
+        {
+            PostpaidGuestUsedLabelTextBlock.Visibility = showElapsedOnlyDisplay ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (BottomStatsPill != null)
+        {
+            BottomStatsPill.Visibility = showElapsedOnlyDisplay ? Visibility.Collapsed : Visibility.Visible;
+        }
+        if (CollapsedTimeTitleTextBlock != null)
+        {
+            CollapsedTimeTitleTextBlock.Text = showElapsedOnlyDisplay ? "Đã sử dụng" : "Thời gian còn lại";
+        }
+        if (CollapsedBottomStatsPill != null)
+        {
+            CollapsedBottomStatsPill.Visibility = showElapsedOnlyDisplay ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        bool showTotalTime = (_isMemberSession && !isVipInPostpaidMode && !_isAdminSession && !isUnlimitedCombo) || 
                              (!_isMemberSession && !_isPostpaidSession && !_isAdminSession);
         var totalTimeVisibility = showTotalTime ? Visibility.Visible : Visibility.Collapsed;
         TotalTimeContainer.Visibility = totalTimeVisibility;
 
         double percentage = 1.0;
-        if (_isMemberSession && (!_isVipSession || IsUsingPromoPlayTimeNow))
+        if (showElapsedOnlyDisplay)
+        {
+            percentage = 1.0;
+        }
+        else if (_isMemberSession && !isVipInPostpaidMode)
         {
             var totalSecondsForProgress = Math.Max(1.0, usedSecs + remainingRawSecsForProgress);
             percentage = Math.Max(0, remainingRawSecsForProgress) / totalSecondsForProgress;
@@ -1910,7 +1987,7 @@ public static decimal PricingStep { get; set; } = 1000m;
 
         if (_isMemberSession)
         {
-            if ((_isVipSession && !IsUsingPromoPlayTimeNow) || _isPostpaidSession)
+            if (isVipInPostpaidMode || _isPostpaidSession)
             {
                 GameCostValueTextBlock.Text = gameCost.ToString("N0", CultureInfo.InvariantCulture);
             }
@@ -2511,6 +2588,31 @@ public static decimal PricingStep { get; set; } = 1000m;
             MessageBoxImage.Information);
     }
 
+    private void MemberRequestButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (MoreActionsOverlay is not null) MoreActionsOverlay.Visibility = Visibility.Collapsed;
+
+        if (Application.Current is not App app)
+        {
+            return;
+        }
+
+        var username = !string.IsNullOrWhiteSpace(MemberUsernameTextBlock?.Text)
+            ? MemberUsernameTextBlock.Text.Trim()
+            : "Khách";
+
+        var win = new MemberRequestWindow(
+            app.HttpClient,
+            app.Settings.ServerUrl,
+            app.Settings.AgentId,
+            CurrentMemberId,
+            username)
+        {
+            Owner = this,
+        };
+        win.ShowDialog();
+    }
+
     private void LeaderboardButton_Click(object sender, RoutedEventArgs e)
     {
         if (MoreActionsOverlay is not null) MoreActionsOverlay.Visibility = Visibility.Collapsed;
@@ -2717,24 +2819,26 @@ public static decimal PricingStep { get; set; } = 1000m;
 
     private void LogoutButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_vpnSettings.AutoDisconnectOnSessionEnd && _warpVpnService != null)
-        {
-            _ = _warpVpnService.DisconnectAsync();
-        }
-
-        if (_isVipSession)
-        {
-            MessageBox.Show("Hội viên VIP không được sử dụng chức năng đăng xuất.", "Thông báo", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
-
         if (Application.Current is App app)
         {
+            if (!_isVipSession && _vpnSettings.AutoDisconnectOnSessionEnd && _warpVpnService != null)
+            {
+                _ = _warpVpnService.DisconnectAsync();
+            }
+
             app.RequestLockFromClientUi("Đăng xuất máy");
             return;
         }
 
         SetMachineState("LOCKED");
+    }
+
+    public void DisconnectVpnIfAutoDisconnectEnabled()
+    {
+        if (_vpnSettings.AutoDisconnectOnSessionEnd && _warpVpnService != null)
+        {
+            _ = _warpVpnService.DisconnectAsync();
+        }
     }
 
     private void PasswordButton_Click(object sender, RoutedEventArgs e)

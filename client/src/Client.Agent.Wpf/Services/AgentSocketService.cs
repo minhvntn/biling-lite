@@ -207,6 +207,38 @@ public sealed class AgentSocketService : IAsyncDisposable
             _notificationHandler?.Invoke(payload.Message, payload.RequestedBy);
         });
 
+        _socket.On("member.request.updated", async response =>
+        {
+            try
+            {
+                var json = response.GetValue<System.Text.Json.JsonElement>();
+                var title = json.TryGetProperty("title", out var t) ? t.GetString() ?? "Yêu cầu của bạn" : "Yêu cầu của bạn";
+                var status = json.TryGetProperty("status", out var s) ? s.GetString()?.ToUpperInvariant() ?? string.Empty : string.Empty;
+                var adminNote = json.TryGetProperty("adminNote", out var n) ? n.GetString() : null;
+
+                var statusVi = status switch
+                {
+                    "IN_PROGRESS" => "đang được xử lý",
+                    "COMPLETED" => "đã hoàn thành",
+                    "REJECTED" => "đã bị từ chối",
+                    _ => "đã được cập nhật",
+                };
+
+                var msg = $"Yêu cầu \"{title}\" {statusVi}.";
+                if (!string.IsNullOrWhiteSpace(adminNote))
+                {
+                    msg += $"\nPhản hồi: {adminNote}";
+                }
+
+                await _logger.InfoAsync($"Received member.request.updated: {msg}");
+                _notificationHandler?.Invoke(msg, "Quầy Admin");
+            }
+            catch (Exception ex)
+            {
+                await _logger.ErrorAsync("Failed to handle member.request.updated", ex);
+            }
+        });
+
         _socket.On("admin.capture_screenshot", async response =>
         {
             var payload = response.GetValue<AdminCaptureScreenshotPayload>();

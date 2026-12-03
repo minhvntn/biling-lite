@@ -98,7 +98,9 @@ namespace Client.Agent.Wpf
                     bmp.BeginInit();
                     bmp.UriSource = uri;
                     bmp.CacheOption = BitmapCacheOption.OnLoad;
+                    bmp.DecodePixelWidth = 360;
                     bmp.EndInit();
+                    bmp.Freeze();
                     image.Source = bmp;
                 }
             }

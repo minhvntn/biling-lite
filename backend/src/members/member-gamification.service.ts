@@ -135,23 +135,34 @@ type MemberTopupRequestPayload = {
 };
 
 type SpinPrizeItem = {
-  minutes: number;
+  amount: number;
   chance: number;
   label: string;
 };
 
 const DEFAULT_SPIN_PRIZE_TABLE: ReadonlyArray<SpinPrizeItem> = [
-  { minutes: 0, chance: 28, label: '0p' },
-  { minutes: 1, chance: 18, label: '1p' },
-  { minutes: 2, chance: 15, label: '2p' },
-  { minutes: 4, chance: 12, label: '4p' },
-  { minutes: 6, chance: 10, label: '6p' },
-  { minutes: 8, chance: 7, label: '8p' },
-  { minutes: 10, chance: 5, label: '10p' },
-  { minutes: 15, chance: 3, label: '15p' },
-  { minutes: 20, chance: 1.5, label: '20p' },
-  { minutes: 30, chance: 0.5, label: '30p' },
+  { amount: 0, chance: 28, label: '0đ' },
+  { amount: 500, chance: 18, label: '500đ' },
+  { amount: 1000, chance: 15, label: '1k' },
+  { amount: 2000, chance: 12, label: '2k' },
+  { amount: 3000, chance: 10, label: '3k' },
+  { amount: 4000, chance: 7, label: '4k' },
+  { amount: 5000, chance: 5, label: '5k' },
+  { amount: 8000, chance: 3, label: '8k' },
+  { amount: 10000, chance: 1.5, label: '10k' },
+  { amount: 20000, chance: 0.5, label: '20k' },
 ];
+
+function formatSpinPrizeLabel(amount: number): string {
+  if (amount <= 0) return '0đ';
+  if (amount >= 1000 && amount % 1000 === 0) {
+    return `${amount / 1000}k`;
+  }
+  if (amount >= 1000 && amount % 500 === 0) {
+    return `${amount / 1000}k`;
+  }
+  return `${amount.toLocaleString('en-US')}đ`;
+}
 
 type HorseRaceSettings = {
   top1Multiplier: number;
@@ -718,17 +729,27 @@ export class MemberGamificationService {
         ? LOYALTY_USAGE_CREATED_BY
         : payload.createdBy?.trim() || 'client.session';
 
-      // VIP Member logic: postpaid settled on session close — never deduct prepaid balance here
+      // Hybrid VIP Member logic:
+      // 1) If VIP has prepaid balance (or enabled promo balance), deduct wallet first & advance activeSession.startedAt
+      //    by the wallet-paid seconds so there is zero double-charging.
+      // 2) Once wallet reaches 0, seamlessly continue in postpaid mode (never lock VIP out).
       if (member.memberType === 'VIP') {
-        const loyalty = await this.buildLoyaltySnapshot(member.id, tx);
-        return {
-          member: this.toMemberItem(updatedMember),
-          consumedSeconds: 0,
-          requestedSeconds,
-          enabled,
-          loyalty,
-          trackedAt: new Date().toISOString(),
-        };
+        const vipCanUsePromo = member.usePromoPlayTime !== false;
+        const vipAvailablePromo = vipCanUsePromo
+          ? Math.max(0, Number((member as any).promoBalance ?? 0))
+          : 0;
+        const vipAvailableCash = Math.max(0, Number(member.balance));
+        if (vipAvailablePromo + vipAvailableCash <= 0) {
+          const loyalty = await this.buildLoyaltySnapshot(member.id, tx);
+          return {
+            member: this.toMemberItem(updatedMember),
+            consumedSeconds: 0,
+            requestedSeconds,
+            enabled,
+            loyalty,
+            trackedAt: new Date().toISOString(),
+          };
+        }
       }
 
       // COMBO Member logic: free play until comboExpiresAt OR limit reached, then fallback to cash balance
@@ -791,7 +812,8 @@ export class MemberGamificationService {
       const mergeOrCreateTx = async (
         amountDelta: number,
         playSecondsDelta: number,
-        txNote: string
+        txNote: string,
+        promoBalanceDelta = 0,
       ) => {
         if (!txNote.includes('PERIODIC')) {
           await tx.memberTransaction.create({
@@ -799,6 +821,7 @@ export class MemberGamificationService {
               memberId: member.id,
               type: MemberTransactionType.ADJUSTMENT,
               amountDelta,
+              promoBalanceDelta,
               playSecondsDelta,
               note: txNote,
               createdBy,
@@ -822,6 +845,7 @@ export class MemberGamificationService {
             where: { id: lastTx.id },
             data: {
               amountDelta: { increment: amountDelta },
+              promoBalanceDelta: { increment: promoBalanceDelta },
               playSecondsDelta: { increment: playSecondsDelta },
             },
           });
@@ -831,6 +855,7 @@ export class MemberGamificationService {
               memberId: member.id,
               type: MemberTransactionType.ADJUSTMENT,
               amountDelta,
+              promoBalanceDelta,
               playSecondsDelta,
               note: txNote,
               createdBy,
@@ -860,28 +885,21 @@ export class MemberGamificationService {
 
         let pricePerMinute = 200;
         if (pc) {
-          const activeSession = await tx.session.findFirst({
-            where: { pcId: pc.id, status: 'ACTIVE' },
+          const defaultGroup = await tx.pcGroup.findFirst({
+            where: { isDefault: true },
           });
-          if (activeSession && activeSession.pricePerMinute) {
-            pricePerMinute = Number(activeSession.pricePerMinute);
-          } else {
-            const defaultGroup = await tx.pcGroup.findFirst({
-              where: { isDefault: true },
-            });
-            const group = pc.groupId
-              ? await tx.pcGroup.findUnique({ where: { id: pc.groupId } })
-              : null;
-            const baseRate = Number(
-              group?.memberHourlyRate ??
-              group?.hourlyRate ??
-              defaultGroup?.memberHourlyRate ??
-              defaultGroup?.hourlyRate ??
-              12000,
-            );
-            const hourlyRate = await this.getEffectiveHourlyRate(baseRate);
-            pricePerMinute = Number(hourlyRate) / 60;
-          }
+          const group = pc.groupId
+            ? await tx.pcGroup.findUnique({ where: { id: pc.groupId } })
+            : null;
+          const baseRate = Number(
+            group?.memberHourlyRate ??
+            group?.hourlyRate ??
+            defaultGroup?.memberHourlyRate ??
+            defaultGroup?.hourlyRate ??
+            12000,
+          );
+          const hourlyRate = await this.getEffectiveHourlyRate(baseRate);
+          pricePerMinute = Number(hourlyRate) / 60;
         }
 
         const pricePerSecond = pricePerMinute / 60;
@@ -907,6 +925,8 @@ export class MemberGamificationService {
         if (costAmount > 0) {
           const promoDeduct = Math.min(currentPromoBalance, costAmount);
           const cashDeduct = Math.max(0, Number((costAmount - promoDeduct).toFixed(2)));
+          let actualPromoDeducted = 0;
+          let actualCashDeducted = 0;
 
           const updateResult = await tx.member.updateMany({
             where: {
@@ -935,15 +955,51 @@ export class MemberGamificationService {
                   ...(fallbackCash > 0 ? { balance: { decrement: fallbackCash } } : {}),
                 },
               });
+              actualPromoDeducted = fallbackPromo;
+              actualCashDeducted = fallbackCash;
             }
 
             if (fallbackCash > 0 || fallbackPromo > 0) {
-              await mergeOrCreateTx(-fallbackCash, -remainingSeconds, `${note}:CASH_CHARGE`);
+              await mergeOrCreateTx(-fallbackCash, -remainingSeconds, `${note}:CASH_CHARGE`, -fallbackPromo);
             }
           } else {
-            await mergeOrCreateTx(-cashDeduct, -remainingSeconds, `${note}:CASH_CHARGE`);
+            actualPromoDeducted = promoDeduct;
+            actualCashDeducted = cashDeduct;
+            await mergeOrCreateTx(-cashDeduct, -remainingSeconds, `${note}:CASH_CHARGE`, -promoDeduct);
           }
+
           updatedMember = await tx.member.findUniqueOrThrow({ where: { id: member.id } });
+
+          // Hybrid VIP: keep activeSession.startedAt at NOW while wallet still covers the session;
+          // if wallet just ran out mid-tick, advance startedAt only by the wallet-paid seconds.
+          if (member.memberType === 'VIP' && (actualPromoDeducted > 0 || actualCashDeducted > 0) && pricePerSecond > 0) {
+            const totalDeducted = actualPromoDeducted + actualCashDeducted;
+            const paidSeconds = Math.min(remainingSeconds, Math.max(1, Math.round(totalDeducted / pricePerSecond)));
+            const remainingWalletAfter =
+              Math.max(0, Number(updatedMember.balance)) +
+              (updatedMember.usePromoPlayTime !== false ? Math.max(0, Number((updatedMember as any).promoBalance ?? 0)) : 0);
+            const activePcId = pc?.id ?? (await this.findMemberActivePc(member.id))?.pcId;
+            if (activePcId && paidSeconds > 0) {
+              const vipSession = await tx.session.findFirst({
+                where: { pcId: activePcId, status: 'ACTIVE' },
+                orderBy: { startedAt: 'desc' },
+              });
+              if (vipSession) {
+                const nowMs = Date.now();
+                const currentLagMs = nowMs - vipSession.startedAt.getTime();
+                // Chỉ snap về NOW khi không có nợ trả sau cũ (lag <= 90s); nếu đang có nợ trả sau thật thì chỉ tịnh tiến đúng paidSeconds
+                const nextStartedAtMs =
+                  remainingWalletAfter > 0 && currentLagMs <= 90_000
+                    ? nowMs
+                    : Math.min(nowMs, vipSession.startedAt.getTime() + paidSeconds * 1000);
+                await tx.session.update({
+                  where: { id: vipSession.id },
+                  data: { startedAt: new Date(nextStartedAtMs) },
+                });
+              }
+            }
+            consumedSeconds += paidSeconds;
+          }
         }
       }
 
@@ -1173,45 +1229,39 @@ export class MemberGamificationService {
 
       // 2. Roll the dice for Spin
       const prizeTable = await this.getSpinPrizeTable(tx);
-      let wonMinutes = 0;
+      let wonPrize: SpinPrizeItem = prizeTable[0] ?? { amount: 0, chance: 0, label: '0đ' };
 
       const rand = Math.random() * 100;
       let cumulativeChance = 0;
       for (const prize of prizeTable) {
         cumulativeChance += prize.chance;
         if (rand <= cumulativeChance) {
-          wonMinutes = prize.minutes;
+          wonPrize = prize;
           break;
         }
       }
 
-      if (wonMinutes === 0 && prizeTable.length > 0 && rand > cumulativeChance) {
-        wonMinutes = prizeTable[0].minutes; // Fallback
-      }
+      const wonAmount = Math.max(0, Math.round(wonPrize.amount));
 
-      // 3. Reward won minutes (Promo Playtime)
-      if (wonMinutes > 0) {
-        const secondsToReward = wonMinutes * 60;
-        const rewardNote = `LUCKY_SPIN_WIN: won ${wonMinutes} minutes`;
+      // 3. Reward won Promo Balance (Tiền KM) directly for both Regular and VIP members
+      if (wonAmount > 0) {
+        const rewardNote = `LUCKY_SPIN_WIN: Trúng ${wonAmount.toLocaleString('en-US')} đ Tiền KM`;
 
-        if (member.memberType === 'VIP') {
-          await this.applyVipTimeDiscount(tx, memberId, secondsToReward, rewardNote, createdBy);
-        } else {
-          await tx.member.update({
-            where: { id: memberId },
-            data: { playSeconds: { increment: secondsToReward } },
-          });
-          await tx.memberTransaction.create({
-            data: {
-              memberId,
-              type: MemberTransactionType.ADJUSTMENT,
-              amountDelta: 0,
-              playSecondsDelta: secondsToReward,
-              note: rewardNote,
-              createdBy,
-            },
-          });
-        }
+        await tx.member.update({
+          where: { id: memberId },
+          data: { promoBalance: { increment: wonAmount } },
+        });
+        await tx.memberTransaction.create({
+          data: {
+            memberId,
+            type: MemberTransactionType.ADJUSTMENT,
+            amountDelta: 0,
+            promoBalanceDelta: wonAmount,
+            playSecondsDelta: 0,
+            note: rewardNote,
+            createdBy,
+          },
+        });
       }
 
       await tx.eventLog.create({
@@ -1222,7 +1272,8 @@ export class MemberGamificationService {
           payload: {
             memberId,
             betPoints,
-            wonMinutes,
+            wonAmount,
+            prizeLabel: wonPrize.label,
             at: new Date().toISOString(),
           },
         },
@@ -1233,7 +1284,11 @@ export class MemberGamificationService {
       const rankConfigs = await tx.loyaltyRankConfig.findMany({ orderBy: { minTopup: 'desc' } });
 
       return {
-        wonMinutes,
+        wonAmount,
+        wonMinutes: 0,
+        prizeLabel: wonPrize.label,
+        costPoints: betPoints,
+        spunAt: new Date().toISOString(),
         loyalty,
         member: this.toMemberItem(
           updatedMember!,
@@ -1553,7 +1608,7 @@ export class MemberGamificationService {
 
     return {
       items: prizeTable.map((item) => ({
-        minutes: item.minutes,
+        amount: item.amount,
         chance: item.chance,
         label: item.label,
       })),
@@ -1569,7 +1624,7 @@ export class MemberGamificationService {
 
     if (Math.abs(totalChance - 100) > 0.0001) {
       throw new BadRequestException(
-        `Tong ty le phai bang 100%. Hien tai: ${Number(totalChance.toFixed(4))}%`,
+        `Tổng tỉ lệ phải bằng 100%. Hiện tại: ${Number(totalChance.toFixed(4))}%`,
       );
     }
 
@@ -1578,14 +1633,14 @@ export class MemberGamificationService {
       where: { key: LOYALTY_SPIN_CONFIG_KEY },
       update: {
         value: JSON.stringify(normalized.map((item) => ({
-          minutes: item.minutes,
+          amount: item.amount,
           chance: item.chance,
         }))),
       },
       create: {
         key: LOYALTY_SPIN_CONFIG_KEY,
         value: JSON.stringify(normalized.map((item) => ({
-          minutes: item.minutes,
+          amount: item.amount,
           chance: item.chance,
         }))),
       },
@@ -2123,41 +2178,53 @@ private parseLoyaltyRateSetting(
 
   private normalizeSpinPrizeTable(raw: unknown): SpinPrizeItem[] {
     if (!Array.isArray(raw)) {
-      throw new BadRequestException('Cau hinh vong quay khong hop le');
+      throw new BadRequestException('Cấu hình vòng quay không hợp lệ');
     }
 
     if (raw.length === 0) {
-      throw new BadRequestException('Cau hinh vong quay khong duoc rong');
+      throw new BadRequestException('Cấu hình vòng quay không được rỗng');
+    }
+
+    // Legacy config saved with "minutes" instead of "amount" -> auto-migrate to default Tiền KM table
+    const isLegacyMinutesConfig = raw.every(
+      (entry) =>
+        entry &&
+        typeof entry === 'object' &&
+        (entry as { amount?: unknown }).amount === undefined &&
+        (entry as { minutes?: unknown }).minutes !== undefined,
+    );
+    if (isLegacyMinutesConfig) {
+      return DEFAULT_SPIN_PRIZE_TABLE.map((item) => ({ ...item }));
     }
 
     const incomingMap = new Map<number, number>();
     for (const entry of raw) {
       if (!entry || typeof entry !== 'object') {
-        throw new BadRequestException('Cau hinh vong quay khong hop le');
+        throw new BadRequestException('Cấu hình vòng quay không hợp lệ');
       }
 
-      const minutes = Number((entry as { minutes?: unknown }).minutes);
+      const amount = Number((entry as { amount?: unknown }).amount);
       const chance = Number((entry as { chance?: unknown }).chance);
 
-      if (!Number.isFinite(minutes) || !Number.isInteger(minutes) || minutes < 0 || minutes > 1000) {
-        throw new BadRequestException('Gia tri minutes khong hop le');
+      if (!Number.isFinite(amount) || !Number.isInteger(amount) || amount < 0 || amount > 1000000) {
+        throw new BadRequestException('Giá trị Tiền KM không hợp lệ (chỉ cho phép 0 - 1,000,000 đ)');
       }
       if (!Number.isFinite(chance) || chance < 0 || chance > 100) {
-        throw new BadRequestException('Gia tri chance khong hop le');
+        throw new BadRequestException('Giá trị tỉ lệ (%) không hợp lệ');
       }
-      if (incomingMap.has(minutes)) {
-        throw new BadRequestException(`Moc ${minutes}p bi trung lap`);
+      if (incomingMap.has(amount)) {
+        throw new BadRequestException(`Mốc ${amount.toLocaleString('en-US')} đ bị trùng lặp`);
       }
 
-      incomingMap.set(minutes, Number(chance.toFixed(4)));
+      incomingMap.set(amount, Number(chance.toFixed(4)));
     }
 
     return Array.from(incomingMap.entries())
       .sort((a, b) => a[0] - b[0])
-      .map(([minutes, chance]) => ({
-        minutes,
+      .map(([amount, chance]) => ({
+        amount,
         chance,
-        label: `${minutes}p`,
+        label: formatSpinPrizeLabel(amount),
       }));
   }
 

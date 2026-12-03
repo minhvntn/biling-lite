@@ -3,6 +3,11 @@ import { Prisma, Member, MemberTransaction, MemberTransactionType, EventSource }
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import { PushNotificationsService } from '../push-notifications/push-notifications.service';
+import { sendTelegramAlertIfEnabled } from '../settings/settings-telegram.service';
+import {
+  calculateSessionAmountByPromotions,
+  getEffectiveHourlyRateAt,
+} from '../pricing/time-based-billing.util';
 import { TopupMemberDto } from './dto/topup-member.dto';
 import { GiftMemberDto } from './dto/gift-member.dto';
 import { BuyPlaytimeDto } from './dto/buy-playtime.dto';
@@ -158,6 +163,213 @@ export class MemberFinancialService {
   }
 
 
+  /**
+   * Hybrid VIP top-up settlement:
+   * If a VIP member is currently playing in postpaid mode (wallet = 0, active session has postpaid debt),
+   * settle the postpaid debt first from the top-up amount:
+   * - Partial top-up (amount < debt): advances activeSession.startedAt proportionally so remaining debt = debt - amount; wallet stays 0.
+   * - Full/excess top-up (amount >= debt): resets activeSession.startedAt = now (debt = 0); leftover (amount - debt) goes into wallet.
+   */
+  private async settleVipPostpaidDebtOnTopup(
+    tx: Prisma.TransactionClient,
+    member: Member,
+    topupAmount: number,
+  ): Promise<{
+    settledAmount: number;
+    remainingToWallet: number;
+    remainingDebtAfter: number;
+    activePcId: string | null;
+    activeAgentId: string | null;
+  }> {
+    if (member.memberType !== 'VIP' || topupAmount <= 0) {
+      return {
+        settledAmount: 0,
+        remainingToWallet: topupAmount,
+        remainingDebtAfter: 0,
+        activePcId: null,
+        activeAgentId: null,
+      };
+    }
+
+    const beforeCash = Math.max(0, Number(member.balance));
+    const beforePromo =
+      member.usePromoPlayTime !== false
+        ? Math.max(0, Number((member as any).promoBalance ?? 0))
+        : 0;
+    if (beforeCash + beforePromo > 0) {
+      // VIP is still covered by wallet, not in postpaid debt mode
+      return {
+        settledAmount: 0,
+        remainingToWallet: topupAmount,
+        remainingDebtAfter: 0,
+        activePcId: null,
+        activeAgentId: null,
+      };
+    }
+
+    // Find VIP's currently active PC with an ACTIVE session
+    const activePresenceRows = await tx.$queryRaw<
+      { pc_id: string; agent_id: string; group_id: string | null }[]
+    >`
+      SELECT p.id AS pc_id, p.agent_id, p.group_id
+      FROM pcs p
+      WHERE p.status IN ('IN_USE', 'PAUSED')
+        AND EXISTS (
+          SELECT 1 FROM sessions s WHERE s.pc_id = p.id AND s.status = 'ACTIVE'
+        )
+        AND (
+          SELECT (e.payload->>'memberId')
+          FROM events_log e
+          WHERE e.pc_id = p.id
+            AND e.event_type IN ('member.pc.presence', 'guest.pc.presence', 'admin.pc.presence')
+          ORDER BY e.created_at DESC
+          LIMIT 1
+        ) = ${member.id}
+        AND (
+          SELECT (e.payload->>'isActive')
+          FROM events_log e
+          WHERE e.pc_id = p.id
+            AND e.event_type IN ('member.pc.presence', 'guest.pc.presence', 'admin.pc.presence')
+          ORDER BY e.created_at DESC
+          LIMIT 1
+        ) = 'true'
+      LIMIT 1
+    `;
+
+    const activePc = activePresenceRows[0];
+    if (!activePc) {
+      return {
+        settledAmount: 0,
+        remainingToWallet: topupAmount,
+        remainingDebtAfter: 0,
+        activePcId: null,
+        activeAgentId: null,
+      };
+    }
+
+    const activeSession = await tx.session.findFirst({
+      where: { pcId: activePc.pc_id, status: 'ACTIVE' },
+      orderBy: { startedAt: 'desc' },
+    });
+    if (!activeSession) {
+      return {
+        settledAmount: 0,
+        remainingToWallet: topupAmount,
+        remainingDebtAfter: 0,
+        activePcId: activePc.pc_id,
+        activeAgentId: activePc.agent_id,
+      };
+    }
+
+    const nowMs = Date.now();
+    const effectiveStartedAtMs = Math.max(
+      activeSession.startedAt.getTime(),
+      activeSession.createdAt.getTime(),
+    );
+    const elapsedSeconds = Math.max(0, Math.floor((nowMs - effectiveStartedAtMs) / 1000));
+    if (elapsedSeconds <= 0) {
+      return {
+        settledAmount: 0,
+        remainingToWallet: topupAmount,
+        remainingDebtAfter: 0,
+        activePcId: activePc.pc_id,
+        activeAgentId: activePc.agent_id,
+      };
+    }
+
+    const [defaultGroup, group, activePromotions, pricingStepSetting, minimumChargeSetting] =
+      await Promise.all([
+        tx.pcGroup.findFirst({ where: { isDefault: true } }),
+        activePc.group_id
+          ? tx.pcGroup.findUnique({ where: { id: activePc.group_id } })
+          : Promise.resolve(null),
+        tx.timeBasedPromotion.findMany({
+          where: { isActive: true },
+          select: {
+            daysOfWeek: true,
+            annualDates: true,
+            startTime: true,
+            endTime: true,
+            discountPercent: true,
+            isActive: true,
+          },
+        }),
+        tx.appSetting.findUnique({ where: { key: 'PRICING_STEP' } }),
+        tx.appSetting.findUnique({ where: { key: 'MINIMUM_CHARGE' } }),
+      ]);
+
+    const effectiveGroup = group ?? defaultGroup;
+    const baseHourlyRate = Number(
+      (effectiveGroup as any)?.memberHourlyRate ?? effectiveGroup?.hourlyRate ?? 12000,
+    );
+    const pricingStep = pricingStepSetting ? Number(pricingStepSetting.value) : 1000;
+    const minimumCharge = minimumChargeSetting ? Number(minimumChargeSetting.value) : 1000;
+
+    let currentDebt = calculateSessionAmountByPromotions({
+      startedAt: new Date(effectiveStartedAtMs),
+      endedAt: new Date(nowMs),
+      baseHourlyRate,
+      promotions: activePromotions,
+      mode: 'PER_MINUTE_STARTED',
+    });
+    if (pricingStep > 0) {
+      currentDebt = Math.ceil(currentDebt / pricingStep) * pricingStep;
+    }
+    if (currentDebt < minimumCharge) {
+      currentDebt = minimumCharge;
+    }
+
+    if (currentDebt <= 0) {
+      return {
+        settledAmount: 0,
+        remainingToWallet: topupAmount,
+        remainingDebtAfter: 0,
+        activePcId: activePc.pc_id,
+        activeAgentId: activePc.agent_id,
+      };
+    }
+
+    const settledAmount = this.roundMoney(Math.min(topupAmount, currentDebt));
+    const remainingToWallet = this.roundMoney(Math.max(0, topupAmount - settledAmount));
+    const remainingDebtAfter = this.roundMoney(Math.max(0, currentDebt - settledAmount));
+
+    let nextStartedAtMs: number;
+    if (remainingDebtAfter <= 0) {
+      nextStartedAtMs = nowMs;
+    } else {
+      const currentHourlyRate = getEffectiveHourlyRateAt(
+        baseHourlyRate,
+        new Date(nowMs),
+        activePromotions,
+      );
+      const effectiveRate = currentHourlyRate > 0 ? currentHourlyRate : baseHourlyRate;
+      const rateBasedAdvanceSecs =
+        effectiveRate > 0 ? Math.round((settledAmount / effectiveRate) * 3600) : 0;
+      const proportionalAdvanceSecs = Math.round(
+        elapsedSeconds * (settledAmount / currentDebt),
+      );
+      const advanceSeconds =
+        rateBasedAdvanceSecs > 0 && rateBasedAdvanceSecs < elapsedSeconds
+          ? rateBasedAdvanceSecs
+          : Math.max(1, Math.min(elapsedSeconds - 1, proportionalAdvanceSecs));
+      nextStartedAtMs = Math.min(nowMs - 1000, effectiveStartedAtMs + advanceSeconds * 1000);
+    }
+
+    await tx.session.update({
+      where: { id: activeSession.id },
+      data: { startedAt: new Date(nextStartedAtMs) },
+    });
+
+    return {
+      settledAmount,
+      remainingToWallet,
+      remainingDebtAfter,
+      activePcId: activePc.pc_id,
+      activeAgentId: activePc.agent_id,
+    };
+  }
+
+
   async topupMember(memberId: string, payload: TopupMemberDto) {
     const amount = this.roundMoney(payload.amount);
     const createdBy = payload.createdBy?.trim() || 'admin.web';
@@ -168,8 +380,17 @@ export class MemberFinancialService {
         throw new NotFoundException('Khong tim thay hoi vien');
       }
 
+      const vipSettlement = await this.settleVipPostpaidDebtOnTopup(tx, member, amount);
+
       let bonusAmount = 0;
-      let finalNote = payload.note ?? 'Nap tien';
+      let finalNote = payload.note ?? 'Nạp tiền';
+      if (vipSettlement.settledAmount > 0) {
+        if (vipSettlement.remainingDebtAfter > 0) {
+          finalNote = `Nạp ${amount.toLocaleString('en-US')}đ → cấn trừ nợ trả sau ${vipSettlement.settledAmount.toLocaleString('en-US')}đ (còn nợ ${vipSettlement.remainingDebtAfter.toLocaleString('en-US')}đ)`;
+        } else {
+          finalNote = `Nạp ${amount.toLocaleString('en-US')}đ → cấn trừ hết nợ trả sau ${vipSettlement.settledAmount.toLocaleString('en-US')}đ, còn +${vipSettlement.remainingToWallet.toLocaleString('en-US')}đ vào ví`;
+        }
+      }
       if (amount > 0) {
         const bonus = await this.calculateTopupBonus(amount, tx);
         if (bonus > 0) {
@@ -181,9 +402,13 @@ export class MemberFinancialService {
       const updatedMember = await tx.member.update({
         where: { id: member.id },
         data: {
-          balance: {
-            increment: amount,
-          },
+          ...(vipSettlement.remainingToWallet > 0
+            ? {
+                balance: {
+                  increment: vipSettlement.remainingToWallet,
+                },
+              }
+            : {}),
           totalTopup: {
             increment: amount, // Only count original amount toward rank, not bonus
           },
@@ -213,12 +438,15 @@ export class MemberFinancialService {
         data: {
           source: EventSource.SERVER,
           eventType: 'member.topup',
-          pcId: null,
+          pcId: vipSettlement.activePcId,
           payload: {
             memberId: member.id,
             username: member.username,
             amount,
             bonusAmount,
+            settledPostpaidDebt: vipSettlement.settledAmount,
+            remainingPostpaidDebt: vipSettlement.remainingDebtAfter,
+            creditedToWallet: vipSettlement.remainingToWallet,
             note: finalNote,
             createdBy,
             at: new Date().toISOString(),
@@ -230,7 +458,7 @@ export class MemberFinancialService {
         orderBy: { minTopup: 'desc' },
       });
 
-      return [{ updatedMember, transaction }, configs] as const;
+      return [{ updatedMember, transaction, vipSettlement }, configs] as const;
     });
 
     const member = this.toMemberItem(
@@ -238,6 +466,18 @@ export class MemberFinancialService {
       this.calculateRankName(Number(result.updatedMember.totalTopup), rankConfigs),
     );
     await this.emitMemberAccountChanged(member, 'TOPUP', createdBy);
+    if (result.vipSettlement.settledAmount > 0 && result.vipSettlement.activePcId) {
+      this.realtime.emitToAll('pc.status.changed', {
+        pcId: result.vipSettlement.activePcId,
+        reason: 'VIP_TOPUP_SETTLED',
+      });
+      if (result.vipSettlement.activeAgentId) {
+        this.realtime.emitToAgent(result.vipSettlement.activeAgentId, 'session.billing.updated', {
+          estimatedAmount: result.vipSettlement.remainingDebtAfter,
+          reason: 'VIP_TOPUP_SETTLED',
+        });
+      }
+    }
     this.realtime.emitToAll('finance.changed', {
       reason: 'TOPUP',
       memberId: member.id,
@@ -247,6 +487,7 @@ export class MemberFinancialService {
     return {
       member,
       transaction: this.toTransactionItem(result.transaction),
+      vipSettlement: result.vipSettlement,
     };
   }
 
@@ -356,7 +597,7 @@ export class MemberFinancialService {
     const transactions = await this.prisma.memberTransaction.findMany({
       where: whereClause,
       orderBy: [{ createdAt: 'desc' }],
-      take: 200,
+      take: 500,
     });
 
     return {
@@ -882,8 +1123,17 @@ export class MemberFinancialService {
         throw new BadRequestException('Tài khoản hội viên không hoạt động');
       }
 
+      const vipSettlement = await this.settleVipPostpaidDebtOnTopup(tx, member, requestPayload.amount);
+
       let bonusAmount = 0;
       let finalNote = requestPayload.note || 'Hội viên yêu cầu nạp tiền (được duyệt)';
+      if (vipSettlement.settledAmount > 0) {
+        if (vipSettlement.remainingDebtAfter > 0) {
+          finalNote = `Nạp ${requestPayload.amount.toLocaleString('en-US')}đ → cấn trừ nợ trả sau ${vipSettlement.settledAmount.toLocaleString('en-US')}đ (còn nợ ${vipSettlement.remainingDebtAfter.toLocaleString('en-US')}đ)`;
+        } else {
+          finalNote = `Nạp ${requestPayload.amount.toLocaleString('en-US')}đ → cấn trừ hết nợ trả sau ${vipSettlement.settledAmount.toLocaleString('en-US')}đ, còn +${vipSettlement.remainingToWallet.toLocaleString('en-US')}đ vào ví`;
+        }
+      }
       if (requestPayload.amount > 0) {
         const bonus = await this.calculateTopupBonus(requestPayload.amount, tx);
         if (bonus > 0) {
@@ -895,9 +1145,13 @@ export class MemberFinancialService {
       const updatedMember = await tx.member.update({
         where: { id: member.id },
         data: {
-          balance: {
-            increment: requestPayload.amount,
-          },
+          ...(vipSettlement.remainingToWallet > 0
+            ? {
+                balance: {
+                  increment: vipSettlement.remainingToWallet,
+                },
+              }
+            : {}),
           totalTopup: {
             increment: requestPayload.amount, // Only count original amount toward rank, not bonus
           },
@@ -953,10 +1207,23 @@ export class MemberFinancialService {
         request: this.toTopupRequestItem(requestId, resolvedPayload),
         member: memberItem,
         transaction: this.toTransactionItem(transaction),
+        vipSettlement,
       };
     });
 
     await this.emitMemberAccountChanged(result.member, 'TOPUP_APPROVED', approvedBy);
+    if (result.vipSettlement.settledAmount > 0 && result.vipSettlement.activePcId) {
+      this.realtime.emitToAll('pc.status.changed', {
+        pcId: result.vipSettlement.activePcId,
+        reason: 'VIP_TOPUP_SETTLED',
+      });
+      if (result.vipSettlement.activeAgentId) {
+        this.realtime.emitToAgent(result.vipSettlement.activeAgentId, 'session.billing.updated', {
+          estimatedAmount: result.vipSettlement.remainingDebtAfter,
+          reason: 'VIP_TOPUP_SETTLED',
+        });
+      }
+    }
     this.realtime.emitToAll('member.topup.resolved', {
       ...result.request,
       status: 'APPROVED',
@@ -966,6 +1233,16 @@ export class MemberFinancialService {
       memberId: result.member.id,
       amount: result.request.amount,
     });
+
+    if (Number(result.request.amount ?? 0) >= 20000) {
+      void sendTelegramAlertIfEnabled(
+        this.prisma,
+        'HIGH_TOPUP',
+        `💰 <b>Nạp tiền hội viên: +${Number(result.request.amount).toLocaleString('en-US')} VND</b>\n` +
+          `👤 Tài khoản: <b>${result.member.username}</b>\n` +
+          `🖥️ Kênh: ${approvedBy === 'system.auto_approve' ? 'Tự duyệt máy trạm' : approvedBy}`,
+      );
+    }
 
     return {
       ...result.request,
@@ -1306,6 +1583,7 @@ export class MemberFinancialService {
       memberId: item.memberId,
       type: item.type,
       amountDelta: Number(item.amountDelta),
+      promoBalanceDelta: Number((item as any).promoBalanceDelta ?? 0),
       playSecondsDelta: item.playSecondsDelta,
       createdBy: item.createdBy,
       note: item.note,

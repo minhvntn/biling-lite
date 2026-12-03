@@ -14,6 +14,9 @@ public partial class ServiceOrderWindow : Window
     public ObservableCollection<ClientOrderedServiceRow> OrderedRows { get; }
     public string OrderNote => NoteTextBox.Text;
     private ICollectionView _servicesView;
+    private bool _isVipMember;
+    private decimal _vipMainBalance;
+    private bool _isProcessing;
 
     public ServiceOrderWindow(string pcName, ObservableCollection<ClientServiceOrderSelectionRow> rows, string orderedPreview, ObservableCollection<ClientOrderedServiceRow>? orderedRows = null)
     {
@@ -22,7 +25,11 @@ public partial class ServiceOrderWindow : Window
         OrderedRows = orderedRows ?? new ObservableCollection<ClientOrderedServiceRow>();
 
         TitleTextBlock.Text = $"Máy trạm: {pcName}";
-        OrderedPreviewTextBlock.Text = $"Đã gọi: {orderedPreview}";
+        if (OrderedPreviewTextBlock != null)
+        {
+            OrderedPreviewTextBlock.Text = string.Empty;
+            OrderedPreviewTextBlock.Visibility = Visibility.Collapsed;
+        }
 
         _servicesView = CollectionViewSource.GetDefaultView(Rows);
         _servicesView.Filter = FilterServiceItem;
@@ -121,14 +128,34 @@ public partial class ServiceOrderWindow : Window
         return true;
     }
 
+    private void UpdateFilteredCountBadge()
+    {
+        if (ServiceCountBadge == null || _servicesView == null)
+        {
+            return;
+        }
+
+        var count = _servicesView.Cast<object>().Count();
+        ServiceCountBadge.Text = $"{count} món";
+    }
+
     private void SearchTextBox_TextChanged(object sender, TextChangedEventArgs e)
     {
         _servicesView?.Refresh();
+        UpdateFilteredCountBadge();
     }
 
     private void CategoryListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        if (SelectedCategoryTitleTextBlock != null)
+        {
+            var cat = CategoryListBox.SelectedItem as string;
+            SelectedCategoryTitleTextBlock.Text = string.IsNullOrWhiteSpace(cat) || cat == "Tất cả"
+                ? "Tất cả món"
+                : cat;
+        }
         _servicesView?.Refresh();
+        UpdateFilteredCountBadge();
     }
 
     private void DecreaseQuantity_Click(object sender, RoutedEventArgs e)
@@ -164,6 +191,67 @@ public partial class ServiceOrderWindow : Window
     }
 
     public event EventHandler? OrderRequested;
+    public event EventHandler? PayByBalanceRequested;
+
+    public void ConfigureVipBalancePayment(bool isVipMember, decimal vipMainBalance)
+    {
+        _isVipMember = isVipMember;
+        _vipMainBalance = Math.Max(0m, vipMainBalance);
+        RefreshOrderedSummary();
+    }
+
+    private void PayServiceByBalanceButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_isVipMember || _isProcessing)
+        {
+            return;
+        }
+
+        var total = OrderedRows.Sum(x => x.LineTotal);
+        if (total <= 0)
+        {
+            MessageBox.Show(
+                this,
+                "Hiện không có món dịch vụ nào chưa thanh toán.",
+                "Thanh toán dịch vụ",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return;
+        }
+
+        if (_vipMainBalance < total)
+        {
+            var shortage = total - _vipMainBalance;
+            MessageBox.Show(
+                this,
+                $"Số dư chính ({_vipMainBalance:N0} đ) không đủ để thanh toán tiền dịch vụ ({total:N0} đ).\n" +
+                $"Còn thiếu: {shortage:N0} đ.\n\n" +
+                "Lưu ý: Thanh toán dịch vụ chỉ trừ từ số dư chính (không trừ tiền khuyến mãi).",
+                "Số dư không đủ",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            return;
+        }
+
+        var remainingAfter = _vipMainBalance - total;
+        var confirm = MessageBox.Show(
+            this,
+            "Xác nhận thanh toán dịch vụ bằng số dư tài khoản VIP?\n\n" +
+            $"• Số dư chính hiện tại: {_vipMainBalance:N0} đ\n" +
+            $"• Tiền dịch vụ thanh toán: -{total:N0} đ\n" +
+            $"• Số dư còn lại sau thanh toán: {remainingAfter:N0} đ\n\n" +
+            "(Chỉ trừ từ số dư chính, không trừ tiền khuyến mãi)",
+            "Xác nhận thanh toán dịch vụ",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+
+        if (confirm != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        PayByBalanceRequested?.Invoke(this, EventArgs.Empty);
+    }
 
     private void OrderButton_Click(object sender, RoutedEventArgs e)
     {
@@ -187,6 +275,7 @@ public partial class ServiceOrderWindow : Window
 
     public void SetProcessing(bool isProcessing)
     {
+        _isProcessing = isProcessing;
         // Disable or enable buttons during processing
         if (ErrorTextBlock.Parent is StackPanel actionPanel)
         {
@@ -198,6 +287,8 @@ public partial class ServiceOrderWindow : Window
                 }
             }
         }
+
+        UpdateVipPaymentControls(OrderedRows.Sum(x => x.LineTotal));
     }
 
     private void Window_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -208,7 +299,7 @@ public partial class ServiceOrderWindow : Window
         }
     }
 
-    private void RefreshOrderedSummary()
+    public void RefreshOrderedSummary()
     {
         var count = OrderedRows.Sum(x => x.Quantity);
         var total = OrderedRows.Sum(x => x.LineTotal);
@@ -226,13 +317,61 @@ public partial class ServiceOrderWindow : Window
             OrderedItemsScrollViewer.Visibility = Visibility.Visible;
             OrderedTotalTextBlock.Text = $"{total:N0} đ";
         }
+
+        UpdateVipPaymentControls(total);
+    }
+
+    private void UpdateVipPaymentControls(decimal totalUnpaid)
+    {
+        if (VipPayServicePanel == null || OrderedGuestHintTextBlock == null || PayServiceByBalanceButton == null)
+        {
+            return;
+        }
+
+        if (!_isVipMember)
+        {
+            VipPayServicePanel.Visibility = Visibility.Collapsed;
+            OrderedGuestHintTextBlock.Visibility = Visibility.Visible;
+            return;
+        }
+
+        VipPayServicePanel.Visibility = Visibility.Visible;
+        OrderedGuestHintTextBlock.Visibility = Visibility.Collapsed;
+        VipBalanceTextBlock.Text = $"{_vipMainBalance:N0} đ";
+
+        if (totalUnpaid <= 0)
+        {
+            VipBalanceTextBlock.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(5, 150, 105));
+            VipPayHintTextBlock.Visibility = Visibility.Collapsed;
+            PayServiceByBalanceButton.IsEnabled = false;
+            return;
+        }
+
+        if (_vipMainBalance >= totalUnpaid)
+        {
+            var remainingAfter = _vipMainBalance - totalUnpaid;
+            VipBalanceTextBlock.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(5, 150, 105));
+            VipPayHintTextBlock.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(5, 150, 105));
+            VipPayHintTextBlock.Text = $"Sau thanh toán còn lại: {remainingAfter:N0} đ";
+            VipPayHintTextBlock.Visibility = Visibility.Visible;
+            PayServiceByBalanceButton.IsEnabled = !_isProcessing;
+        }
+        else
+        {
+            var shortage = totalUnpaid - _vipMainBalance;
+            VipBalanceTextBlock.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(220, 38, 38));
+            VipPayHintTextBlock.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(220, 38, 38));
+            VipPayHintTextBlock.Text = $"Số dư chính không đủ (thiếu {shortage:N0} đ)";
+            VipPayHintTextBlock.Visibility = Visibility.Visible;
+            PayServiceByBalanceButton.IsEnabled = false;
+        }
     }
 
     private void CartTabButton_Click(object sender, RoutedEventArgs e)
     {
         CartTabBorder.Background = System.Windows.Media.Brushes.White;
-        CartTabBorder.BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(226, 232, 240));
-        CartTabTextBlock.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(139, 92, 246));
+        CartTabBorder.BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(203, 213, 225));
+        CartTabTextBlock.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(37, 99, 235));
 
         OrderedTabBorder.Background = System.Windows.Media.Brushes.Transparent;
         OrderedTabBorder.BorderBrush = System.Windows.Media.Brushes.Transparent;
@@ -245,8 +384,8 @@ public partial class ServiceOrderWindow : Window
     private void OrderedTabButton_Click(object sender, RoutedEventArgs e)
     {
         OrderedTabBorder.Background = System.Windows.Media.Brushes.White;
-        OrderedTabBorder.BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(226, 232, 240));
-        OrderedTabButtonText.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(139, 92, 246));
+        OrderedTabBorder.BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(203, 213, 225));
+        OrderedTabButtonText.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(37, 99, 235));
 
         CartTabBorder.Background = System.Windows.Media.Brushes.Transparent;
         CartTabBorder.BorderBrush = System.Windows.Media.Brushes.Transparent;

@@ -4,8 +4,9 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { EventSource, Prisma } from '@prisma/client';
+import { EventSource, MemberTransactionType, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { sendTelegramAlertIfEnabled } from '../settings/settings-telegram.service';
 import { CancelPcServiceOrdersDto } from './dto/cancel-pc-service-orders.dto';
 import { CreatePcServiceOrderDto } from './dto/create-pc-service-order.dto';
 import { CreateServiceItemDto } from './dto/create-service-item.dto';
@@ -273,6 +274,14 @@ export class ServicesService {
       createdResult.sessionId,
       'created',
       createdBy,
+    );
+
+    void sendTelegramAlertIfEnabled(
+      this.prisma,
+      'SERVICE_ORDER',
+      `🍜 <b>Khách gọi dịch vụ / đồ ăn</b>\n` +
+        `🖥️ Máy: <b>${createdResult.agentId}</b>\n` +
+        `🧾 Món: <b>${createdResult.order.serviceItem?.name ?? 'Dịch vụ'}</b> x${createdResult.order.quantity} (${Number(createdResult.order.lineTotal).toLocaleString('en-US')} VND)`,
     );
     this.realtime.emitToAll('service.order.created', {
       pcId: createdResult.pcId,
@@ -794,6 +803,355 @@ export class ServicesService {
 
     const { agentId, ...response } = payResult;
     return response;
+  }
+
+  /**
+   * VIP member self-pays unpaid service orders on their active PC using main balance (never promo balance).
+   */
+  async payClientServiceOrdersByVipBalance(
+    agentIdOrPcId: string,
+    payload: { memberId?: string },
+  ) {
+    const cleanKey = (agentIdOrPcId ?? '').trim();
+    const memberId = (payload?.memberId ?? '').trim();
+    if (!cleanKey) {
+      throw new BadRequestException('Thiếu thông tin máy trạm.');
+    }
+    if (!memberId) {
+      throw new BadRequestException('Thiếu thông tin tài khoản hội viên.');
+    }
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      const pc = this.isValidUuid(cleanKey)
+        ? await tx.pc.findUnique({ where: { id: cleanKey } })
+        : await tx.pc.findUnique({ where: { agentId: cleanKey } });
+      if (!pc) {
+        throw new NotFoundException('Không tìm thấy máy trạm.');
+      }
+
+      const [activeSession, member] = await Promise.all([
+        tx.session.findFirst({
+          where: { pcId: pc.id, status: 'ACTIVE' },
+          orderBy: [{ startedAt: 'desc' }],
+        }),
+        tx.member.findUnique({ where: { id: memberId } }),
+      ]);
+
+      if (!activeSession) {
+        throw new BadRequestException('Máy trạm hiện chưa có phiên sử dụng đang hoạt động.');
+      }
+      if (!member || !member.isActive) {
+        throw new BadRequestException('Tài khoản hội viên không hợp lệ hoặc đang bị khóa.');
+      }
+      if (member.memberType !== 'VIP') {
+        throw new BadRequestException('Tính năng thanh toán dịch vụ bằng số dư chỉ áp dụng cho hội viên VIP.');
+      }
+
+      // Verify this VIP member is actually the active user on this PC
+      const latestPresence = await tx.eventLog.findFirst({
+        where: {
+          pcId: pc.id,
+          eventType: { in: ['member.pc.presence', 'guest.pc.presence', 'admin.pc.presence'] },
+        },
+        orderBy: [{ createdAt: 'desc' }],
+        select: { eventType: true, payload: true },
+      });
+      const presencePayload = (latestPresence?.payload ?? {}) as Record<string, unknown>;
+      const activePresenceMemberId =
+        latestPresence?.eventType === 'member.pc.presence' &&
+        (presencePayload.isActive === true || presencePayload.isActive === 'true') &&
+        typeof presencePayload.memberId === 'string'
+          ? presencePayload.memberId
+          : null;
+      if (activePresenceMemberId && activePresenceMemberId !== member.id) {
+        throw new BadRequestException('Tài khoản không khớp với hội viên đang sử dụng máy này.');
+      }
+
+      const [orders, paidEvents] = await Promise.all([
+        tx.pcServiceOrder.findMany({
+          where: { pcId: pc.id, sessionId: activeSession.id },
+          include: { serviceItem: { select: { name: true } } },
+          orderBy: [{ createdAt: 'asc' }],
+        }),
+        tx.eventLog.findMany({
+          where: { pcId: pc.id, eventType: 'service.order.paid' },
+          select: { payload: true },
+          orderBy: [{ createdAt: 'desc' }],
+          take: 500,
+        }),
+      ]);
+
+      const paidOrderIds = this.extractPaidOrderIdsFromEvents(paidEvents);
+      const unpaidOrders = orders.filter((item) => !paidOrderIds.has(item.id));
+      const paidAmount = Math.round(
+        unpaidOrders.reduce((sum, item) => sum + Number(item.lineTotal ?? 0), 0) * 100,
+      ) / 100;
+
+      if (unpaidOrders.length === 0 || paidAmount <= 0) {
+        throw new BadRequestException('Hiện không có món dịch vụ nào chưa thanh toán.');
+      }
+
+      const currentMainBalance = Number(member.balance);
+      if (currentMainBalance < paidAmount) {
+        throw new BadRequestException(
+          `Số dư chính (${currentMainBalance.toLocaleString('en-US')} đ) không đủ để thanh toán tiền dịch vụ (${paidAmount.toLocaleString('en-US')} đ).`,
+        );
+      }
+
+      // Atomic conditional balance decrement (only main balance, never promoBalance)
+      const decResult = await tx.member.updateMany({
+        where: {
+          id: member.id,
+          balance: { gte: paidAmount },
+        },
+        data: {
+          balance: { decrement: paidAmount },
+        },
+      });
+      if (decResult.count === 0) {
+        throw new BadRequestException('Số dư chính không đủ để thanh toán tiền dịch vụ.');
+      }
+
+      const updatedMember = await tx.member.findUniqueOrThrow({ where: { id: member.id } });
+
+      const itemSummary = unpaidOrders
+        .map((o) => `${o.serviceItem?.name ?? 'Dịch vụ'} x${o.quantity}`)
+        .join(', ');
+      const txNote = `Thanh toán dịch vụ từ số dư VIP (${pc.name}): ${itemSummary}`.slice(0, 240);
+
+      await tx.memberTransaction.create({
+        data: {
+          memberId: member.id,
+          type: MemberTransactionType.ADJUSTMENT,
+          amountDelta: -paidAmount,
+          promoBalanceDelta: 0,
+          playSecondsDelta: 0,
+          note: txNote,
+          createdBy: 'client.member.pay_service',
+        },
+      });
+
+      await tx.eventLog.create({
+        data: {
+          source: EventSource.CLIENT,
+          eventType: 'service.order.paid',
+          pcId: pc.id,
+          payload: {
+            sessionId: activeSession.id,
+            orderIds: unpaidOrders.map((x) => x.id),
+            paidOrderCount: unpaidOrders.length,
+            paidAmount,
+            requestedBy: 'client.member.pay_service',
+            paymentMethod: 'VIP_BALANCE',
+            memberId: member.id,
+            memberUsername: member.username,
+            note: txNote,
+          },
+        },
+      });
+
+      return {
+        agentId: pc.agentId,
+        pcId: pc.id,
+        pcName: pc.name,
+        sessionId: activeSession.id,
+        paidOrderCount: unpaidOrders.length,
+        paidAmount,
+        unpaidAmount: 0,
+        member: {
+          id: updatedMember.id,
+          username: updatedMember.username,
+          fullName: updatedMember.fullName,
+          balance: Number(updatedMember.balance),
+          promoBalance: Number((updatedMember as any).promoBalance ?? 0),
+          playSeconds: Number(updatedMember.playSeconds ?? 0),
+          memberType: updatedMember.memberType,
+          usePromoPlayTime: updatedMember.usePromoPlayTime !== false,
+          isActive: updatedMember.isActive,
+        },
+        serverTime: new Date().toISOString(),
+      };
+    });
+
+    // Notify BOTH Server Admin App and Client App in realtime
+    const accountPayload = {
+      member: result.member,
+      reason: 'VIP_PAY_SERVICE',
+      updatedBy: 'client.member.pay_service',
+      at: new Date().toISOString(),
+    };
+    this.realtime.emitToAll('member.account.changed', accountPayload);
+    if (result.agentId) {
+      this.realtime.emitToAgent(result.agentId, 'member.account.changed', accountPayload);
+    }
+
+    this.emitServiceOrdersChanged(
+      result.agentId,
+      result.pcId,
+      result.sessionId,
+      'paid',
+      'client.member.pay_service',
+    );
+    this.realtime.emitToAll('service.orders.changed', {
+      pcId: result.pcId,
+      sessionId: result.sessionId,
+      reason: 'paid',
+      paidAmount: result.paidAmount,
+      requestedBy: 'client.member.pay_service',
+    });
+    this.realtime.emitToAll('pc.status.changed', {
+      pcId: result.pcId,
+      reason: 'VIP_SERVICE_PAID',
+    });
+    this.realtime.emitToAll('finance.changed', {
+      reason: 'SERVICE_ORDER_PAID',
+      pcId: result.pcId,
+      sessionId: result.sessionId,
+      paidAmount: result.paidAmount,
+    });
+
+    return result;
+  }
+
+  /**
+   * Conditional VIP logout check:
+   * - Blocks if there are unpaid service orders on the active session.
+   * - Blocks if VIP has exhausted wallet balance and accrued postpaid time debt (> 5s).
+   * - Allows clean logout otherwise.
+   */
+  async checkVipLogoutEligibility(
+    agentIdOrPcId: string,
+    payload: { memberId?: string },
+  ) {
+    const cleanKey = (agentIdOrPcId ?? '').trim();
+    const memberId = (payload?.memberId ?? '').trim();
+    if (!cleanKey || !memberId) {
+      throw new BadRequestException('Thiếu thông tin máy trạm hoặc hội viên.');
+    }
+
+    const pc = this.isValidUuid(cleanKey)
+      ? await this.prisma.pc.findUnique({ where: { id: cleanKey } })
+      : await this.prisma.pc.findUnique({ where: { agentId: cleanKey } });
+    if (!pc) {
+      throw new NotFoundException('Không tìm thấy máy trạm.');
+    }
+
+    const [activeSession, member, defaultGroup, pcGroup] = await Promise.all([
+      this.prisma.session.findFirst({
+        where: { pcId: pc.id, status: 'ACTIVE' },
+        orderBy: [{ startedAt: 'desc' }],
+      }),
+      this.prisma.member.findUnique({ where: { id: memberId } }),
+      this.prisma.pcGroup.findFirst({ where: { isDefault: true } }),
+      pc.groupId
+        ? this.prisma.pcGroup.findUnique({ where: { id: pc.groupId } })
+        : Promise.resolve(null),
+    ]);
+
+    if (!member || !member.isActive) {
+      throw new BadRequestException('Tài khoản hội viên không hợp lệ hoặc đang bị khóa.');
+    }
+    if (!activeSession) {
+      return {
+        allowed: true,
+        reasonCode: 'OK',
+        unpaidServiceAmount: 0,
+        postpaidDebtAmount: 0,
+        elapsedPostpaidSeconds: 0,
+        message: '',
+      };
+    }
+
+    // 1. Check unpaid service orders on active session
+    const [orders, paidEvents] = await Promise.all([
+      this.prisma.pcServiceOrder.findMany({
+        where: { pcId: pc.id, sessionId: activeSession.id },
+        select: { id: true, lineTotal: true },
+      }),
+      this.prisma.eventLog.findMany({
+        where: { pcId: pc.id, eventType: 'service.order.paid' },
+        select: { payload: true },
+        orderBy: [{ createdAt: 'desc' }],
+        take: 500,
+      }),
+    ]);
+
+    const paidOrderIds = this.extractPaidOrderIdsFromEvents(paidEvents);
+    const unpaidServiceAmount =
+      Math.round(
+        orders
+          .filter((item) => !paidOrderIds.has(item.id))
+          .reduce((sum, item) => sum + Number(item.lineTotal ?? 0), 0) * 100,
+      ) / 100;
+
+    if (unpaidServiceAmount > 0) {
+      return {
+        allowed: false,
+        reasonCode: 'UNPAID_SERVICES',
+        unpaidServiceAmount,
+        postpaidDebtAmount: 0,
+        elapsedPostpaidSeconds: 0,
+        message:
+          `Bạn còn ${unpaidServiceAmount.toLocaleString('en-US')} đ tiền dịch vụ chưa thanh toán.\n` +
+          'Vui lòng thanh toán bằng số dư trong mục Dịch vụ hoặc liên hệ quầy thu ngân.',
+      };
+    }
+
+    // 2. Check VIP postpaid debt (wallet exhausted and playing postpaid > 5s)
+    if (member.memberType === 'VIP') {
+      const cashBalance = Math.max(0, Number(member.balance ?? 0));
+      const usablePromo =
+        member.usePromoPlayTime !== false
+          ? Math.max(0, Number((member as any).promoBalance ?? 0))
+          : 0;
+
+      if (cashBalance + usablePromo <= 0) {
+        const effectiveStartedAtMs = Math.max(
+          activeSession.startedAt.getTime(),
+          activeSession.createdAt.getTime(),
+        );
+        const elapsedPostpaidSeconds = Math.max(
+          0,
+          Math.floor((Date.now() - effectiveStartedAtMs) / 1000),
+        );
+
+        if (elapsedPostpaidSeconds > 5) {
+          const hourlyRate = Math.max(
+            1,
+            Number(
+              pcGroup?.memberHourlyRate ??
+                pcGroup?.hourlyRate ??
+                defaultGroup?.memberHourlyRate ??
+                defaultGroup?.hourlyRate ??
+                12000,
+            ),
+          );
+          const postpaidDebtAmount = Math.max(
+            1,
+            Math.round((elapsedPostpaidSeconds / 3600) * hourlyRate),
+          );
+          return {
+            allowed: false,
+            reasonCode: 'POSTPAID_DEBT',
+            unpaidServiceAmount: 0,
+            postpaidDebtAmount,
+            elapsedPostpaidSeconds,
+            message:
+              `Bạn đang sử dụng chế độ trả sau (nợ khoảng ${postpaidDebtAmount.toLocaleString('en-US')} đ).\n` +
+              'Vui lòng nạp thêm tiền hoặc thanh toán tại quầy thu ngân để kết thúc phiên.',
+          };
+        }
+      }
+    }
+
+    return {
+      allowed: true,
+      reasonCode: 'OK',
+      unpaidServiceAmount: 0,
+      postpaidDebtAmount: 0,
+      elapsedPostpaidSeconds: 0,
+      message: '',
+    };
   }
 
   private emitServiceOrdersChanged(

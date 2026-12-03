@@ -16,8 +16,8 @@ export class SpinPrizeConfigItemDto {
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 0 })
   @Min(0)
-  @Max(1000)
-  minutes!: number;
+  @Max(1000000)
+  amount!: number;
 
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 4 })

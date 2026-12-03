@@ -71,6 +71,7 @@ public partial class App : Application
     private string? _adminUsername;
     private bool _isMemberWithdrawEnabled = true;
     private bool _isMemberTopupRequestEnabled = true;
+    private bool _allowClientSelfRegister = true;
     private bool _allowClientSystemTab = true;
     private string _vietQrBankId = "MB";
     private string _vietQrAccountNo = "0123456789";
@@ -240,6 +241,8 @@ public partial class App : Application
         _lockScreenWindow = new LockScreenWindow();
         _lockScreenWindow.ApplyBackgroundConfiguration(_lockScreenBackgroundMode, _lockScreenBackgroundUrl, _lockScreenIntervalSeconds);
         _lockScreenWindow.SetSystemTabEnabled(_allowClientSystemTab);
+        _lockScreenWindow.SetSelfRegisterEnabled(_allowClientSelfRegister);
+        _lockScreenWindow.SelfRegisterHandler = HandleSelfRegisterAsync;
         _lockScreenWindow.SetCurrentServerUrl(_settings.ServerUrl);
         _lockScreenWindow.SetAgentId(_settings.AgentId);
         _lockScreenWindow.PrepareForLock();
@@ -926,12 +929,22 @@ public partial class App : Application
 
     private async Task ShowServiceOrderDialogAsync(string pcId, string pcName, string activeSessionId)
     {
+        var activeVipSession =
+            _activeMemberSession is not null &&
+            string.Equals(_activeMemberSession.MemberType, "VIP", StringComparison.OrdinalIgnoreCase)
+                ? _activeMemberSession
+                : null;
+
         var serviceItemsTask = LoadActiveServiceItemsAsync();
         var existingOrdersTask = LoadUnpaidServiceOrdersAsync(pcId, activeSessionId);
-        await Task.WhenAll(serviceItemsTask, existingOrdersTask);
+        var vipLoyaltyTask = activeVipSession is not null
+            ? GetMemberLoyaltyAsync(activeVipSession.MemberId)
+            : Task.FromResult<MemberLoyaltyResponse?>(null);
+        await Task.WhenAll(serviceItemsTask, existingOrdersTask, vipLoyaltyTask);
 
         var activeItems = serviceItemsTask.Result;
         var existingOrders = existingOrdersTask.Result;
+        var vipLoyalty = vipLoyaltyTask.Result;
 
         if (activeItems.Count == 0)
         {
@@ -1019,6 +1032,137 @@ public partial class App : Application
 
         var dialog = new ServiceOrderWindow(pcName, rows, orderedPreview, orderedRows);
         dialog.Owner = _mainWindow;
+
+        if (activeVipSession is not null)
+        {
+            var currentVipBalance = vipLoyalty?.Member?.Balance ?? 0m;
+            dialog.ConfigureVipBalancePayment(true, currentVipBalance);
+        }
+
+        dialog.PayByBalanceRequested += async (_, _) =>
+        {
+            if (activeVipSession is null)
+            {
+                return;
+            }
+
+            dialog.SetProcessing(true);
+            try
+            {
+                using var response = await _httpClient.PostAsJsonAsync(
+                    BuildApiUrl($"/services/client/{Uri.EscapeDataString(_settings.AgentId)}/orders/pay-by-balance"),
+                    new
+                    {
+                        memberId = activeVipSession.MemberId,
+                    });
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    var err = await ReadErrorMessageAsync(response);
+                    MessageBox.Show(
+                        dialog,
+                        string.IsNullOrWhiteSpace(err)
+                            ? $"Không thể thanh toán dịch vụ (HTTP {(int)response.StatusCode})."
+                            : err,
+                        "Thanh toán dịch vụ",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+
+                    // Refresh live balance in case it changed on server
+                    var refreshed = await GetMemberLoyaltyAsync(activeVipSession.MemberId);
+                    if (refreshed?.Member is not null)
+                    {
+                        dialog.ConfigureVipBalancePayment(true, refreshed.Member.Balance);
+                    }
+                    return;
+                }
+
+                var rawJson = await response.Content.ReadAsStringAsync();
+                decimal paidAmount = 0m;
+                decimal nextBalance = 0m;
+                decimal nextPromoBalance = 0m;
+                int nextPlaySeconds = 0;
+                bool hasMemberSnapshot = false;
+
+                try
+                {
+                    using var doc = JsonDocument.Parse(rawJson);
+                    var root = doc.RootElement;
+                    if (root.TryGetProperty("paidAmount", out var paidProp) && paidProp.TryGetDecimal(out var parsedPaid))
+                    {
+                        paidAmount = parsedPaid;
+                    }
+                    if (root.TryGetProperty("member", out var memberProp) && memberProp.ValueKind == JsonValueKind.Object)
+                    {
+                        hasMemberSnapshot = true;
+                        if (memberProp.TryGetProperty("balance", out var balProp) && balProp.TryGetDecimal(out var parsedBal))
+                        {
+                            nextBalance = parsedBal;
+                        }
+                        if (memberProp.TryGetProperty("promoBalance", out var promoProp) && promoProp.TryGetDecimal(out var parsedPromo))
+                        {
+                            nextPromoBalance = parsedPromo;
+                        }
+                        if (memberProp.TryGetProperty("playSeconds", out var secProp) && secProp.TryGetInt32(out var parsedSec))
+                        {
+                            nextPlaySeconds = parsedSec;
+                        }
+                    }
+                }
+                catch
+                {
+                    // Fallback to refreshing from server below
+                }
+
+                dialog.OrderedRows.Clear();
+                dialog.ConfigureVipBalancePayment(true, nextBalance);
+
+                if (hasMemberSnapshot && _activeMemberSession is not null)
+                {
+                    var updatedMember = new MemberLoginItem
+                    {
+                        Id = _activeMemberSession.MemberId,
+                        Username = _activeMemberSession.Username,
+                        FullName = _activeMemberSession.FullName,
+                        Balance = nextBalance,
+                        PromoBalance = nextPromoBalance,
+                        PlaySeconds = Math.Max(0, nextPlaySeconds),
+                        Rank = _activeMemberSession.Rank,
+                        MemberType = _activeMemberSession.MemberType,
+                        UsePromoPlayTime = _activeMemberSession.UsePromoPlayTime,
+                        AvatarId = _activeMemberSession.AvatarId,
+                        ComboExpiresAt = _activeMemberSession.ComboExpiresAt,
+                    };
+                    var usedSecondsNow = GetUsedSecondsOnUiThread();
+                    SynchronizeMemberBillingFromServer(updatedMember, usedSecondsNow, syncedElapsedSeconds: _lastSyncedMemberUsedSeconds);
+                }
+
+                _ = RefreshServiceCostUiAsync(force: true);
+                _mainWindow?.SetLastCommand($"THANH TOAN DV VIP -{paidAmount:N0}d @ {DateTime.Now:HH:mm:ss}");
+
+                MessageBox.Show(
+                    dialog,
+                    $"Thanh toán dịch vụ thành công!\n\n" +
+                    $"• Đã trừ: {paidAmount:N0} đ\n" +
+                    $"• Số dư chính còn lại: {nextBalance:N0} đ",
+                    "Thanh toán dịch vụ",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    dialog,
+                    $"Lỗi kết nối khi thanh toán dịch vụ: {ex.Message}",
+                    "Thanh toán dịch vụ",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+            finally
+            {
+                dialog.SetProcessing(false);
+            }
+        };
 
         dialog.OrderRequested += async (_, _) =>
         {
@@ -1141,7 +1285,7 @@ public partial class App : Application
                 var bitmap = new BitmapImage();
                 bitmap.BeginInit();
                 bitmap.CacheOption = BitmapCacheOption.OnLoad;
-                bitmap.DecodePixelHeight = 72;
+                bitmap.DecodePixelWidth = 360;
                 bitmap.StreamSource = stream;
                 bitmap.EndInit();
                 bitmap.Freeze();
@@ -1163,7 +1307,7 @@ public partial class App : Application
             var bitmap = new BitmapImage();
             bitmap.BeginInit();
             bitmap.CacheOption = BitmapCacheOption.OnLoad;
-            bitmap.DecodePixelHeight = 72;
+            bitmap.DecodePixelWidth = 360;
             bitmap.UriSource = imageUri;
             bitmap.EndInit();
             bitmap.Freeze();
@@ -1423,6 +1567,57 @@ public async void OpenLoyaltyPanelFromClientUi()
 
     private bool _isOpeningTopupDialog;
 
+    private async Task<(bool Ok, string Message)> HandleSelfRegisterAsync(
+        string username,
+        string password,
+        string fullName,
+        string phone)
+    {
+        try
+        {
+            using var response = await _httpClient.PostAsJsonAsync(
+                BuildApiUrl("/members/self-register"),
+                new
+                {
+                    username,
+                    password,
+                    fullName = string.IsNullOrWhiteSpace(fullName) ? username : fullName,
+                    phone = string.IsNullOrWhiteSpace(phone) ? null : phone,
+                    agentId = _settings.AgentId,
+                });
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var body = await response.Content.ReadAsStringAsync();
+                try
+                {
+                    using var doc = JsonDocument.Parse(body);
+                    if (doc.RootElement.TryGetProperty("message", out var msgEl))
+                    {
+                        var msg = msgEl.ValueKind == JsonValueKind.Array
+                            ? string.Join(", ", msgEl.EnumerateArray().Select(x => x.GetString()))
+                            : msgEl.GetString();
+                        if (!string.IsNullOrWhiteSpace(msg))
+                        {
+                            return (false, msg);
+                        }
+                    }
+                }
+                catch
+                {
+                    // Fall back to raw status
+                }
+                return (false, $"Đăng ký thất bại ({(int)response.StatusCode}).");
+            }
+
+            return (true, "Đăng ký tài khoản thành công.");
+        }
+        catch (Exception ex)
+        {
+            return (false, $"Không kết nối được máy chủ: {ex.Message}");
+        }
+    }
+
     public async void OpenTopupRequestPanelFromClientUi()
     {
         if (_isOpeningTopupDialog)
@@ -1433,16 +1628,6 @@ public async void OpenLoyaltyPanelFromClientUi()
         _isOpeningTopupDialog = true;
         try
         {
-            if (_activeMemberSession?.MemberType == "VIP")
-            {
-                MessageBox.Show(
-                    "Hội viên VIP không được sử dụng chức năng nạp tiền.",
-                    "Nạp tiền hội viên",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Warning);
-                return;
-            }
-
             if (!_isMemberTopupRequestEnabled)
             {
                 MessageBox.Show(
@@ -2095,13 +2280,14 @@ public async void OpenLoyaltyPanelFromClientUi()
                 return;
             }
 
-            _readyAutoShutdownMinutes = Math.Clamp(payload.ReadyAutoShutdownMinutes, 1, 240);
+            _readyAutoShutdownMinutes = Math.Clamp(payload.ReadyAutoShutdownMinutes, 0, 20);
             _autoCollapseIntervalSeconds = Math.Clamp(payload.AutoCollapseIntervalSeconds, 0, 3600);
             _lockScreenBackgroundMode = NormalizeLockScreenBackgroundMode(payload.LockScreenBackgroundMode);
             _lockScreenBackgroundUrl = (payload.LockScreenBackgroundUrl ?? string.Empty).Trim();
             _lockScreenIntervalSeconds = Math.Max(1, payload.LockScreenIntervalSeconds);
             _isMemberWithdrawEnabled = payload.AllowMemberWithdraw;
             _isMemberTopupRequestEnabled = payload.AllowMemberTopupRequest;
+            _allowClientSelfRegister = payload.AllowClientSelfRegister;
             _allowClientSystemTab = payload.AllowClientSystemTab;
             Client.Agent.Wpf.MainWindow.PricingStep = payload.PricingStep;
             Client.Agent.Wpf.MainWindow.MinimumCharge = payload.MinimumCharge;
@@ -2126,6 +2312,7 @@ public async void OpenLoyaltyPanelFromClientUi()
             Dispatcher.Invoke(() =>
             {
                 _lockScreenWindow?.SetSystemTabEnabled(_allowClientSystemTab);
+                _lockScreenWindow?.SetSelfRegisterEnabled(_allowClientSelfRegister);
                 _lockScreenWindow?.ApplyBackgroundConfiguration(
                     _lockScreenBackgroundMode,
                     _lockScreenBackgroundUrl,
@@ -2279,6 +2466,12 @@ public async void OpenLoyaltyPanelFromClientUi()
     {
         if (_readyAutoShutdownTriggered)
         {
+            return;
+        }
+
+        if (_readyAutoShutdownMinutes <= 0)
+        {
+            _readyIdleSinceUtc = null;
             return;
         }
 

@@ -19,7 +19,7 @@ export class AuthAdminService implements OnModuleInit {
         data: {
           username: 'admin',
           passwordHash,
-          fullName: 'Super Administrator',
+          fullName: 'Admin',
           role: 'ADMIN',
         },
       });

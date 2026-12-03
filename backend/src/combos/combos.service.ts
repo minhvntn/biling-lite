@@ -153,6 +153,18 @@ export class CombosService {
 
   @Cron(CronExpression.EVERY_MINUTE)
   async scanAndLockExpiredCombos() {
+    try {
+      await this.scanAndLockExpiredCombosCore();
+    } catch (error) {
+      if (!(await this.prisma.handleTransientConnectionError('CombosCron', error))) {
+        this.logger.error(
+          `scanAndLockExpiredCombos failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+  }
+
+  private async scanAndLockExpiredCombosCore() {
     const now = new Date();
     
     // Lock PCs that are currently used by expired COMBO members

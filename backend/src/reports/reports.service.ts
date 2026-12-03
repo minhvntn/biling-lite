@@ -2,6 +2,7 @@ import { Injectable, OnModuleInit } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { ClosedReason, EventSource, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { sendTelegramAlertIfEnabled } from '../settings/settings-telegram.service';
 
 type RevenuePeriod = 'day' | 'week' | 'month' | 'year';
 type DashboardPeriod = 'day' | 'week' | 'month' | 'year';
@@ -3057,6 +3058,12 @@ export class ReportsService implements OnModuleInit {
         },
       },
     });
+
+    void sendTelegramAlertIfEnabled(
+      this.prisma,
+      'SYSTEM_ERROR',
+      `🚨 <b>Cảnh báo lỗi ${appSource}</b>\n📌 ${title}\n📝 ${message.slice(0, 300)}`,
+    );
 
     return { ok: true };
   }

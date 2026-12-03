@@ -224,7 +224,44 @@ public sealed class MachineRow : ObservableObject
     public string UsedText { get => _usedText; set => SetProperty(ref _usedText, value); }
 
     private string _remainingText = "-";
-    public string RemainingText { get => _remainingText; set => SetProperty(ref _remainingText, value); }
+    public string RemainingText
+    {
+        get => _remainingText;
+        set
+        {
+            if (SetProperty(ref _remainingText, value))
+            {
+                OnPropertyChanged(nameof(RemainingPrimaryText));
+                OnPropertyChanged(nameof(RemainingSuffixText));
+                OnPropertyChanged(nameof(HasRemainingSuffix));
+                OnPropertyChanged(nameof(IsRemainingPostpaidSuffix));
+            }
+        }
+    }
+
+    public string RemainingPrimaryText
+    {
+        get
+        {
+            if (string.IsNullOrEmpty(_remainingText)) return "-";
+            var idx = _remainingText.IndexOf(" (", StringComparison.Ordinal);
+            return idx > 0 ? _remainingText[..idx] : _remainingText;
+        }
+    }
+
+    public string RemainingSuffixText
+    {
+        get
+        {
+            if (string.IsNullOrEmpty(_remainingText)) return string.Empty;
+            var idx = _remainingText.IndexOf(" (", StringComparison.Ordinal);
+            return idx > 0 ? _remainingText[idx..] : string.Empty;
+        }
+    }
+
+    public bool HasRemainingSuffix => !string.IsNullOrEmpty(RemainingSuffixText);
+    public bool IsRemainingPostpaidSuffix =>
+        string.Equals(RemainingSuffixText, " (Trả sau)", StringComparison.OrdinalIgnoreCase);
 
     private string _remainingTimeAlertLevel = "Normal";
     public string RemainingTimeAlertLevel { get => _remainingTimeAlertLevel; set => SetProperty(ref _remainingTimeAlertLevel, value); }
@@ -417,7 +454,7 @@ public sealed class LoyaltySpinSettingsResponse
 
 public sealed class LoyaltySpinSettingItem
 {
-    public int Minutes { get; set; }
+    public int Amount { get; set; }
     public decimal Chance { get; set; }
     public string Label { get; set; } = string.Empty;
 }
@@ -431,6 +468,7 @@ public sealed class ClientRuntimeSettingsResponse
     public bool AllowMemberWithdraw { get; set; } = true;
     public bool AllowMemberTopupRequest { get; set; } = true;
     public bool AutoApproveMemberTopup { get; set; } = false;
+    public bool AllowClientSelfRegister { get; set; } = true;
     public bool AllowClientSystemTab { get; set; } = true;
     public int AutoCollapseIntervalSeconds { get; set; } = 0;
     public string GameLauncherPath { get; set; } = string.Empty;
@@ -569,6 +607,7 @@ public sealed class MemberTransactionItem
 {
     public string Type { get; set; } = string.Empty;
     public decimal AmountDelta { get; set; }
+    public decimal PromoBalanceDelta { get; set; }
     public int PlaySecondsDelta { get; set; }
     public string CreatedBy { get; set; } = string.Empty;
     public string? Note { get; set; }
@@ -721,10 +760,20 @@ public sealed class MemberTransactionRow
 {
     public string CreatedAtText { get; set; } = "-";
     public string TypeText { get; set; } = "-";
-    public string AmountDeltaText { get; set; } = "0";
-    public string PlayMinutesDeltaText { get; set; } = "0";
+    public string CategoryKey { get; set; } = "OTHER";
+    public string TypeBadgeBackground { get; set; } = "#F1F5F9";
+    public string TypeBadgeForeground { get; set; } = "#475569";
+    public decimal AmountDeltaRaw { get; set; }
+    public string AmountDeltaText { get; set; } = "-";
+    public string AmountDeltaForeground { get; set; } = "#64748B";
+    public decimal PromoDeltaRaw { get; set; }
+    public string PromoDeltaText { get; set; } = "-";
+    public string PromoDeltaForeground { get; set; } = "#94A3B8";
+    public int PlaySecondsDeltaRaw { get; set; }
+    public string PlayMinutesDeltaText { get; set; } = "-";
     public string CreatedBy { get; set; } = "-";
     public string Note { get; set; } = "-";
+    public string RawNote { get; set; } = "-";
 }
 
 public sealed class SystemEventsResponse
@@ -1460,26 +1509,36 @@ public sealed class LoyaltyRankRow
 
 public sealed class LoyaltySpinSettingRow : System.ComponentModel.INotifyPropertyChanged
 {
-    private int _minutes;
+    private int _amount;
     private decimal _chance;
     private string _label = string.Empty;
 
-    public int Minutes
+    public int Amount
     {
-        get => _minutes;
+        get => _amount;
         set
         {
-            if (_minutes != value)
+            if (_amount != value)
             {
-                _minutes = value;
-                OnPropertyChanged(nameof(Minutes));
-                OnPropertyChanged(nameof(MinutesText));
+                _amount = value;
+                _label = FormatShortAmount(value);
+                OnPropertyChanged(nameof(Amount));
+                OnPropertyChanged(nameof(AmountText));
+                OnPropertyChanged(nameof(Label));
                 OnPropertyChanged(nameof(RarityBadge));
                 OnPropertyChanged(nameof(RarityBackground));
                 OnPropertyChanged(nameof(RarityForeground));
                 OnPropertyChanged(nameof(BarBrush));
             }
         }
+    }
+
+    public static string FormatShortAmount(int amount)
+    {
+        if (amount <= 0) return "0đ";
+        if (amount >= 1000 && amount % 1000 == 0) return $"{amount / 1000}k";
+        if (amount >= 1000 && amount % 500 == 0) return $"{amount / 1000.0:0.#}k";
+        return $"{amount:N0}đ";
     }
 
     public decimal Chance
@@ -1497,9 +1556,9 @@ public sealed class LoyaltySpinSettingRow : System.ComponentModel.INotifyPropert
         }
     }
 
-    public string MinutesText
+    public string AmountText
     {
-        get => $"{Minutes} phút";
+        get => $"{Amount:N0} đ";
         set { }
     }
 
@@ -1517,7 +1576,7 @@ public sealed class LoyaltySpinSettingRow : System.ComponentModel.INotifyPropert
 
     public string Label
     {
-        get => _label;
+        get => string.IsNullOrWhiteSpace(_label) ? FormatShortAmount(_amount) : _label;
         set
         {
             if (_label != value)
@@ -1530,13 +1589,13 @@ public sealed class LoyaltySpinSettingRow : System.ComponentModel.INotifyPropert
 
     public string RarityBadge
     {
-        get => Minutes switch
+        get => Amount switch
         {
             0 => "Không trúng",
-            <= 2 => "Phổ biến",
-            <= 6 => "Thường",
-            <= 10 => "Hiếm",
-            <= 20 => "Rất hiếm",
+            <= 1000 => "Phổ biến",
+            <= 3000 => "Thường",
+            <= 5000 => "Hiếm",
+            <= 10000 => "Rất hiếm",
             _ => "Jackpot ⭐"
         };
         set { }
@@ -1544,13 +1603,13 @@ public sealed class LoyaltySpinSettingRow : System.ComponentModel.INotifyPropert
 
     public string RarityBackground
     {
-        get => Minutes switch
+        get => Amount switch
         {
             0 => "#F1F5F9",
-            <= 2 => "#ECFDF5",
-            <= 6 => "#EFF6FF",
-            <= 10 => "#FEF3C7",
-            <= 20 => "#FAF5FF",
+            <= 1000 => "#ECFDF5",
+            <= 3000 => "#EFF6FF",
+            <= 5000 => "#FEF3C7",
+            <= 10000 => "#FAF5FF",
             _ => "#FEF2F2"
         };
         set { }
@@ -1558,13 +1617,13 @@ public sealed class LoyaltySpinSettingRow : System.ComponentModel.INotifyPropert
 
     public string RarityForeground
     {
-        get => Minutes switch
+        get => Amount switch
         {
             0 => "#64748B",
-            <= 2 => "#059669",
-            <= 6 => "#2563EB",
-            <= 10 => "#D97706",
-            <= 20 => "#7C3AED",
+            <= 1000 => "#059669",
+            <= 3000 => "#2563EB",
+            <= 5000 => "#D97706",
+            <= 10000 => "#7C3AED",
             _ => "#DC2626"
         };
         set { }
@@ -1572,13 +1631,13 @@ public sealed class LoyaltySpinSettingRow : System.ComponentModel.INotifyPropert
 
     public string BarBrush
     {
-        get => Minutes switch
+        get => Amount switch
         {
             0 => "#94A3B8",
-            <= 2 => "#10B981",
-            <= 6 => "#3B82F6",
-            <= 10 => "#F59E0B",
-            <= 20 => "#8B5CF6",
+            <= 1000 => "#10B981",
+            <= 3000 => "#3B82F6",
+            <= 5000 => "#F59E0B",
+            <= 10000 => "#8B5CF6",
             _ => "#EF4444"
         };
         set { }

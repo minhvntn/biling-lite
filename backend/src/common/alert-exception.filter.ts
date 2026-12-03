@@ -8,6 +8,7 @@ import {
 import { EventSource } from '@prisma/client';
 import type { Request, Response } from 'express';
 import { PrismaService } from '../prisma/prisma.service';
+import { sendTelegramAlertIfEnabled } from '../settings/settings-telegram.service';
 
 @Catch()
 export class AlertExceptionFilter implements ExceptionFilter {
@@ -100,6 +101,11 @@ export class AlertExceptionFilter implements ExceptionFilter {
 
     // Log once when threshold reached (3 hits/min), then every 10 hits
     if (hits.length === 3 || (hits.length > 3 && hits.length % 10 === 0)) {
+      void sendTelegramAlertIfEnabled(
+        this.prisma,
+        'SYSTEM_ERROR',
+        `🛡️ <b>Cảnh báo bảo mật / Nghi vấn tấn công</b>\n🌐 IP: <b>${ip}</b>\n📍 ${method} ${path} (HTTP ${status}, ${hits.length} lần/phút)`,
+      );
       void this.prisma.eventLog
         .create({
           data: {
@@ -132,6 +138,12 @@ export class AlertExceptionFilter implements ExceptionFilter {
       return;
     }
     this.lastErrorLoggedAt.set(dedupeKey, now);
+
+    void sendTelegramAlertIfEnabled(
+      this.prisma,
+      'SYSTEM_ERROR',
+      `🚨 <b>Lỗi Backend HTTP ${status}</b>\n📍 ${method} ${path}\n📝 ${message.slice(0, 250)}`,
+    );
 
     void this.prisma.eventLog
       .create({

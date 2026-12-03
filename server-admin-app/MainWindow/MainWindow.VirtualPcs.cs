@@ -429,7 +429,7 @@ public partial class MainWindow : Window
             row.StatusIconBrush = Brushes.Goldenrod;
             row.StatusBrush = Brushes.RoyalBlue;
             row.StatusIconToolTip = "Hội viên VIP đang sử dụng";
-            row.UserName = $"VIP: {username}";
+            row.UserName = username;
             row.ActiveMemberUsername = username;
             row.ActiveSessionId = $"virtual-session-{row.Id}";
             row.ActiveSessionElapsedSeconds = usedMins * 60;

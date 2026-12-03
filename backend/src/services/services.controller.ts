@@ -75,4 +75,20 @@ export class ServicesController {
   ) {
     return this.servicesService.payPcServiceOrders(pcId, payload);
   }
+
+  @Post('client/:agentId/orders/pay-by-balance')
+  async payClientServiceOrdersByVipBalance(
+    @Param('agentId') agentId: string,
+    @Body() payload: { memberId?: string },
+  ) {
+    return this.servicesService.payClientServiceOrdersByVipBalance(agentId, payload);
+  }
+
+  @Post('client/:agentId/vip-logout-check')
+  async checkVipLogoutEligibility(
+    @Param('agentId') agentId: string,
+    @Body() payload: { memberId?: string },
+  ) {
+    return this.servicesService.checkVipLogoutEligibility(agentId, payload);
+  }
 }

@@ -18,6 +18,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import { UpdateBackupSettingsDto } from './dto/update-backup-settings.dto';
 import { SettingsBackupService } from './settings-backup.service';
+import { SettingsTelegramService } from './settings-telegram.service';
 
 const AGENT_ADMIN_USERNAME_KEY = 'AGENT_ADMIN_USERNAME';
 const AGENT_ADMIN_PASSWORD_HASH_KEY = 'AGENT_ADMIN_PASSWORD_HASH';
@@ -29,6 +30,7 @@ export class SettingsController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly backupService: SettingsBackupService,
+    private readonly telegramService: SettingsTelegramService,
     private readonly realtime: RealtimeService,
   ) {}
 
@@ -326,5 +328,25 @@ export class SettingsController {
       file.buffer,
       requestedBy ?? 'admin.desktop',
     );
+  }
+
+  @Get('telegram')
+  async getTelegramSettings() {
+    return this.telegramService.getSettings();
+  }
+
+  @Patch('telegram')
+  async updateTelegramSettings(@Body() body: any) {
+    return this.telegramService.updateSettings(body ?? {});
+  }
+
+  @Post('telegram/test')
+  async sendTelegramTest(@Body() body: { botToken?: string; chatId?: string }) {
+    return this.telegramService.sendTestMessage(body);
+  }
+
+  @Post('telegram/send-daily-report')
+  async sendTelegramDailyReportNow(@Body() body: { botToken?: string; chatId?: string }) {
+    return this.telegramService.sendDailyReportNow(body);
   }
 }

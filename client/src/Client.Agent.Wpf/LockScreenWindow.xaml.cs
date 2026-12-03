@@ -3,7 +3,9 @@ using System.IO;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 namespace Client.Agent.Wpf;
@@ -274,6 +276,201 @@ public partial class LockScreenWindow : Window
         {
             LoginModeTabControl.SelectedItem = MemberTabItem;
         }
+    }
+
+    public Func<string, string, string, string, Task<(bool Ok, string Message)>>? SelfRegisterHandler { get; set; }
+
+    public void SetSelfRegisterEnabled(bool isEnabled)
+    {
+        if (SelfRegisterButton is not null)
+        {
+            SelfRegisterButton.Visibility = isEnabled ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    private void SelfRegisterButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (SelfRegisterHandler is null)
+        {
+            return;
+        }
+
+        var dlg = new Window
+        {
+            Title = "Đăng ký tài khoản hội viên mới",
+            Width = 420,
+            SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.NoResize,
+            Topmost = true,
+            Owner = this,
+            Background = Brushes.White
+        };
+
+        var root = new StackPanel { Margin = new Thickness(22) };
+        root.Children.Add(new TextBlock
+        {
+            Text = "ĐĂNG KÝ TÀI KHOẢN HỘI VIÊN",
+            FontSize = 16,
+            FontWeight = FontWeights.Bold,
+            Foreground = new SolidColorBrush(Color.FromRgb(0x1E, 0x29, 0x3B)),
+            Margin = new Thickness(0, 0, 0, 4)
+        });
+        root.Children.Add(new TextBlock
+        {
+            Text = "Tạo tài khoản ngay tại máy trạm — sau đó đăng nhập hoặc nạp tiền để chơi.",
+            FontSize = 12,
+            Foreground = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B)),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 14)
+        });
+
+        TextBox AddField(string label)
+        {
+            root.Children.Add(new TextBlock
+            {
+                Text = label,
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(Color.FromRgb(0x33, 0x41, 0x55)),
+                Margin = new Thickness(0, 0, 0, 4)
+            });
+            var tb = new TextBox
+            {
+                Height = 36,
+                Padding = new Thickness(10, 0, 10, 0),
+                VerticalContentAlignment = VerticalAlignment.Center,
+                FontSize = 13.5,
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            root.Children.Add(tb);
+            return tb;
+        }
+
+        PasswordBox AddPasswordField(string label)
+        {
+            root.Children.Add(new TextBlock
+            {
+                Text = label,
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(Color.FromRgb(0x33, 0x41, 0x55)),
+                Margin = new Thickness(0, 0, 0, 4)
+            });
+            var pb = new PasswordBox
+            {
+                Height = 36,
+                Padding = new Thickness(10, 0, 10, 0),
+                VerticalContentAlignment = VerticalAlignment.Center,
+                FontSize = 13.5,
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            root.Children.Add(pb);
+            return pb;
+        }
+
+        var usernameTb = AddField("Tên đăng nhập (không dấu, 3-30 ký tự) *");
+        var fullNameTb = AddField("Họ tên hiển thị");
+        var phoneTb = AddField("Số điện thoại (không bắt buộc)");
+        var passPb = AddPasswordField("Mật khẩu (tối thiểu 4 ký tự) *");
+        var confirmPb = AddPasswordField("Nhập lại mật khẩu *");
+
+        var errorTb = new TextBlock
+        {
+            Foreground = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26)),
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 2, 0, 10)
+        };
+        root.Children.Add(errorTb);
+
+        var btnRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right
+        };
+        var cancelBtn = new Button
+        {
+            Content = "Hủy",
+            Padding = new Thickness(16, 8, 16, 8),
+            Margin = new Thickness(0, 0, 8, 0),
+            IsCancel = true
+        };
+        var submitBtn = new Button
+        {
+            Content = "Đăng ký ngay",
+            Padding = new Thickness(18, 8, 18, 8),
+            Background = new SolidColorBrush(Color.FromRgb(0x4F, 0x46, 0xE5)),
+            Foreground = Brushes.White,
+            FontWeight = FontWeights.SemiBold,
+            IsDefault = true
+        };
+
+        submitBtn.Click += async (_, _) =>
+        {
+            errorTb.Text = string.Empty;
+            var u = usernameTb.Text.Trim().ToUpperInvariant();
+            var fn = fullNameTb.Text.Trim();
+            var ph = phoneTb.Text.Trim();
+            var pw = passPb.Password;
+            var cf = confirmPb.Password;
+
+            if (u.Length < 3 || u.Length > 30)
+            {
+                errorTb.Text = "Tên đăng nhập phải từ 3 đến 30 ký tự.";
+                return;
+            }
+            if (pw.Length < 4)
+            {
+                errorTb.Text = "Mật khẩu phải có ít nhất 4 ký tự.";
+                return;
+            }
+            if (!string.Equals(pw, cf, StringComparison.Ordinal))
+            {
+                errorTb.Text = "Mật khẩu nhập lại không khớp.";
+                return;
+            }
+
+            submitBtn.IsEnabled = false;
+            submitBtn.Content = "Đang đăng ký...";
+            try
+            {
+                var (ok, msg) = await SelfRegisterHandler(u, pw, fn, ph);
+                if (!ok)
+                {
+                    errorTb.Text = msg;
+                    return;
+                }
+
+                UsernameTextBox.Text = u;
+                PasswordBox.Password = pw;
+                dlg.DialogResult = true;
+                dlg.Close();
+                MessageBox.Show(
+                    this,
+                    $"Đăng ký tài khoản {u} thành công!\n\nThông tin đăng nhập đã được điền sẵn. Hãy nạp tiền (tại quầy hoặc quét VietQR sau khi đăng nhập) để bắt đầu chơi.",
+                    "Đăng ký thành công",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                errorTb.Text = $"Lỗi đăng ký: {ex.Message}";
+            }
+            finally
+            {
+                submitBtn.IsEnabled = true;
+                submitBtn.Content = "Đăng ký ngay";
+            }
+        };
+
+        btnRow.Children.Add(cancelBtn);
+        btnRow.Children.Add(submitBtn);
+        root.Children.Add(btnRow);
+
+        dlg.Content = root;
+        dlg.Loaded += (_, _) => usernameTb.Focus();
+        dlg.ShowDialog();
     }
 
     public void SetSystemTabEnabled(bool isEnabled)
@@ -774,6 +971,8 @@ public partial class LockScreenWindow : Window
         ErrorTextBlock.Text = string.Empty;
         ServerSetupStatusTextBlock.Text = string.Empty;
 
+        _isLocked = true;
+
         if (_backgroundMode == "video" &&
             !string.IsNullOrWhiteSpace(_backgroundSource) &&
             BackgroundVideoElement.Source is not null)
@@ -790,11 +989,6 @@ public partial class LockScreenWindow : Window
         
         ApplyBackgroundConfiguration(_backgroundMode, _backgroundSource, _slideshowIntervalSeconds);
 
-        // Force GC to clear unused assets and reduce RAM usage
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-        GC.Collect();
-
         Show();
         Activate();
         this.Focus();
@@ -803,7 +997,6 @@ public partial class LockScreenWindow : Window
         _idleTimer.Stop();
         MainContentCard.Visibility = Visibility.Collapsed;
         UpdateAnnouncementVisibility();
-        _isLocked = true;
         StartKeyboardHook();
     }
 
@@ -815,13 +1008,11 @@ public partial class LockScreenWindow : Window
         
         _idleTimer.Stop();
         
-        // Clear background media to save resources
+        // Clear background media to release decoded bitmaps & video buffers from RAM
         ClearBackgroundMedia();
         
-        // Force GC after hiding to release memory
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-        GC.Collect();
+        // Compact GC & trim Windows working set asynchronously off UI thread
+        Client.Agent.Wpf.Services.ClientMemoryHelper.TrimWorkingSet(forceGc: true, minIntervalSeconds: 2);
     }
 
     public void AllowShutdown()
@@ -1145,8 +1336,14 @@ public partial class LockScreenWindow : Window
 
     private async void TryApplyImageBackground(string source)
     {
+        if (!_isLocked)
+        {
+            return;
+        }
+
         try
         {
+            var decodeWidth = Math.Clamp((int)SystemParameters.PrimaryScreenWidth, 1280, 1920);
             BitmapImage image;
             var isRemote = source.StartsWith("http://", System.StringComparison.OrdinalIgnoreCase) ||
                            source.StartsWith("https://", System.StringComparison.OrdinalIgnoreCase);
@@ -1159,11 +1356,17 @@ public partial class LockScreenWindow : Window
                 response.EnsureSuccessStatusCode();
 
                 var bytes = await response.Content.ReadAsByteArrayAsync();
+                if (!_isLocked)
+                {
+                    return;
+                }
+
                 using var stream = new MemoryStream(bytes);
                 image = new BitmapImage();
                 image.BeginInit();
                 image.CacheOption = BitmapCacheOption.OnLoad;
                 image.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+                image.DecodePixelWidth = decodeWidth;
                 image.StreamSource = stream;
                 image.EndInit();
             }
@@ -1175,10 +1378,16 @@ public partial class LockScreenWindow : Window
                 image.UriSource = uri;
                 image.CacheOption = BitmapCacheOption.OnLoad;
                 image.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+                image.DecodePixelWidth = decodeWidth;
                 image.EndInit();
             }
             
             if (image.CanFreeze) image.Freeze();
+
+            if (!_isLocked)
+            {
+                return;
+            }
 
             BackgroundImageElement.Source = image;
             BackgroundImageElement.Visibility = Visibility.Visible;
