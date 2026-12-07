@@ -27,6 +27,7 @@ public partial class PaymentDetailsWindow : Window, INotifyPropertyChanged
     private readonly Func<Task>? _onCompletedAsync;
 
     private decimal _transferredPlayAmount;
+    private decimal _lastCalculatedTotalAmount;
     private string _transferredPlayAmountText = "0 VND";
     public string TransferredPlayAmountText
     {
@@ -217,6 +218,12 @@ public partial class PaymentDetailsWindow : Window, INotifyPropertyChanged
             return;
         }
 
+        if (_machineSnapshot.IsVipSession && _lastCalculatedTotalAmount <= 0m)
+        {
+            MessageBox.Show("Hội viên VIP hiện không có khoản nợ (Tổng thanh toán = 0 VND) để chuyển sang máy khác.", "Thông báo", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
         if (_allMachines is null || _appendServiceLog is null || _onCompletedAsync is null)
         {
             MessageBox.Show("Chức năng chuyển thanh toán có sẵn từ menu chuột phải máy trạm.", "Thông báo", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -272,7 +279,11 @@ public partial class PaymentDetailsWindow : Window, INotifyPropertyChanged
         var hasSession = !string.IsNullOrWhiteSpace(_machineSnapshot.ActiveSessionId);
         var displayedElapsedSeconds = hasSession ? ResolveDisplayedElapsedSeconds() : 0;
         
-        PlayDuration = hasSession ? FormatUsed(displayedElapsedSeconds) : "00:00";
+        PlayDuration = hasSession
+            ? (_machineSnapshot.IsVipSession && !string.IsNullOrWhiteSpace(_machineSnapshot.UsedText) && _machineSnapshot.UsedText != "-"
+                ? _machineSnapshot.UsedText
+                : FormatUsed(displayedElapsedSeconds))
+            : "00:00";
         StartedAt = string.IsNullOrWhiteSpace(_machineSnapshot.StartedAtText) ? "-" : _machineSnapshot.StartedAtText;
         GroupName = string.IsNullOrWhiteSpace(_machineSnapshot.GroupName) ? "-" : _machineSnapshot.GroupName;
         OnPropertyChanged(nameof(ExpandedVisibility));
@@ -445,9 +456,12 @@ public partial class PaymentDetailsWindow : Window, INotifyPropertyChanged
         CurrentRatePlayAmountText = $"{currentRatePlayAmount:N0} VND";
 
         var totalAmount = playAmountToPay + serviceAmount + _transferredPlayAmount;
+        _lastCalculatedTotalAmount = totalAmount;
         TotalAmountValue = $"{totalAmount:N0}";
 
-        TransferBillingButton.Visibility = TransferBillingWindow.IsEligibleForTransferBilling(_machineSnapshot)
+        var canTransferFromPopup = TransferBillingWindow.IsEligibleForTransferBilling(_machineSnapshot)
+            && (!_machineSnapshot.IsVipSession || totalAmount > 0m);
+        TransferBillingButton.Visibility = canTransferFromPopup
             ? Visibility.Visible
             : Visibility.Collapsed;
 

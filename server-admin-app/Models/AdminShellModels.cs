@@ -150,7 +150,9 @@ public sealed class ActiveSessionInfo
 {
     public string Id { get; set; } = string.Empty;
     public string StartedAt { get; set; } = string.Empty;
+    public string? SessionCreatedAt { get; set; }
     public int ElapsedSeconds { get; set; }
+    public int? TotalElapsedSeconds { get; set; }
     public decimal PricePerMinute { get; set; }
     public decimal EstimatedAmount { get; set; }
 }

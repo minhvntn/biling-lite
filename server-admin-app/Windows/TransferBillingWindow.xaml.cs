@@ -72,6 +72,24 @@ public partial class TransferBillingWindow : Window
         return true;
     }
 
+    public static bool IsEligibleSourceForTransferBilling(MachineRow? m)
+    {
+        if (!IsEligibleForTransferBilling(m) || m is null)
+        {
+            return false;
+        }
+
+        // Hội viên VIP đang trả trước bằng ví (tiền giờ = 0 và tiền dịch vụ = 0) thì không có công nợ để chuyển sang máy khác
+        if (m.IsVipSession)
+        {
+            var hasPostpaidTimeDebt = m.ActiveSessionEstimatedAmount > 0m;
+            var hasUnpaidServices = m.ServiceAmountRaw > 0m || m.HasServiceDebtHighlight;
+            return hasPostpaidTimeDebt || hasUnpaidServices;
+        }
+
+        return true;
+    }
+
     public TransferBillingWindow(
         MachineRow sourceMachine,
         IReadOnlyList<MachineRow> allMachines,

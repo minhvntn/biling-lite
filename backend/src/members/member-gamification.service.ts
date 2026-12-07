@@ -942,7 +942,10 @@ export class MemberGamificationService {
 
           if (updateResult.count === 0) {
             const latestMember = await tx.member.findUnique({ where: { id: member.id } });
-            const actualPromo = latestMember ? Math.max(0, Number((latestMember as any).promoBalance ?? 0)) : 0;
+            const latestCanUsePromo = latestMember?.usePromoPlayTime !== false;
+            const actualPromo = latestMember && latestCanUsePromo
+              ? Math.max(0, Number((latestMember as any).promoBalance ?? 0))
+              : 0;
             const actualBal = latestMember ? Math.max(0, Number(latestMember.balance)) : 0;
             const fallbackPromo = Math.min(actualPromo, costAmount);
             const fallbackCash = Math.min(actualBal, Math.max(0, Number((costAmount - fallbackPromo).toFixed(2))));

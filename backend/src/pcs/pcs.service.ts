@@ -55,7 +55,9 @@ export type PcListItem = {
   activeSession: {
     id: string;
     startedAt: string;
+    sessionCreatedAt: string;
     elapsedSeconds: number;
+    totalElapsedSeconds: number;
     billableMinutes: number;
     pricePerMinute: number;
     estimatedAmount: number;
@@ -327,6 +329,9 @@ export class PcsService implements OnModuleInit {
         const elapsedSeconds = activeSession
           ? Math.max(0, Math.floor((sessionClockAtMs - effectiveStartedAtMs) / 1000))
           : 0;
+        const totalElapsedSeconds = activeSession
+          ? Math.max(0, Math.floor((sessionClockAtMs - activeSession.createdAt.getTime()) / 1000))
+          : 0;
         const billableMinutes = activeSession
           ? Math.max(1, Math.ceil(elapsedSeconds / 60))
           : 0;
@@ -393,7 +398,9 @@ export class PcsService implements OnModuleInit {
             ? {
                 id: activeSession.id,
                 startedAt: effectiveStartedAt.toISOString(),
+                sessionCreatedAt: activeSession.createdAt.toISOString(),
                 elapsedSeconds,
+                totalElapsedSeconds,
                 billableMinutes,
                 pricePerMinute: Number(activeSession.pricePerMinute ?? 0),
                 estimatedAmount,

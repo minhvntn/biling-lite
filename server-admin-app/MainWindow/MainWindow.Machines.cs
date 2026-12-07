@@ -185,11 +185,17 @@ public partial class MainWindow : Window
         };
 
         var isOffline = item.Status == "OFFLINE" && item.ActiveSession is null;
-        var startedAt = (item.ActiveSession is null || isAdminSession) ? null : ParseDateLocal(item.ActiveSession.StartedAt);
+        var startedAtSource = isVipSession && !string.IsNullOrWhiteSpace(item.ActiveSession?.SessionCreatedAt)
+            ? item.ActiveSession!.SessionCreatedAt
+            : item.ActiveSession?.StartedAt;
+        var startedAt = (item.ActiveSession is null || isAdminSession) ? null : ParseDateLocal(startedAtSource);
         var isUsingPromoPlayTime = !isAdminSession && activeMember is not null && activeMember.UsePromoPlayTime && activeMember.PlaySeconds > 0;
+        var displayUsedSeconds = isVipSession && item.ActiveSession?.TotalElapsedSeconds is int vipTotalElapsed
+            ? Math.Max(vipTotalElapsed, item.ActiveSession.ElapsedSeconds)
+            : (item.ActiveSession?.ElapsedSeconds ?? 0);
         var usedText = (item.ActiveSession is null || isAdminSession)
             ? "-"
-            : FormatUsed(item.ActiveSession.ElapsedSeconds);
+            : FormatUsed(displayUsedSeconds);
 
 
         var statusIconBrush = Brushes.Gray;
@@ -662,7 +668,7 @@ public partial class MainWindow : Window
         var runningMoney = rows.Sum(r => ParseMoney(r.MoneyText) + r.ServiceAmountRaw);
 
         SummaryTotalTextBlock.Text = $"{I18n.TotalPcPrefix}: {total}";
-        SummaryMemberCountTextBlock.Text = $"Tổng hội viên: {_cachedMachineSummaryMemberCount}";
+        SummaryMemberCountTextBlock.Text = $"Hội viên: {_cachedMachineSummaryMemberCount}";
         SummaryUsingTextBlock.Text = $"{I18n.InUsePcPrefix}: {usingCount}";
         SummaryLockedTextBlock.Text = $"Đang tắt: {lockedCount}";
         if (SummaryOfflineTextBlock != null)
@@ -1222,7 +1228,7 @@ public partial class MainWindow : Window
         var selectedMachines = GetSelectedMachinesForBilling();
         var eligibleMachines = selectedMachines.Where(IsGuestBillingEligibleMachine).ToList();
         var canViewGuestBilling = eligibleMachines.Count > 0;
-        var isSelectedEligibleForTransfer = Windows.TransferBillingWindow.IsEligibleForTransferBilling(selectedMachine);
+        var isSelectedEligibleForTransfer = Windows.TransferBillingWindow.IsEligibleSourceForTransferBilling(selectedMachine);
         var hasActiveTargetMachines = _allMachineRows.Any(x =>
             !string.Equals(x.Id, selectedMachine.Id, StringComparison.OrdinalIgnoreCase) &&
             Windows.TransferBillingWindow.IsEligibleForTransferBilling(x));
@@ -3403,10 +3409,13 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (!Windows.TransferBillingWindow.IsEligibleForTransferBilling(selected))
+        if (!Windows.TransferBillingWindow.IsEligibleSourceForTransferBilling(selected))
         {
+            var msg = selected.IsVipSession
+                ? "Hội viên VIP hiện đang dùng số dư tài khoản (tiền giờ = 0 và tiền dịch vụ = 0), không có khoản nợ để chuyển sang máy khác."
+                : "Tính năng chuyển / gộp thanh toán chỉ áp dụng đối với khách vãng lai và hội viên VIP.";
             MessageBox.Show(
-                "Tính năng chuyển / gộp thanh toán chỉ áp dụng đối với khách vãng lai và hội viên VIP.",
+                msg,
                 "Server Admin",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);

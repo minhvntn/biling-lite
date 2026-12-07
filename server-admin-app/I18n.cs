@@ -34,7 +34,7 @@ public static class I18n
     public const string NotSelectedPc = "Ch\u01b0a ch\u1ecdn m\u00e1y";
     public const string SelectedPcPrefix = "\u0110\u00e3 ch\u1ecdn";
 
-    public const string TotalPcPrefix = "T\u1ed5ng m\u00e1y";
+    public const string TotalPcPrefix = "Máy";
     public const string InUsePcPrefix = "\u0110ang s\u1eed d\u1ee5ng";
     public const string LockedPcPrefix = "\u0110ang t\u1eaft";
     public const string TempMoneyPrefix = "Ti\u1ec1n t\u1ea1m t\u00ednh";

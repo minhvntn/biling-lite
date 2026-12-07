@@ -412,6 +412,12 @@ public partial class App : Application
                 return;
             }
 
+            if (amount > sourceMember.Balance)
+            {
+                errorTextBlock.Text = "Số dư tài khoản chính không đủ để chuyển tiền (không thể chuyển Tiền khuyến mãi).";
+                return;
+            }
+
 
 
             transferButton.IsEnabled = false;
@@ -666,7 +672,7 @@ public partial class App : Application
 
         {
 
-            Text = $"Số dư TK chính (có thể chuyển): {sourceMember.Balance:N0} VND\n(Không thể chuyển Tiền khuyến mãi)",
+            Text = $"Số dư TK chính (có thể rút): {sourceMember.Balance:N0} VND\n(Không thể rút Tiền khuyến mãi)",
 
             Foreground = Brushes.DimGray,
 
@@ -868,7 +874,7 @@ public partial class App : Application
 
             {
 
-                errorTextBlock.Text = "Số dư hiện tại không đủ để rút.";
+                errorTextBlock.Text = "Số dư tài khoản chính không đủ để rút (không thể rút Tiền khuyến mãi).";
 
                 return;
 

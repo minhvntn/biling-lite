@@ -21,6 +21,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Resource Include="Assets\client-icon.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
     <None Update="appsettings.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
